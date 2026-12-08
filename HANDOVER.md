@@ -82,7 +82,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **Pads** (`PADS`, 16 slots) point to a catch and hold that pad's lane choice, effects (`fx`) and sound overrides (`snd`).
 - **Sections and song** (`SONG`) hold their own snapshot copies of catches, so deleting a pad or catch never breaks a section.
 - **The band brain** (`03-brain.js`) adds swing, groove, tiny timing and velocity variations, ghost notes, fills before changes, and staggered entries. It can be switched off ("robot band").
-- **Audio export.** `20-export.js` taps the very end of the chain (`G.lim`, after the limiter) with an AudioWorklet (ScriptProcessor fallback) and writes 16-bit stereo WAV at the device's sample rate. It records in real time: the song or section plays through once. Leading silence is trimmed, and a 2.5s reverb tail is kept after the last bar. Recordings stop at 15 minutes.
+- **Audio export.** `20-export.js` taps the very end of the chain (`G.lim`, after the limiter) with an AudioWorklet (ScriptProcessor fallback) and writes 16-bit stereo WAV at the device's sample rate. It records in real time: the song or section plays through once. Leading silence is trimmed, and a 2.5s reverb tail is kept after the last bar. Recordings stop at 15 minutes. A MediaRecorder makes a small Opus/WebM (or AAC) copy at the same time. Inside claude.ai, files are saved through Claude's `downloads` capability, which refuses .wav, so only the small file and backups can be saved there.
 - **Backups.** A backup is a JSON file `{ app: 'music-director', format: 1, saved, data }`, where `data` holds every `music-director*` localStorage value as saved text (except the open tab). Loading one replaces everything, after storing the previous state under `md-undo-restore` so it can be undone. If you add a new saved key, start it with `music-director` and backups include it automatically. Bump `format` only if old apps couldn't read the new file.
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
@@ -117,7 +117,6 @@ Working and tested on phone and desktop sizes:
 These are Terry's next directions. The **ideas board** (GitHub Issues) is where new ones go.
 
 - **Tidy the interface.** It has grown feature by feature; it needs one clear, consistent touch design. (Big one; talk on the ideas board before starting.)
-- **Smaller audio files.** WAV is big (about 10 MB a minute). An MP3 or Opus option would suit sharing on Telegram.
 - **Add from a backup.** Loading a backup currently replaces everything. Picking catches or sections out of a friend's backup to add to your own would let people swap ideas.
 - **Tune by ear.** Teach-the-band and the band brain need tuning so the band sounds less mechanical.
 - **Live guitar input.** Plug a guitar in and loop it alongside the band (may need a local app for low latency).

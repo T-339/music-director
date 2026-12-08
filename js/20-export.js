@@ -48,28 +48,44 @@ async function startAudioRec(what) {
   const node = await makeRecNode();
   const sink = ac.createGain(); sink.gain.value = 0; node.connect(sink); sink.connect(ac.destination);
   G.lim.connect(node);
-  Object.assign(AREC, { on: true, what, node, sink, chunks: [], frames: 0, rate: ac.sampleRate, t0: performance.now(), tailUntil: 0 });
+  Object.assign(AREC, { on: true, what, node, sink, chunks: [], frames: 0, rate: ac.sampleRate, t0: performance.now(), tailUntil: 0, mr: null, mrDest: null, mrParts: [], mrType: '' });
+  // a small compressed copy at the same time (Opus in WebM, or AAC on Apple devices): good for Telegram, and allowed inside claude.ai
+  try {
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+    if (type) {
+      const dest = ac.createMediaStreamDestination(); G.lim.connect(dest);
+      const mr = new MediaRecorder(dest.stream, { mimeType: type, audioBitsPerSecond: 160000 });
+      mr.ondataavailable = (e) => { if (e.data && e.data.size) AREC.mrParts.push(e.data); };
+      mr.start(1000); Object.assign(AREC, { mr, mrDest: dest, mrType: type });
+    }
+  } catch (e) { AREC.mr = null; }
   clearInterval(AREC.timer); AREC.timer = setInterval(() => { exportDirty = true; if (AREC.frames / AREC.rate > AREC.maxSec) { flash('Recording reached 15 minutes, so it was stopped and saved'); stopAudioRec(); } }, 250);
   exportDirty = true;
 }
 function stopAudioRec(early) {
   if (!AREC.on) return;
   AREC.on = false; clearInterval(AREC.timer); clearInterval(AREC.endPoll); AREC.endPoll = null;
-  const node = AREC.node, finish = () => {
+  const node = AREC.node, mr = AREC.mr; let waiting = mr && mr.state !== 'inactive' ? 2 : 1;
+  const done = () => { if (--waiting === 0) finish(); };
+  if (waiting === 2) { mr.onstop = done; try { mr.stop(); } catch (e) { done(); } }
+  const finish = () => {
     try { G.lim.disconnect(node); } catch (e) {}
     try { node.disconnect(); AREC.sink.disconnect(); } catch (e) {}
+    if (AREC.mrDest) { try { G.lim.disconnect(AREC.mrDest); } catch (e) {} AREC.mrDest = null; }
     const wav = makeWav(AREC.chunks, AREC.rate);
     AREC.chunks = [];
     if (!wav) { flash('Nothing was heard, so there was nothing to save'); exportDirty = true; return; }
     const label = AREC.what === 'song' ? 'song' : AREC.what === 'section' ? 'section-' + (AREC.sec || '') : 'jam';
     const name = 'music-director-' + label + '-' + stamp() + '.wav';
     if (AREC.last && AREC.last.url) URL.revokeObjectURL(AREC.last.url);
-    AREC.last = { blob: wav.blob, url: URL.createObjectURL(wav.blob), name, secs: wav.secs };
+    AREC.last = { blob: wav.blob, url: URL.createObjectURL(wav.blob), name, secs: wav.secs, small: null };
+    if (AREC.mrParts.length) { const ext = AREC.mrType.includes('mp4') ? 'm4a' : 'webm'; AREC.last.small = { blob: new Blob(AREC.mrParts, { type: AREC.mrType.split(';')[0] }), name: name.replace(/\.wav$/, '.' + ext) }; }
+    AREC.mrParts = [];
     flash((early ? 'Stopped early. ' : '') + 'Audio ready: ' + fmtTime(wav.secs) + ', ' + fmtSize(wav.blob.size) + '. Use Download or Share in Save your work.');
     exportDirty = true;
   };
-  if (node.port) { node.port.onmessage = (e) => { if (e.data === 'done') finish(); else { AREC.chunks.push(e.data); AREC.frames += e.data.length / 2; } }; node.port.postMessage('stop'); }
-  else finish();
+  if (node.port) { node.port.onmessage = (e) => { if (e.data === 'done') done(); else { AREC.chunks.push(e.data); AREC.frames += e.data.length / 2; } }; node.port.postMessage('stop'); }
+  else done();
 }
 // interleaved Int16 chunks -> WAV blob, with leading silence trimmed (keeps 20ms) and capped trailing silence
 function makeWav(chunks, rate) {
@@ -112,11 +128,29 @@ function fmtTime(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + Strin
 function fmtSize(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
 
 // ---------- getting a file out: download, or the phone's share sheet ----------
+// Inside claude.ai the page can't download directly: it asks Claude's save prompt, which allows some file types only (json, webm, m4a: yes; wav: no).
+const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
+let HOSTDL = null;
+if (IN_CLAUDE) Promise.resolve(window.claude.use('downloads')).then((d) => { HOSTDL = d; exportDirty = true; }).catch(() => {});
+const GH_PAGE = 'https://t-339.github.io/music-director/';
+function canSave(name) { return !IN_CLAUDE || (!!HOSTDL && /\.(json|webm|m4a)$/i.test(name)); }
+async function saveFile(blob, name) {
+  if (!IN_CLAUDE) { downloadBlob(blob, name); return; }
+  if (!HOSTDL) { flash('Saving files isn\'t available here. Use the web version: ' + GH_PAGE); return; }
+  try { await HOSTDL.save({ filename: name, data: blob }); flash('Saved ' + name); }
+  catch (e) {
+    const c = e && e.code;
+    if (c === 'declined') return;
+    if (c === 'rate_limited') { flash('Another save is still waiting. Try again in a moment.'); return; }
+    if (c === 'host_unavailable') { flash('The Claude app can\'t save files. Open this in a browser, or use the web version: ' + GH_PAGE); return; }
+    flash('Couldn\'t save here. Use the web version: ' + GH_PAGE);
+  }
+}
 function downloadBlob(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
-function canShareFile(blob, name) { try { return !!(navigator.canShare && navigator.canShare({ files: [new File([blob], name, { type: blob.type })] })); } catch (e) { return false; } }
+function canShareFile(blob, name) { if (IN_CLAUDE) return false; try { return !!(navigator.canShare && navigator.canShare({ files: [new File([blob], name, { type: blob.type })] })); } catch (e) { return false; } }
 async function shareBlob(blob, name) {
   try { await navigator.share({ files: [new File([blob], name, { type: blob.type })], title: name }); }
   catch (e) { if (e && e.name !== 'AbortError') { flash('Sharing didn\'t work here, so it was downloaded instead'); downloadBlob(blob, name); } }
@@ -140,7 +174,7 @@ function backupSummary(b) {
 function saveBackupFile(share) {
   flushSaves();
   const b = makeBackup(), blob = new Blob([JSON.stringify(b)], { type: 'application/json' }), name = 'music-director-backup-' + stamp() + '.json';
-  if (share && canShareFile(blob, name)) shareBlob(blob, name); else downloadBlob(blob, name);
+  if (share && canShareFile(blob, name)) shareBlob(blob, name); else saveFile(blob, name);
   try { localStorage.setItem('md-last-backup', b.saved); } catch (e) {}
   flash('Backup saved: ' + backupSummary(b)); exportDirty = true;
 }
@@ -204,13 +238,15 @@ function renderExport() {
     const L = AREC.last;
     const n = document.createElement('div'); n.className = 'note'; n.textContent = 'Ready: ' + L.name + ' (' + fmtTime(L.secs) + ', ' + fmtSize(L.blob.size) + ')'; res.appendChild(n);
     const row = document.createElement('div'); row.className = 'cbtns'; res.appendChild(row);
-    mk(row, '⬇ Download', () => downloadBlob(L.blob, L.name), { cls: 'hot' });
-    if (canShareFile(L.blob, L.name)) mk(row, 'Share…', () => shareBlob(L.blob, L.name));
+    if (canSave(L.name)) mk(row, '⬇ Download WAV (best quality)', () => saveFile(L.blob, L.name), { cls: 'hot' });
+    if (L.small && canSave(L.small.name)) mk(row, '⬇ Small file (' + L.small.name.split('.').pop() + ', ' + fmtSize(L.small.blob.size) + ')', () => saveFile(L.small.blob, L.small.name));
+    if (canShareFile(L.small ? L.small.blob : L.blob, L.small ? L.small.name : L.name)) mk(row, 'Share…', () => shareBlob(L.small ? L.small.blob : L.blob, L.small ? L.small.name : L.name));
+    if (IN_CLAUDE && !canSave(L.name)) { const w = document.createElement('div'); w.className = 'note'; w.textContent = 'Inside Claude only the small file can be saved. For the full-quality WAV, use the web version (' + GH_PAGE + '): save a backup here and load it there.'; res.appendChild(w); }
     const au = document.createElement('audio'); au.controls = true; au.src = L.url; au.preload = 'none'; au.className = 'listenback'; res.appendChild(au);
   }
   // backups
   const b0 = makeBackup();
-  mk(bk, '⬇ Save a backup file', () => saveBackupFile(false), { cls: 'primary' });
+  mk(bk, '⬇ Save a backup file', () => saveBackupFile(false), { cls: 'primary', disabled: IN_CLAUDE && !HOSTDL });
   if (canShareFile(new Blob(['{}'], { type: 'application/json' }), 'x.json')) mk(bk, 'Share a backup…', () => saveBackupFile(true));
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json'; inp.hidden = true; inp.addEventListener('change', () => { if (inp.files[0]) readBackupFile(inp.files[0]); inp.value = ''; }); bk.appendChild(inp);
   mk(bk, 'Load a backup file…', () => inp.click());

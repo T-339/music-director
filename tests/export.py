@@ -37,6 +37,8 @@ with sync_playwright() as p:
     print('result:', pg.inner_text('#expResult').split('\n')[0], '| toast:', pg.inner_text('#toast'))
     with pg.expect_download() as d: pg.tap('#expResult >> text=⬇ Download')
     f = d.value; f.save_as(OUT + '/song.wav'); print('song file', f.suggested_filename, wavinfo(OUT + '/song.wav'))
+    with pg.expect_download() as d2: pg.tap('#expResult >> text=Small file')
+    d2.value.save_as(OUT + '/song.small'); import os as _o; print('small file', d2.value.suggested_filename, _o.path.getsize(OUT + '/song.small'), 'bytes'); import shutil; shutil.copy(OUT + '/song.small', '/tmp/song.small.webm')
     pg.locator(card).scroll_into_view_if_needed(); pg.screenshot(path=OUT + '/ready.png')
     # section as audio
     pg.tap('#expAudio >> text=Save section A as audio')
