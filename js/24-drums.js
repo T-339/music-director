@@ -188,6 +188,7 @@ function renderDrums() {
   sl.append(ss, sel); r1.appendChild(sl);
   const kl = document.createElement('label'); kl.className = 'sksel'; const ks = document.createElement('span'); ks.textContent = 'Kit'; const ksel = document.createElement('select'); ksel.id = 'drumKitSel';
   for (const [v, t] of [['', 'Style\'s own (' + (SOUND_OPTS.drums[1].find((x) => x[0] === S.kit) || ['', S.kit])[1] + ')']].concat(SOUND_OPTS.drums[1])) { const o = document.createElement('option'); o.value = v; o.textContent = t; if ((DR.kit || '') === v) o.selected = true; ksel.appendChild(o); }
+  if (typeof gmAddOptions === 'function') gmAddOptions(ksel, 'drums', DR.kit || '');
   ksel.addEventListener('change', () => set('kit', ksel.value || null));
   kl.append(ks, ksel); r1.appendChild(kl);
   mk(r1, 'Use its tempo (' + S.bpm + ')', () => { st.bpm = S.bpm; save(); const b = $('#bpm'); if (b) { b.value = S.bpm; b.dispatchEvent(new Event('input')); } flash('Tempo set to ' + S.bpm); drumsDirty = true; }, { disabled: st.bpm === S.bpm });

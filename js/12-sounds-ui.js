@@ -35,5 +35,6 @@ function applyLayFx(k) {
 }
 function soundName(k) {
   if (k === 'lead' || k === 'rise') { const on = leadRotation(); return on.length === 1 ? LEADS[on[0]] : on.length + ' voices taking turns'; }
-  const [key, opts] = SOUND_OPTS[k]; const o = opts.find((x) => x[0] === st[key]); return o ? o[1] : st[key];
+  const [key, opts] = SOUND_OPTS[k]; const o = opts.find((x) => x[0] === st[key]); const nm = o ? o[1] : ((typeof gmName === 'function' && gmName(st[key])) || st[key]);
+  return k === 'guitar' && st.gtrTone && o && st[key] !== 'off' && typeof gmName === 'function' ? nm + ', ' + gmName(st.gtrTone, true) : nm;
 }

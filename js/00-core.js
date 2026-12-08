@@ -15,7 +15,7 @@ const LEADS = { synth: 'Saw synth lead', guitar: 'Overdriven guitar', square: 'S
 const st = {
   mode: 'reactive', meter: 30, danger: 0.3, nerf: false, autoplay: false, gameFx: true, launchQ: 'loop', recLoops: 1, lite: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), inten: 0.5,
   evo: 16, acFreq: 0.25, progEvo: 0.4, leads: { synth: true, guitar: true, square: false, brass: true, pluck: false, bell: false },
-  rhythmInst: 'chug', bassInst: 'pulse', padInst: 'saw', drumKit: 'gated', arpInst: 'square', acInst: 'pluck', layFx: {}, brain: true, feel: { groove: 'laid', swing: 0.12, human: 0.6, fills: 0.5 },
+  rhythmInst: 'chug', bassInst: 'pulse', padInst: 'saw', drumKit: 'gated', arpInst: 'square', acInst: 'pluck', gtrTone: '', layFx: {}, brain: true, feel: { groove: 'laid', swing: 0.12, human: 0.6, fills: 0.5 },
   key: 8, scale: 'aeolian', bpm: 118, gate: true,
   mix: { drums: 0.8, bass: 0.75, pad: 0.5, arp: 0.35, guitar: 0.55, lead: 0.7, rise: 0.7, acoustic: 0.7 },
   fx: { reverb: 0.35, delay: 0.25, feedback: 0.35, drive: 0.6, sidechain: 0.6, width: 0.6, warmth: 0.5 },

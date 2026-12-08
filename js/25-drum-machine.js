@@ -106,7 +106,7 @@ function updateDMStatus() {
   const p = $('#dmStatus'); if (!p) return;
   const abs = playing ? absStep() : 0, c = DM.cur;
   let txt;
-  if (!DM.on) txt = 'Stopped. ' + DRUM_STYLES[DR.style].name + ' on the ' + ((SOUND_OPTS.drums[1].find((x) => x[0] === drumKit()) || ['', drumKit()])[1]) + ' kit. Recording a section records the drums too, fills and all.';
+  if (!DM.on) txt = 'Stopped. ' + DRUM_STYLES[DR.style].name + ' on the ' + ((SOUND_OPTS.drums[1].find((x) => x[0] === drumKit()) || ['', (typeof gmName === 'function' && gmName(drumKit(), true)) || drumKit()])[1]) + ' kit. Recording a section records the drums too, fills and all.';
   else if (!c || DM.startBar * 16 > abs) { const beats = Math.max(1, Math.ceil((DM.startBar * 16 - abs) / 4)); txt = 'Starts in ' + beats + ' beat' + (beats > 1 ? 's' : '') + (DM.intro ? ', with the intro' : ''); }
   else { const n = partBars(c.part).length; txt = 'Playing ' + DPART_NAMES[c.part] + (n > 1 ? ' (bar ' + (c.i + 1) + ' of ' + n + ')' : '') + (DM.q ? ' · next: ' + { fill: 'Fill into ' + DPART_NAMES[DM.verse], switch: DPART_NAMES[DM.verse], end: 'Ending', stop: 'stop' }[DM.q] : ''); }
   if (p.textContent !== txt) p.textContent = txt;

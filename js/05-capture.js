@@ -5,7 +5,7 @@
 const CAP = { ev: [], chords: [] };
 function absStep() { return state.bar * 16 + (state.step % 16); }
 function rec(lane, kind, m, d, v, extra) {
-  const snd = lane === 'drums' ? { kit: st.drumKit } : kind === 'pad' ? { inst: st.padInst } : kind === 'arp' ? { inst: st.arpInst || 'square' } : kind === 'pluck' ? { inst: st.acInst || 'pluck' } : {};
+  const snd = lane === 'drums' ? { kit: st.drumKit } : kind === 'pad' ? { inst: st.padInst } : kind === 'arp' ? { inst: st.arpInst || 'square' } : kind === 'pluck' ? { inst: st.acInst || 'pluck' } : kind === 'pc' && st.gtrTone ? { tone: st.gtrTone } : {};
   CAP.ev.push(Object.assign({ abs: absStep(), lane, kind, m, d, v }, snd, extra || {}));
   if (lane === 'drums') roll(state.curT, kind === 'tom' ? m : DRUM_Y[kind], 0.06, 'drums', v);
   if (CAP.ev.length > 24000) CAP.ev.splice(0, 6000);
@@ -37,8 +37,8 @@ function playClipEvent(e, t, shift) {
   if (CUR_PAD != null && CUR_PAD === SK.pad && !isDrum(e) && (SK.active || SK.hold) && !skPlayMode()) m = degShift(m, transposeDeg(skVal('transpose')));
   if (SK.rec && CUR_PAD != null && CUR_PAD === SK.pad) { const rel = absStep() - SK.recFrom; if (rel >= 0) SK.take.push(Object.assign({}, e, { m, rel })); }
   if (!voiceRoom(e)) return;   // note budget (01-audio.js): skip background notes when the phone is near its limit
-  const ov = padSound(e), sv = { drumKit: st.drumKit, padInst: st.padInst, bassInst: st.bassInst };
-  if (e.lane === 'drums') st.drumKit = ov || e.kit || st.drumKit; else if (e.kind === 'pad') st.padInst = ov || e.inst || st.padInst; else if (e.kind === 'bass') st.bassInst = ov || e.style || st.bassInst;
+  const ov = padSound(e), sv = { drumKit: st.drumKit, padInst: st.padInst, bassInst: st.bassInst, gtrTone: st.gtrTone };
+  if (e.lane === 'drums') st.drumKit = ov || e.kit || st.drumKit; else if (e.kind === 'pad') st.padInst = ov || e.inst || st.padInst; else if (e.kind === 'bass') st.bassInst = ov || e.style || st.bassInst; else if (e.kind === 'pc') st.gtrTone = e.tone || '';
   try {
   switch (e.kind) {
     case 'kick': kick(t, e.v); break;

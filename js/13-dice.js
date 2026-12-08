@@ -77,7 +77,7 @@ function hearLayer(k) {
     const pat = r === 'sustain' ? [0, 8] : r === 'gallop' ? [0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15] : [0, 1, 2, 3, 6, 8, 9, 10, 11, 14];
     for (let s = 0; s < 16; s++) if (pat.includes(s)) { const acc = s === 0 || s === 8; powerChord(t0 + s * sx, root + 12, sx * (r === 'sustain' ? 8 : acc ? 1.8 : 0.9), acc ? 1 : 0.8, r !== 'sustain' && !acc); } return; }
   if (k === 'lead' || k === 'rise') { const on = leadRotation(); const phrase = [0, 2, 4, 7, 4, 2, 0]; on.slice(0, 3).forEach((ins, j) => phrase.forEach((dg, i) => { const g = ac.createGain(); g.gain.value = 1; g.connect(G.lay[k]); const sc = scale(); INST[ins](g, t0 + (j * 8 + i) * sx * 2, 60 + K + sc[dg % 7] + 12 * Math.floor(dg / 7), sx * 1.8, 0.9); })); return; }
-  if (k === 'acoustic') { const ins = st.acInst === 'nylon' ? 'nylon' : 'pluck', pat = [0, 2, 1, 2, 3, 2, 1, 2], tones = [chord.tones[0], chord.tones[2], chord.tones[1] + 12, chord.tones[0] + 12]; for (let i = 0; i < 16; i++) { const g = ac.createGain(); g.connect(G.lay.acoustic); INST[ins](g, t0 + i * sx * 2, 52 + K + tones[pat[i % 8]], sx * 4, i % 4 === 0 ? 1 : 0.75); } }
+  if (k === 'acoustic') { const ins = st.acInst in INST ? st.acInst : 'pluck', pat = [0, 2, 1, 2, 3, 2, 1, 2], tones = [chord.tones[0], chord.tones[2], chord.tones[1] + 12, chord.tones[0] + 12]; for (let i = 0; i < 16; i++) { const g = ac.createGain(); g.connect(G.lay.acoustic); INST[ins](g, t0 + i * sx * 2, 52 + K + tones[pat[i % 8]], sx * 4, i % 4 === 0 ? 1 : 0.75); } }
 }
 function openLaySheet(k) {
   const sh = $('#padSheet'); sheetPad = -1; sh.textContent = ''; sh.hidden = false;
@@ -95,6 +95,7 @@ function openLaySheet(k) {
     for (const [v, lab] of opts) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = lab; b.setAttribute('aria-pressed', String(st[key] === v)); b.addEventListener('click', () => { st[key] = v; save(); for (const x of pick.children) x.setAttribute('aria-pressed', String(x === b)); if (v !== 'off') hearLayer(k); }); pick.appendChild(b); }
   }
   sh.appendChild(pick);
+  if (typeof gmPanel === 'function') gmPanel(k, sh, pick);   // real (sampled) instruments, 26-samples.js
   const hear = document.createElement('div'); hear.className = 'cbtns';
   const hb = document.createElement('button'); hb.type = 'button'; hb.className = 'btn hot'; hb.textContent = '▶ Hear it'; hb.addEventListener('click', () => hearLayer(k)); hear.appendChild(hb);
   const lb = document.createElement('button'); lb.type = 'button'; lb.className = 'btn'; const lockTxt = () => (st.sndLock && st.sndLock[k] ? '🔒 Kept when randomising' : '🔓 Keep this layer when randomising'); lb.textContent = lockTxt(); lb.setAttribute('aria-pressed', String(!!(st.sndLock && st.sndLock[k])));
@@ -140,6 +141,7 @@ function padSoundPicker(i, c, box) {
   for (const cat of cats) {
     const w = document.createElement('label'); w.className = 'sksel'; w.htmlFor = 'psnd-' + cat; const sp = document.createElement('span'); sp.textContent = CAT_NAMES[cat]; const s = document.createElement('select'); s.id = 'psnd-' + cat;
     for (const [v, t] of [['', 'As it was caught']].concat(CAT_OPTS[cat]())) { const o = document.createElement('option'); o.value = v; o.textContent = t; if ((p.snd && p.snd[cat] || '') === v) o.selected = true; s.appendChild(o); }
+    if (typeof gmAddOptions === 'function') gmAddOptions(s, cat, (p.snd && p.snd[cat]) || '');
     s.addEventListener('change', () => { p.snd = Object.assign(p.snd || {}, { [cat]: s.value || null }); savePads(); padsDirty = true; });
     w.append(sp, s); wrap.appendChild(w);
   }

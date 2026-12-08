@@ -143,7 +143,7 @@ function playStep(t) {
   if (ac0 && step % 2 === 0) {
     const pat = [0, 2, 1, 2, 3, 2, 1, 2], tones = [chord.tones[0], chord.tones[2], chord.tones[1] + 12, chord.tones[0] + 12];
     const m = 52 + st.key + tones[pat[(step / 2) % 8]] - (st.key > 6 ? 12 : 0);
-    const g = ac.createGain(); g.gain.value = 1; g.connect(G.lay.acoustic); INST[st.acInst === 'nylon' ? 'nylon' : 'pluck'](g, tt('acoustic'), m, sx * 4, step % 8 === 0 ? 1 : 0.75); roll(t, m, sx * 3, 'acoustic', 0.7); rec('acoustic', 'pluck', m, 4, step % 8 === 0 ? 1 : 0.75);
+    const g = ac.createGain(); g.gain.value = 1; g.connect(G.lay.acoustic); INST[st.acInst in INST ? st.acInst : 'pluck'](g, tt('acoustic'), m, sx * 4, step % 8 === 0 ? 1 : 0.75); roll(t, m, sx * 3, 'acoustic', 0.7); rec('acoustic', 'pluck', m, 4, step % 8 === 0 ? 1 : 0.75);
     if (step === 0 && bar % 2 === 0) { const gb = ac.createGain(); gb.connect(G.lay.acoustic); INST.pluck(gb, t, 40 + st.key + chord.tones[0] - (st.key > 6 ? 12 : 0), sx * 8, 1); rec('acoustic', 'pluck', 40 + st.key + chord.tones[0] - (st.key > 6 ? 12 : 0), 8, 1); }
   }
   // melodies: the lead on top, the next one rising underneath, the old one fading out
