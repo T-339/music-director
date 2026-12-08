@@ -54,14 +54,17 @@ function songPlayStep(t) {
   if (!SP.on) return;
   const abs = absStep(); if (abs < SP.start) return;
   let i = Math.floor((abs - SP.start) / 16); const s = (abs - SP.start) % 16;
-  if (i >= SP.list.length) { if (SP.loop && SP.list.length) { SP.start += SP.list.length * 16; i = 0; } else { SP.on = false; SP.idx = -1; songDirty = true; flash(SP.what === 'song' ? 'End of the song' : 'End of section ' + SONG.cur); return; } }
+  if (i >= SP.list.length) { if (SP.loop && SP.list.length) { SP.start += SP.list.length * 16; i = 0; } else { SP.on = false; SP.idx = -1; songDirty = true; flash(SP.what === 'song' ? 'End of the song' : SP.what === 'drums' ? 'Done' : 'End of section ' + SONG.cur); return; } }
   if (i !== SP.idx) { SP.idx = i; songDirty = true; }
-  const it = SP.list[i], bar = SONG.sections[it.sec] && SONG.sections[it.sec].bars[it.bar]; if (!bar) return;
+  const it = SP.list[i];
+  if (typeof drumStep === 'function') drumStep(it, t, s);   // the drum arrangement (24-drums.js)
+  const bar = it.sec && SONG.sections[it.sec] && SONG.sections[it.sec].bars[it.bar]; if (!bar) return;
+  const muteDrums = typeof muteOwnDrums === 'function' && muteOwnDrums(it);
   for (const x of bar) {
     const c = secClip(SONG.sections[it.sec], x.clipId); if (!c) continue;
     const L = loopOf(c), rel = L.st0 + (x.off + s) % L.len, shift = st.key - c.key;
     const pi = x.fx !== undefined ? snapKey(x) : (x.pad != null && PADS[x.pad] && PADS[x.pad].clipId === x.clipId && (PADS[x.pad].lane || null) === (x.lane || null) ? x.pad : null);
-    withPad(pi, () => { for (const lane in c.layers) { if (x.lane ? x.lane !== lane : !c.keep[lane]) continue; for (const e of c.layers[lane]) if (e.rel === rel) playClipEvent(e, brainOn() ? humanT(t, lane === 'drums' ? e.kind : lane, s) : t, isDrum(e) ? 0 : shift); } });
+    withPad(pi, () => { for (const lane in c.layers) { if (x.lane ? x.lane !== lane : !c.keep[lane]) continue; if (muteDrums && lane === 'drums') continue; for (const e of c.layers[lane]) if (e.rel === rel) playClipEvent(e, brainOn() ? humanT(t, lane === 'drums' ? e.kind : lane, s) : t, isDrum(e) ? 0 : shift); } });
   }
 }
 function quietForSong() { bandWanted = false; state.bandOn = false; if (live.clip) stopClip(); }
@@ -89,6 +92,7 @@ function playList(list, loop, what) {
   quietForSong();
   for (const p of PADS) { p.playing = false; p.queued = null; } padsDirty = true;
   if (!playing) startMusic(); else rephaseClock(true);
+  if (typeof drumPlan === 'function') list = drumPlan(list, what);   // adds the drum arrangement: parts, fills, intro and ending
   Object.assign(SP, { on: true, list, loop, what, start: absStep(), idx: -1 }); songDirty = true;
 }
 function stopSong() { SP.on = false; SP.idx = -1; songDirty = true; }

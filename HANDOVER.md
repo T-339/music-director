@@ -65,11 +65,13 @@ js/20-export.js     Save your work: audio files (song, section, record what I he
 js/21-fit.js        Make a pad fit another pad: fold/trim length, fit notes to its chords, octave, borrow its tone and instrument
 js/22-mix.js        Auto mix: rides every layer's and pad's level live, makes room for bass and lead, mix presets
 js/23-guard.js      Safety net: notices if the audio engine dies (stalled, broken or silent) and rebuilds it, restoring what was playing
+js/24-drums.js      Drum programmer: 13 styles with Intro / Verse A / Verse B / Fill A / Fill B / Ending, and the song's drum arrangement
 tools/bundle.py     makes a single-file copy at dist/music-director.html
 tools/smoke.py      quick automated check that the page loads and plays without errors
 tests/export.py     tests audio export and backup save/load/undo
 tests/fit.py        tests making a pad fit another pad
 tests/mix.py        tests auto mix: balance before/after, faders respected, presets, pads evened out
+tests/drums.py      tests the drum programmer and drum arrangement
 contributions/      the change log: one small file per change (see section 8)
 ```
 
@@ -93,6 +95,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **Auto mix.** `22-mix.js` adds a stage after each layer's strip: low cut → a 2.4 kHz dip → auto gain → stereo position. It also adds a mix-bus EQ and trim between `G.bus` and `G.tone`, and sets the bus compressor. Ten times a second it measures each playing part's loudness, K-weighted like LUFS, ignoring silence. It moves each gain toward where the preset says that part should sit around the average of what's playing (2 dB a second, faster when far off; cut up to 18 dB, boost up to 12). Mixer faders and pad volumes are offsets, so your moves are kept rather than undone. While the lead plays, the busy parts dip. Pads of the same layer are evened out with each other: pads with their own sound settings through their strip, other pads through a light route (`lightRig`: one gain and one meter per layer, no filters), because full strips on 16 pads overloaded a phone. Presets live in `MIX_PRESETS`; settings in `st.automix`. Off is fully transparent.
 - **Note budget.** `osc()` records every oscillator's end time (`VOICE_ENDS`). `voiceRoom(e)` in `playClipEvent` skips background notes from pads and sections (pad chords, arpeggios, strums, quiet notes) when about 140 oscillators are sounding (220 with the lighter sound off); kick, snare, bass and lead carry on to 30% past that. Phones crackle, then go silent, when overloaded.
 - **Safety net.** `23-guard.js` checks twice a second while something plays: resumes a suspended context, and if the audio clock stalls, the output goes NaN, or it's dead silent for 2.5 s while notes are sounding, it closes the context, rebuilds the engine and restarts the band, pads or song.
+- **Drum programmer.** `24-drums.js`, inspired by the Boss BR series. `DRUM_STYLES` holds each style's verse patterns as 16-step strings (`k` kick, `s` snare, `h`/`o` closed/open hat, `c` crash, `t` toms 1–4; `X x - g` for loudness), its kit, suggested tempo, intro and ending type and length, and its two fill types. Fills, intros and endings are built by rule (`fillBar`, `introBars`, `endingBars`). Any part can be replaced by drums from a catch (`SONG.drums.mine`). `drumPlan(list, what)` runs inside `playList`: it marks every bar with its part (`it.d`), adds intro and ending bars to a whole-song play, puts a fill on the last bar before each change, and a crash after fills. `drumStep` plays it from `songPlayStep`. Settings and hand edits (`edits`, keyed `chipIndex:bar`) live in `SONG.drums`, saved with the song and in backups. A looping section gets its verse part and a fill on its last bar.
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
 ### Saved data (localStorage keys)
@@ -119,6 +122,7 @@ Working and tested on phone and desktop sizes:
 - 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete
 - Sketch pad (XY, assignable axes, beat and note repeat), keyboard with multi-touch, recording into new catches with fixed or open length
 - Sections and song order; teach the band from a section or the song
+- Drum programmer: 13 styles, six parts each, a drum arrangement under the song with automatic fills, intro and ending, bar-by-bar editing, and your own drums for any part
 - Auto mix with 8 presets (Balanced, Lead out front, Heavy, Club, Wide and cinematic, Warm and lo-fi, Under the game, Just my faders) and live meters
 - Make a pad fit another pad: length, notes, octave and sound, previewed together, never changing the original
 - Save your work: the song, a section or anything you hear as a WAV file (download or share); backup files to keep work safe or move it between devices, with undo
