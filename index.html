@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shmup Music Director</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="tl"><h1>Music director</h1><span id="status" class="status">Stopped</span></div>
+  <div class="tr"><a class="btn join" id="joinIn" href="https://github.com/T-339/music-director#readme" target="_blank" rel="noopener" title="See how it works, suggest ideas, or build your own version">Join in</a><button class="btn" id="topCatch" type="button" hidden>Catch 4 bars</button><button class="btn stopall" id="stopAll" type="button">■ Stop all</button></div>
+</header>
+<main class="wrapx">
+<div class="tab" id="tab-band" hidden>
+  <section class="stage" aria-label="Live score">
+    <div class="roll"><canvas id="roll" aria-label="Scrolling piano roll of every layer"></canvas></div>
+    <div class="transport">
+      <button class="btn primary" id="play" type="button">Start the band</button>
+      <button class="btn" id="gamefx" type="button" aria-pressed="true" title="Beam, overcharge drone, shield-offline muffling and simulated play">Game effects on</button>
+      <button class="btn hot" id="beam" type="button">Fire beam</button>
+      <button class="btn" id="melt" type="button">Meltdown</button>
+      <button class="btn" id="newmel" type="button">New melody now</button>
+      <button class="btn" id="acoustic" type="button">Acoustic moment</button>
+      <div class="readout"><span>Key <b id="rKey">G# minor</b></span><span>Tempo <b id="rBpm">118</b></span><span>Chord <b id="rChord">–</b></span><span>Section <b id="rSec">–</b></span></div>
+    </div>
+  </section>
+  <section class="card wide inspire" aria-label="Teach the band">
+    <h2>Teach the band</h2>
+    <p>Play your song (or one section) to the band. It borrows your chords, melodies, bass lines and drum grooves, mixed with its own ideas, so it keeps throwing up new parts that fit with what you've made. Catch the good bits as usual.</p>
+    <div id="insCtl"></div>
+  </section>
+  <section class="card wide brain" aria-label="Band brain">
+    <h2>Band brain</h2>
+    <p>How the band plays together: each player sits slightly ahead of or behind the beat, melodies breathe and shape their phrases, and a conductor only changes things at the end of a phrase, with a fill or a drop to lead into it. Switch it off to compare with the old robot band.</p>
+    <div id="brainCtl"></div>
+  </section>
+  <section class="card wide" aria-label="Sounds">
+    <h2>Sounds</h2>
+    <p>Roll the dice for a new band sound, pick a style, or tap a layer to choose its instrument and shape it yourself. Lock a layer (in its panel) to keep it when you roll.</p>
+    <div class="cbtns" id="soundTools"></div>
+    <div class="cbtns" id="soundStyles"></div>
+    <div class="sndgrid" id="soundGrid"></div>
+  </section>
+  <section class="card wide" aria-label="Catch">
+    <div class="shelfhead">
+      <div><h2>Catch</h2><p>Everything the band plays is being recorded, layer by layer. When you hear something good, catch it (or press C for the last 4 bars). Your catches go to the Capture tab.</p></div>
+      <div class="seg" id="catchBtns"></div>
+    </div>
+  </section>
+  <section class="card wide path" aria-label="Your path">
+    <h2>Your path to the full instrument</h2>
+    <ol class="steps">
+      <li><b>Listen and catch</b> (done). Steer the band, solo layers by clicking their names, catch moments, keep the good layers.</li>
+      <li class="now"><b>Edit, pad up and build sections</b> (here now). Fix notes on the step sequencer, play catches from pads, record pad passages into sections and line them up into a song (A B A B C B).</li>
+      <li class="now"><b>Shape every sound</b> (here now): new instruments (trance supersaw, drawbar organ, nylon and twangy guitars, bossa and country comping, lo-fi synth, choir, industrial and brushes kits, upright and grinding bass) and a sound panel for each layer. Pads can have their own sound too.</li>
+      <li><b>Perform</b> with a drag pad that bends filters, effects and intensity live.</li>
+      <li class="now"><b>Teach the band</b> (here now, first version): your recorded sections steer the band towards their chords, melodies and grooves, with a healthy dose of randomness, so it throws up the next section for you to catch.</li>
+      <li><b>Bring your own</b>: your guitar and recordings in the loop, ready for the VR music room.</li>
+    </ol>
+  </section>
+  <div class="grid">
+    <section class="card" aria-label="Game state">
+      <h2>Who's driving</h2>
+      <div class="seg" id="modes"></div>
+      <p id="modeNote"></p>
+      <div id="gameBox">
+        <div class="row"><div class="rh"><label for="meter">Shield meter</label><output id="meterV"></output></div><input type="range" id="meter" min="0" max="150" step="1" value="30"></div>
+        <div class="row"><div class="rh"><label for="danger">Danger (enemies and bullets)</label><output id="dangerV"></output></div><input type="range" id="danger" min="0" max="1" step="0.05" value="0.3"></div>
+        <label class="chk"><input type="checkbox" id="nerf"> Shield offline (after a beam)</label>
+        <label class="chk"><input type="checkbox" id="autoplay"> Simulate play (fills, fires, cools down by itself)</label>
+      </div>
+      <div id="dirBox">
+        <div class="row"><div class="rh"><label for="inten">Intensity</label><output id="intenV"></output></div><input type="range" id="inten" min="0" max="1" step="0.05" value="0.5"></div>
+        <div class="seg" id="sections"></div>
+      </div>
+      <h2>Evolution</h2>
+      <div class="row"><div class="rh"><label for="evo">Bars for a new melody to rise</label><output id="evoV"></output></div><input type="range" id="evo" min="8" max="48" step="4" value="16"></div>
+      <div class="row"><div class="rh"><label for="acFreq">Acoustic moments</label><output id="acFreqV"></output></div><input type="range" id="acFreq" min="0" max="1" step="0.05" value="0.25"></div>
+      <div class="row"><div class="rh"><label for="progEvo">Chord changes evolve</label><output id="progEvoV"></output></div><input type="range" id="progEvo" min="0" max="1" step="0.05" value="0.4"></div>
+    </section>
+
+    <section class="card" aria-label="Instruments and mix">
+      <h2>Mix</h2>
+      <div id="mixer"></div>
+    </section>
+
+    <section class="card" aria-label="Key, effects and your own track">
+      <h2>Key and feel</h2>
+      <div class="row"><label for="key">Key</label><select id="key"></select></div>
+      <div class="row"><label for="mode">Scale</label><select id="mode"><option value="aeolian">Natural minor (dark, epic)</option><option value="harmonic">Harmonic minor (dramatic)</option><option value="phrygian">Phrygian (menacing)</option><option value="dorian">Dorian (driving, hopeful)</option><option value="mixolydian">Mixolydian (heroic anthem)</option><option value="ionian">Major (bright, triumphant)</option></select></div>
+      <div class="row"><div class="rh"><label for="bpm">Tempo</label><output id="bpmV"></output></div><input type="range" id="bpm" min="80" max="180" step="1" value="118"></div>
+      <h2>Effects</h2>
+      <div id="fx"></div>
+      <label class="chk"><input type="checkbox" id="gate" checked> Gated reverb on the snare</label>
+      <label class="chk"><input type="checkbox" id="lite"> Lighter sound for phones (fewer stacked oscillators, so less chance of crackles when lots is playing)</label>
+      <h2>Your own track</h2>
+      <p>Load one of your recordings. The page finds its tempo and key, plays it, and the rest of the band follows it and reacts to the game around it. Steady-tempo tracks work best.</p>
+      <input class="file" type="file" id="file" accept="audio/*">
+      <p class="note" id="trackInfo">No track loaded.</p>
+      <div id="trackBox" hidden>
+        <div class="row"><div class="rh"><label for="trackVol">Your track's level</label><output id="trackVolV"></output></div><input type="range" id="trackVol" min="0" max="1" step="0.05" value="0.85"></div>
+        <label class="chk"><input type="checkbox" id="trackOn" checked> Play my track (band follows its tempo and key)</label>
+        <p class="note">Tip: mute the band's drums or lead in the mix if your track already has them.</p>
+      </div>
+    </section>
+  </div>
+  <section class="card wide joincard" aria-label="Build this with us">
+    <h2>Build this with us</h2>
+    <p class="note">This is an open idea lab. Play with it, then tell us what it should do next, or get your own AI to build it. Everything you need is in one design sheet.</p>
+    <div class="transport">
+      <a class="btn" href="https://github.com/T-339/music-director/blob/main/HANDOVER.md" target="_blank" rel="noopener">How it works (design sheet)</a>
+      <a class="btn" href="https://github.com/T-339/music-director/issues" target="_blank" rel="noopener">Ideas board</a>
+      <a class="btn" href="https://github.com/T-339/music-director/fork" target="_blank" rel="noopener">Make your own version</a>
+    </div>
+    <p class="note">Your catches, pads and songs stay in your own browser. Nothing is sent anywhere.</p>
+  </section>
+  <p class="note" style="margin-top:14px">Built from an analysis of Terry's Flow track (about 118 beats a minute, G# minor, a i–VII–VI chord journey that starts dark and builds). Nothing from the recording is copied; the band plays its own notes by rules.</p>
+</div>
+
+<div class="tab" id="tab-capture" hidden>
+  <section class="card" aria-label="Your catches">
+    <div class="shelfhead"><div><h2>Your catches</h2></div><div class="seg" id="capCatch"></div></div>
+    <div id="shelf" class="shelf strip"></div>
+    <p class="note" id="shelfEmpty">No catches yet. On the Band tab, start the band, wait for a moment you like, then press a Catch button.</p>
+  </section>
+  <section class="card" aria-label="Pads while you edit">
+    <div class="shelfhead"><div><h2>Pads</h2><p class="note">Play pads under your edit. They wait for each other so loops start together.</p></div></div>
+    <div class="seg" id="padQ2"></div>
+    <div class="pads mini" id="padsMini"></div>
+  </section>
+  <div id="capEditSlot">
+  <section class="card" id="editor" hidden aria-label="Note editor">
+    <div class="edhead"><h2 id="edTitle">Edit notes</h2><div class="seg" id="edLayers"></div></div>
+    <div class="cbtns" id="edQuick"></div>
+    <p class="note dropnote" id="edDropped" hidden></p>
+    <div class="cbtns navrow" id="edNav"></div>
+    <div class="edwrap"><canvas id="edCv" tabindex="0" aria-label="Picture of this bar's notes. Tap a note to pick it."></canvas></div>
+    <div class="cbtns" id="edDrums" hidden></div>
+    <div class="steps16" id="edSteps" role="group" aria-label="The 16 steps of this bar"></div>
+    <div class="selpanel" id="edSel"></div>
+    <div class="cbtns" id="edTools"></div>
+    <p class="note" id="edHelp"></p>
+  </section>
+  </div>
+</div>
+
+<div class="tab" id="tab-pads" hidden>
+  <section class="card" aria-label="Record a passage">
+    <h2>Record a passage</h2>
+    <p>Pick a section, press Record, then play your pads. Each bar is added to that section.</p>
+    <div id="recBarPads"></div>
+  </section>
+  <section class="card" aria-label="Pad grid">
+    <div class="shelfhead">
+      <div><h2>Pads</h2><p>Tap a pad and it waits for the start of the next loop of what's already playing, so parts recorded together start together. Tap again and it finishes its loop, then drops out. Change the timing below.</p></div>
+      <div class="seg" id="padCtl"></div>
+    </div>
+    <div class="seg" id="padQ1"></div>
+    <div class="pads" id="pads"></div>
+  </section>
+  <section class="card" aria-label="Sketch pad">
+    <div class="shelfhead"><div><h2>Sketch pad</h2><p class="note">Pick a pad, choose what each direction does, then drag your finger around the square.</p></div></div>
+    <div id="skCtl"></div>
+    <div class="sktime"><canvas id="skTime" aria-label="Where you are in the loop"></canvas></div>
+    <div class="skwrap"><canvas id="skCv" aria-label="Sketch pad: drag to play"></canvas></div>
+    <div class="note skread" id="skRead"></div>
+    <div class="kbhead"><b>Keys</b><span class="note" id="kbRange"></span><span class="sp"></span>
+      <button class="btn" id="kbDown" type="button" aria-label="Keys down an octave">‹ Oct</button><button class="btn" id="kbFit" type="button">Centre</button><button class="btn" id="kbUp" type="button" aria-label="Keys up an octave">Oct ›</button><button class="btn" id="kbOct" type="button">2 octaves</button></div>
+    <div class="kbwrap"><div id="kbKeys" class="kbkeys" role="group" aria-label="Keyboard: plays the sketch pad's chosen pad sound"></div></div>
+    <p class="note">The keys play the chosen pad's sound. Lit dots mark notes in the band's key (the brighter one is the home note). Hold a key with one hand and drag on the square with the other to shape it: filter, echo, distortion, note repeat and the rest.</p>
+  </section>
+  <div id="padEditSlot"></div>
+</div>
+
+<div class="tab" id="tab-song" hidden>
+  <section class="card" aria-label="Sections">
+    <h2>Sections</h2>
+    <p>Each section is a passage recorded from your pads (verse, chorus, bridge…). Record into one from here or from the Pads tab, and record again to add more to its end. Tap a bar to pick it.</p>
+    <div id="recBarSong"></div>
+    <div class="cbtns" id="songCtl"></div>
+    <div class="songwrap"><canvas id="songCv" aria-label="This section: one column per bar, one row per pad"></canvas></div>
+    <div class="songkey" id="songKey"></div>
+  </section>
+  <section class="card" aria-label="Song structure">
+    <h2>Song structure</h2>
+    <p>Line your sections up, for example A B A B C B. Tap a letter to add it; tap a block in the line to pick it.</p>
+    <div class="cbtns" id="structAdd"></div>
+    <div class="struct" id="structLine"></div>
+    <div class="cbtns" id="structCtl"></div>
+    <div class="cbtns"><button class="btn hot" id="feedBand" type="button">▶ Teach the band this song</button><button class="btn" id="feedSec" type="button">Teach the band this section</button></div>
+  </section>
+</div>
+</main>
+<div id="padSheet" class="sheet" role="dialog" aria-label="Pad options" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<nav class="tabbar" aria-label="Screens">
+  <button type="button" data-tab="band"><span class="ic">♫</span>Band</button>
+  <button type="button" data-tab="capture"><span class="ic">✎</span>Capture<i class="badge" id="capBadge" hidden></i></button>
+  <button type="button" data-tab="pads"><span class="ic">▦</span>Pads</button>
+  <button type="button" data-tab="song"><span class="ic">▤</span>Song</button>
+</nav>
+<script src="js/00-core.js"></script>
+<script src="js/01-audio.js"></script>
+<script src="js/02-composer.js"></script>
+<script src="js/03-brain.js"></script>
+<script src="js/04-game.js"></script>
+<script src="js/05-capture.js"></script>
+<script src="js/06-scheduler.js"></script>
+<script src="js/07-own-track.js"></script>
+<script src="js/08-roll.js"></script>
+<script src="js/09-pads.js"></script>
+<script src="js/10-sketch.js"></script>
+<script src="js/11-keys.js"></script>
+<script src="js/12-sounds-ui.js"></script>
+<script src="js/13-dice.js"></script>
+<script src="js/14-song.js"></script>
+<script src="js/15-teach.js"></script>
+<script src="js/16-editor.js"></script>
+<script src="js/17-shelf.js"></script>
+<script src="js/18-controls.js"></script>
+<script src="js/19-start.js"></script>
+</body>
+</html>
