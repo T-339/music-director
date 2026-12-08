@@ -40,6 +40,7 @@ function buildGraph() {
   G0 = { lay, duck, duckPad, guitarIn, verbIn, dlyIn, gateIn }; RIGS.clear();
   G = { lim, comp, master, tone, warm, bus, verbIn, gateIn, dly, fb, dlyIn, lay, duck, duckPad, drive, guitarIn, leadCurve: driveCurve(st.fx.drive * 0.8), tension, tOscs, rf, rg, noise: nb };
   buildLayerStrips(); applyFx(); applyMix();
+  if (typeof mixAttach === 'function') mixAttach();   // auto mix (22-mix.js) slots in after the layer strips
 }
 function applyFx() {
   if (!G) return;

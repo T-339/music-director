@@ -80,6 +80,7 @@ function padRig(i) {
     n.low.type = 'lowshelf'; n.low.frequency.value = 220; n.mid.type = 'peaking'; n.mid.frequency.value = 1000; n.mid.Q.value = 0.9; n.high.type = 'highshelf'; n.high.frequency.value = 3500; n.tone.type = 'lowpass'; n.tone.Q.value = 0.7;
     n.in.connect(n.low); n.low.connect(n.mid); n.mid.connect(n.high); n.high.connect(n.drv); n.drv.connect(n.tone); n.tone.connect(n.vol); n.vol.connect(n.pan); n.pan.connect(dest);
     n.pan.connect(n.rev); n.rev.connect(G0.verbIn); n.pan.connect(n.del); n.del.connect(G0.dlyIn);
+    if (typeof mixPadStrip === 'function') mixPadStrip(i, key, n);   // auto mix (22-mix.js) evens out pads of the same kind
     r.strips[key] = n; applyPadFx(i); return n.in;
   };
   r.lay = {}; for (const k of Object.keys(G0.lay)) Object.defineProperty(r.lay, k, { get: () => r.strip('lay.' + k) });
@@ -97,7 +98,8 @@ function applyPadFx(i) {
 }
 // run fn with the instruments pointed at pad i's strip
 function withPad(i, fn) {
-  if (!G0 || i == null || !padOf(i) || !(padFxOn(padOf(i)) || liveFxOn(i))) { const prev = CUR_PAD; CUR_PAD = i; try { return fn(); } finally { CUR_PAD = prev; } }
+  // pads with their own sound settings get their own channel strip; with auto mix on, every pad does, so it can balance them
+  if (!G0 || i == null || !padOf(i) || !(padFxOn(padOf(i)) || liveFxOn(i) || (st.automix && st.automix.on && typeof i === 'number'))) { const prev = CUR_PAD; CUR_PAD = i; try { return fn(); } finally { CUR_PAD = prev; } }
   const r = padRig(i), saved = { lay: G.lay, duck: G.duck, duckPad: G.duckPad, guitarIn: G.guitarIn, verbIn: G.verbIn, dlyIn: G.dlyIn, gateIn: G.gateIn };
   G.lay = r.lay; G.duck = r.strip('duck'); G.duckPad = r.strip('duckPad'); G.guitarIn = r.strip('guitarIn'); G.verbIn = r.sends.verbIn; G.dlyIn = r.sends.dlyIn; G.gateIn = r.sends.gateIn;
   const prev = CUR_PAD; CUR_PAD = i;

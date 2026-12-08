@@ -188,3 +188,13 @@ main.wrapx{padding-bottom:96px}
 /* ---- make a pad fit another pad (21-fit.js) ---- */
 #padSheet.fitting h3{font-size:14px;margin:14px 0 6px;opacity:.9}
 #padSheet .fitpads .btn{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- auto mix (22-mix.js) ---- */
+.ampresets .btn{font-size:13px}
+.ammeters{margin-top:10px;display:grid;gap:4px}
+.amrow{display:grid;grid-template-columns:minmax(90px,38%) 1fr 62px;gap:8px;align-items:center;font-size:12px}
+.amrow.ampad{opacity:.85}
+.amname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ambar{height:8px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.ambar i{display:block;height:100%;background:linear-gradient(90deg,#2f6b5a,#4fe3c1)}
+.amadj{text-align:right;font-variant-numeric:tabular-nums;opacity:.85}

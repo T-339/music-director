@@ -63,10 +63,12 @@ js/18-controls.js   Band tab sliders and switches
 js/19-start.js      tabs, top bar, start-up
 js/20-export.js     Save your work: audio files (song, section, record what I hear) and backup files
 js/21-fit.js        Make a pad fit another pad: fold/trim length, fit notes to its chords, octave, borrow its tone and instrument
+js/22-mix.js        Auto mix: rides every layer's and pad's level live, makes room for bass and lead, mix presets
 tools/bundle.py     makes a single-file copy at dist/music-director.html
 tools/smoke.py      quick automated check that the page loads and plays without errors
 tests/export.py     tests audio export and backup save/load/undo
 tests/fit.py        tests making a pad fit another pad
+tests/mix.py        tests auto mix: balance before/after, faders respected, presets, pads evened out
 contributions/      the change log: one small file per change (see section 8)
 ```
 
@@ -87,6 +89,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **Audio export.** `20-export.js` taps the very end of the chain (`G.lim`, after the limiter) with an AudioWorklet (ScriptProcessor fallback) and writes 16-bit stereo WAV at the device's sample rate. It records in real time: the song or section plays through once. Leading silence is trimmed, and a 2.5s reverb tail is kept after the last bar. Recordings stop at 15 minutes. A MediaRecorder makes a small Opus/WebM (or AAC) copy at the same time. Inside claude.ai, files are saved through Claude's `downloads` capability, which refuses .wav, so only the small file and backups can be saved there.
 - **Backups.** A backup is a JSON file `{ app: 'music-director', format: 1, saved, data }`, where `data` holds every `music-director*` localStorage value as saved text (except the open tab). Loading one replaces everything, after storing the previous state under `md-undo-restore` so it can be undone. If you add a new saved key, start it with `music-director` and backups include it automatically. Bump `format` only if old apps couldn't read the new file.
 - **Fitting pads.** `21-fit.js` builds a new catch from a pad's catch, shaped to another pad. It sets the length (fold, picking bar by bar the part that best fits the other pad's chords, or a window, or repeat), moves the notes into the other pad's key and scale, and nudges them onto its chords. Gentle mode fixes out-of-key notes and semitone clashes; strict lands every strong note on a chord note. Bass goes to root or fifth, and guitar chords to the root with the right third. It can also copy the other pad's tone settings and instrument. While you try it, `PADS[i].fitPreview` holds the original, and `savePads` writes the original, so a reload never loses it. The kept catch records `fitFrom`, `fitTo` and `fitOrig` (the pad's old sound) for "Put the original back".
+- **Auto mix.** `22-mix.js` adds a stage after each layer's strip: low cut → a 2.4 kHz dip → auto gain → stereo position. It also adds a mix-bus EQ and trim between `G.bus` and `G.tone`, and sets the bus compressor. Ten times a second it measures each playing part's loudness, K-weighted like LUFS, ignoring silence. It moves each gain toward where the preset says that part should sit around the average of what's playing (2 dB a second, faster when far off; cut up to 18 dB, boost up to 12). Mixer faders and pad volumes are offsets, so your moves are kept rather than undone. While the lead plays, the busy parts dip. Pads of the same layer are evened out with each other inside their own strip; with auto mix on, every pad gets a strip. Presets live in `MIX_PRESETS`; settings in `st.automix`. Off is fully transparent.
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
 ### Saved data (localStorage keys)
@@ -113,6 +116,7 @@ Working and tested on phone and desktop sizes:
 - 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete
 - Sketch pad (XY, assignable axes, beat and note repeat), keyboard with multi-touch, recording into new catches with fixed or open length
 - Sections and song order; teach the band from a section or the song
+- Auto mix with 8 presets (Balanced, Lead out front, Heavy, Club, Wide and cinematic, Warm and lo-fi, Under the game, Just my faders) and live meters
 - Make a pad fit another pad: length, notes, octave and sound, previewed together, never changing the original
 - Save your work: the song, a section or anything you hear as a WAV file (download or share); backup files to keep work safe or move it between devices, with undo
 
