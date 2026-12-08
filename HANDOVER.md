@@ -2,7 +2,7 @@
 
 > **This is the single source of truth.** People and AIs both start here.
 > If you change how something works, update this sheet in the same change.
-> Owner: Terry (T-339). Last full update: 8 December 2026.
+> Owner: Terry (T-339). Last full update: 8 December 2026 (Save your work added).
 
 ---
 
@@ -60,13 +60,17 @@ js/15-teach.js      teach the band from a section or the song
 js/16-editor.js     the note editor: step sequencer, d-pad, dial, follow and scroll
 js/17-shelf.js      the shelf of catches on the Capture tab
 js/18-controls.js   Band tab sliders and switches
-js/19-start.js      tabs, top bar, start-up (loads last)
+js/19-start.js      tabs, top bar, start-up
+js/20-export.js     Save your work: audio files (song, section, record what I hear) and backup files
 tools/bundle.py     makes a single-file copy at dist/music-director.html
 tools/smoke.py      quick automated check that the page loads and plays without errors
+tests/export.py     tests audio export and backup save/load/undo
 contributions/      the change log: one small file per change (see section 8)
 ```
 
 **Important:** the JS files are plain scripts, not modules. They all share one global scope and load **in number order**. A file can use anything defined in an earlier file. If code in an early file needs something from a later file *while the page is loading*, move that call into `19-start.js`. (Function calls made later, when someone presses a button, are fine.)
+
+Files numbered **after 19** are self-contained add-ons: they load once the app is running, wire up their own buttons, and nothing earlier depends on them. New features that bolt on (rather than change the engine) are best added this way.
 
 ### Key ideas in the engine
 
@@ -78,6 +82,8 @@ contributions/      the change log: one small file per change (see section 8)
 - **Pads** (`PADS`, 16 slots) point to a catch and hold that pad's lane choice, effects (`fx`) and sound overrides (`snd`).
 - **Sections and song** (`SONG`) hold their own snapshot copies of catches, so deleting a pad or catch never breaks a section.
 - **The band brain** (`03-brain.js`) adds swing, groove, tiny timing and velocity variations, ghost notes, fills before changes, and staggered entries. It can be switched off ("robot band").
+- **Audio export.** `20-export.js` taps the very end of the chain (`G.lim`, after the limiter) with an AudioWorklet (ScriptProcessor fallback) and writes 16-bit stereo WAV at the device's sample rate. It records in real time: the song or section plays through once. Leading silence is trimmed, and a 2.5s reverb tail is kept after the last bar. Recordings stop at 15 minutes.
+- **Backups.** A backup is a JSON file `{ app: 'music-director', format: 1, saved, data }`, where `data` holds every `music-director*` localStorage value as saved text (except the open tab). Loading one replaces everything, after storing the previous state under `md-undo-restore` so it can be undone. If you add a new saved key, start it with `music-director` and backups include it automatically. Bump `format` only if old apps couldn't read the new file.
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
 ### Saved data (localStorage keys)
@@ -92,6 +98,8 @@ contributions/      the change log: one small file per change (see section 8)
 | `music-director-sketch` | sketch pad settings |
 | `music-director-inspire` | teach-the-band settings |
 | `music-director-tab` | which tab was open |
+| `md-undo-restore` | what you had before loading a backup (for Undo) |
+| `md-last-backup` | when you last saved a backup |
 
 ## 5. Where it's up to (December 2026)
 
@@ -102,17 +110,19 @@ Working and tested on phone and desktop sizes:
 - 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete
 - Sketch pad (XY, assignable axes, beat and note repeat), keyboard with multi-touch, recording into new catches with fixed or open length
 - Sections and song order; teach the band from a section or the song
+- Save your work: the song, a section or anything you hear as a WAV file (download or share); backup files to keep work safe or move it between devices, with undo
 
 ## 6. Roadmap and open ideas
 
 These are Terry's next directions. The **ideas board** (GitHub Issues) is where new ones go.
 
 - **Tidy the interface.** It has grown feature by feature; it needs one clear, consistent touch design. (Big one; talk on the ideas board before starting.)
-- **Export.** Save a song as an audio file (WAV) and as a backup file you can load on another device.
+- **Smaller audio files.** WAV is big (about 10 MB a minute). An MP3 or Opus option would suit sharing on Telegram.
+- **Add from a backup.** Loading a backup currently replaces everything. Picking catches or sections out of a friend's backup to add to your own would let people swap ideas.
 - **Tune by ear.** Teach-the-band and the band brain need tuning so the band sounds less mechanical.
 - **Live guitar input.** Plug a guitar in and loop it alongside the band (may need a local app for low latency).
 - **VR version.** The same workflow with motion controllers.
-- **Share a song.** A way to swap songs or pads between friends (without a server, for example a file).
+- **Share a song.** Backup files already work for swapping everything; a lighter "send one song or pad" file would be friendlier.
 
 ## 7. How to try it
 

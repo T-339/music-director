@@ -25,6 +25,7 @@
       <button class="btn" id="melt" type="button">Meltdown</button>
       <button class="btn" id="newmel" type="button">New melody now</button>
       <button class="btn" id="acoustic" type="button">Acoustic moment</button>
+      <button class="btn" id="recHear" type="button" aria-pressed="false" title="Record everything you hear to an audio file">● Record what I hear</button>
       <div class="readout"><span>Key <b id="rKey">G# minor</b></span><span>Tempo <b id="rBpm">118</b></span><span>Chord <b id="rChord">–</b></span><span>Section <b id="rSec">–</b></span></div>
     </div>
   </section>
@@ -193,6 +194,17 @@
     <div class="cbtns" id="structCtl"></div>
     <div class="cbtns"><button class="btn hot" id="feedBand" type="button">▶ Teach the band this song</button><button class="btn" id="feedSec" type="button">Teach the band this section</button></div>
   </section>
+  <section class="card" id="exportCard" aria-label="Save your work">
+    <h2>Save your work</h2>
+    <h3>As audio</h3>
+    <p>Saves a WAV file you can play anywhere, send to friends or load into other music software. The song or section plays through once while it records, so keep this page open.</p>
+    <div class="cbtns" id="expAudio"></div>
+    <div id="expResult"></div>
+    <h3>Backup file</h3>
+    <p>Everything you've made lives only in this browser. A backup file holds all your catches, pads, sections, song and settings, so you can keep them safe or load them on another phone or computer.</p>
+    <div class="cbtns" id="expBackup"></div>
+    <div id="expBackupMsg"></div>
+  </section>
 </div>
 </main>
 <div id="padSheet" class="sheet" role="dialog" aria-label="Pad options" hidden></div>
@@ -223,5 +235,6 @@
 <script src="js/17-shelf.js"></script>
 <script src="js/18-controls.js"></script>
 <script src="js/19-start.js"></script>
+<script src="js/20-export.js"></script>
 </body>
 </html>
