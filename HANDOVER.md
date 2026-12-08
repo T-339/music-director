@@ -66,12 +66,14 @@ js/21-fit.js        Make a pad fit another pad: fold/trim length, fit notes to i
 js/22-mix.js        Auto mix: rides every layer's and pad's level live, makes room for bass and lead, mix presets
 js/23-guard.js      Safety net: notices if the audio engine dies (stalled, broken or silent) and rebuilds it, restoring what was playing
 js/24-drums.js      Drum programmer: 13 styles with Intro / Verse A / Verse B / Fill A / Fill B / Ending, and the song's drum arrangement
+js/25-drum-machine.js  Live drum machine on the Pads tab: Start, Verse A/B, Fill, Ending, Stop; records into sections
 tools/bundle.py     makes a single-file copy at dist/music-director.html
 tools/smoke.py      quick automated check that the page loads and plays without errors
 tests/export.py     tests audio export and backup save/load/undo
 tests/fit.py        tests making a pad fit another pad
 tests/mix.py        tests auto mix: balance before/after, faders respected, presets, pads evened out
 tests/drums.py      tests the drum programmer and drum arrangement
+tests/drum_machine.py  tests the live drum machine
 contributions/      the change log: one small file per change (see section 8)
 ```
 
@@ -96,6 +98,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **Note budget.** `osc()` records every oscillator's end time (`VOICE_ENDS`). `voiceRoom(e)` in `playClipEvent` skips background notes from pads and sections (pad chords, arpeggios, strums, quiet notes) when about 140 oscillators are sounding (220 with the lighter sound off); kick, snare, bass and lead carry on to 30% past that. Phones crackle, then go silent, when overloaded.
 - **Safety net.** `23-guard.js` checks twice a second while something plays: resumes a suspended context, and if the audio clock stalls, the output goes NaN, or it's dead silent for 2.5 s while notes are sounding, it closes the context, rebuilds the engine and restarts the band, pads or song.
 - **Drum programmer.** `24-drums.js`, inspired by the Boss BR series. `DRUM_STYLES` holds each style's verse patterns as 16-step strings (`k` kick, `s` snare, `h`/`o` closed/open hat, `c` crash, `t` toms 1–4; `X x - g` for loudness), its kit, suggested tempo, intro and ending type and length, and its two fill types. Fills, intros and endings are built by rule (`fillBar`, `introBars`, `endingBars`). Any part can be replaced by drums from a catch (`SONG.drums.mine`). `drumPlan(list, what)` runs inside `playList`: it marks every bar with its part (`it.d`), adds intro and ending bars to a whole-song play, puts a fill on the last bar before each change, and a crash after fills. `drumStep` plays it from `songPlayStep`. Settings and hand edits (`edits`, keyed `chipIndex:bar`) live in `SONG.drums`, saved with the song and in backups. A looping section gets its verse part and a fill on its last bar.
+- **Live drum machine.** `25-drum-machine.js` (`DM`). It decides each bar at step 0 (`dmDecide`): intro, verse (looping), fill, ending or stop, from a one-slot queue (`DM.q`). A fill pressed in the first half of a verse bar rewrites that bar in place (`dmFill`). It starts like a pad (`launchPoint`), counts as a loop in `masterCycle`, silences the band's own drums while on (02-composer), and is stopped by `stopMusic`. While a section records, each bar gets a `{ dm: true, part, kit, style, ev }` entry holding the exact hits played. `songPlayStep` plays those, and the arrangement treats them as the section's own drums. Settings: `music-director-dm`.
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
 ### Saved data (localStorage keys)
@@ -112,6 +115,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 | `music-director-tab` | which tab was open |
 | `md-undo-restore` | what you had before loading a backup (for Undo) |
 | `md-last-backup` | when you last saved a backup |
+| `music-director-dm` | drum machine options (intro, fill when switching, verse) |
 
 ## 5. Where it's up to (December 2026)
 
@@ -122,6 +126,7 @@ Working and tested on phone and desktop sizes:
 - 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete
 - Sketch pad (XY, assignable axes, beat and note repeat), keyboard with multi-touch, recording into new catches with fixed or open length
 - Sections and song order; teach the band from a section or the song
+- Live drum machine on the Pads tab (Start, Verse A/B, Fill, Ending), recorded into sections with the pads
 - Drum programmer: 13 styles, six parts each, a drum arrangement under the song with automatic fills, intro and ending, bar-by-bar editing, and your own drums for any part
 - Auto mix with 8 presets (Balanced, Lead out front, Heavy, Club, Wide and cinematic, Warm and lo-fi, Under the game, Just my faders) and live meters
 - Make a pad fit another pad: length, notes, octave and sound, previewed together, never changing the original

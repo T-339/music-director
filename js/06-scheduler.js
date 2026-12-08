@@ -23,5 +23,5 @@ function startMusic(at) {
   if (track.buf && st.trackOn) startTrack(nextTime);
 
 }
-function stopMusic() { stopClip(); for (const p of PADS) { p.playing = false; p.queued = null; } padsDirty = true; playing = false; clearInterval(timer); stopTrack(); if (G) { const t = ac.currentTime; G.bus.gain.setTargetAtTime(0, t, 0.15); setTimeout(() => { if (!playing && G) G.bus.gain.setValueAtTime(1, ac.currentTime); }, 900); } }
+function stopMusic() { if (typeof DM !== 'undefined') { DM.on = false; DM.q = null; DM.cur = null; DM.dirty = true; } stopClip(); for (const p of PADS) { p.playing = false; p.queued = null; } padsDirty = true; playing = false; clearInterval(timer); stopTrack(); if (G) { const t = ac.currentTime; G.bus.gain.setTargetAtTime(0, t, 0.15); setTimeout(() => { if (!playing && G) G.bus.gain.setValueAtTime(1, ac.currentTime); }, 900); } }
 

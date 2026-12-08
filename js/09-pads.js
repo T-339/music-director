@@ -15,6 +15,7 @@ function masterCycle(excludePad, excludeLive) {
   let best = null;
   for (const p of PADS) { if (!p.playing || p === excludePad) continue; const c = clipById(p.clipId); if (!c) continue; const len = loopOf(c).len; if (!best || len > best.len) best = { s: p.start, len }; }
   if (!excludeLive && live.clip && absStep() >= live.begin) { const len = loopOf(live.clip).len; if (!best || len > best.len) best = { s: live.start, len }; }
+  if (typeof DM !== 'undefined' && DM.on && absStep() >= DM.startBar * 16) { const len = 16 * Math.max(1, partBars(DM.verse).length); if (!best || len > best.len) best = { s: DM.startBar * 16, len }; }   // the drum machine's verse loop
   return best;
 }
 function launchPoint(excludePad, excludeLive) {
@@ -30,7 +31,7 @@ function launchPoint(excludePad, excludeLive) {
   if (!excludeLive && live.clip && live.begin > abs) return live.begin;
   return nextBar;
 }
-function nothingRunning() { return !state.bandOn && !live.clip && !PADS.some((q) => q.playing || q.queued) && !SP.on; }
+function nothingRunning() { return !state.bandOn && !live.clip && !PADS.some((q) => q.playing || q.queued) && !SP.on && !(typeof DM !== 'undefined' && DM.on); }
 function togglePad(i) {
   const p = PADS[i]; if (!p.clipId || !clipById(p.clipId)) return;
   const abs0 = playing ? absStep() : 0;

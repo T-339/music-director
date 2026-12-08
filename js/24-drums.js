@@ -156,7 +156,7 @@ function drumStep(it, t, s) {
 }
 function barHasDrums(it) {
   const sec = SONG.sections[it.sec], bar = sec && sec.bars[it.bar]; if (!bar) return false;
-  return bar.some((x) => { const c = secClip(sec, x.clipId); return c && (x.lane ? x.lane === 'drums' : c.keep.drums && c.layers.drums && c.layers.drums.length); });
+  return bar.some((x) => { if (x.dm) return true; const c = secClip(sec, x.clipId); return c && (x.lane ? x.lane === 'drums' : c.keep.drums && c.layers.drums && c.layers.drums.length); });
 }
 // should the section's own drums be silenced on this bar?
 function muteOwnDrums(it) { if (!it || !it.d || !DR.on || it.d.part === 'none' && DR.own !== 'arr') return false; return DR.own === 'arr' || (DR.own === 'keep' && (it.d.part === 'FA' || it.d.part === 'FB')); }

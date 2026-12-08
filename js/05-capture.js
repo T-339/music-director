@@ -81,6 +81,7 @@ function clipStep(t) {
     if (p.queued === 'off' && abs >= p.at) { p.playing = false; p.queued = null; padsDirty = true; }
     if (p.playing) { const c = clipById(p.clipId); if (c) { const ro = skRepeatRel(i, c, p, abs); withPad(i, () => playEntry(c, p.start, p.lane, t, ro)); } else p.playing = false; }
   });
+  if (typeof dmStep === 'function') dmStep(abs, t);   // the live drum machine (25-drum-machine.js) decides its bar before a section records it
   songRecordStep(abs); songPlayStep(t); skStep(abs, t);
 }
 function livePos() {

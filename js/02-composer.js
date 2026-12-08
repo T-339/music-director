@@ -96,7 +96,7 @@ function playStep(t) {
   }
   // drums
   state.kickNow = false;
-  if (!ac0 && I > 0.18 && !held('drums') && !playFill(step, t, sx)) {
+  if (!ac0 && I > 0.18 && !held('drums') && !(typeof DM !== 'undefined' && DM.on) && !playFill(step, t, sx)) {   // the drum machine takes over the band's drums
     const kit = st.drumKit, heavy = I > 0.82;
     let kicks = I < 0.35 ? [0] : I < 0.6 ? [0, 8] : heavy ? (kit === 'heavy' ? [0, 2, 3, 8, 10, 11] : [0, 4, 8, 12, 14]) : [0, 6, 8];
     let snares = I < 0.35 ? [] : [4, 12];

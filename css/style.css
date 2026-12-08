@@ -207,3 +207,7 @@ main.wrapx{padding-bottom:96px}
 .dcell.pA{background:#1b3a5c}.dcell.pB{background:#2c2f6b}.dcell.pFA,.dcell.pFB{background:#6b4a14;color:#fff}.dcell.pI,.dcell.pE{background:#1f4a3d}.dcell.pnone{background:#10142b;color:#6d76a0}
 .dcell.edited{border-color:#ffd34d;border-width:2px}.dcell.sel{outline:3px solid #4fe3c1;outline-offset:1px}.dcell.now{box-shadow:0 0 0 3px #fff inset}
 .dcell:disabled{opacity:1}
+
+/* ---- drum machine (25-drum-machine.js) ---- */
+.dmbig .btn{flex:1 1 calc(50% - 8px);min-height:58px;font-size:17px;font-weight:700}
+@media(min-width:700px){.dmbig .btn{flex:1 1 0}}

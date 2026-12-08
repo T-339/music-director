@@ -44,6 +44,7 @@ function migrateSections() {
 function songRecordStep(abs) {
   if (!REC.on || abs % 16 !== 0 || abs < REC.from) return;
   const sec = SONG.sections[REC.sec], entries = [];
+  if (typeof DM !== 'undefined' && DM.on && DM.cur && DM.cur.bar === abs / 16) { const e = { dm: true, part: DM.cur.part, kit: drumKit(), style: DR.style, ev: DM.cur.ev }; DM.cur.rec = e; entries.push(e); }   // the drum machine, as played (a fill pressed mid-bar updates ev in place)
   for (const p of PADS) { if (!p.playing) continue; const c = clipById(p.clipId); if (!c) continue; const L = loopOf(c); entries.push({ pad: PADS.indexOf(p), fx: p.fx ? Object.assign({}, p.fx) : null, snd: p.snd ? Object.assign({}, p.snd) : null, clipId: c.id, lane: p.lane || null, off: (((abs - p.start) % L.len) + L.len) % L.len }); }
   if (!entries.length && sec.bars.length === REC.take) return; // the take begins at the first bar a pad plays
   if (sec.bars.length === REC.take) { const m = masterCycle(null, true); REC.limit = st.recLoops ? st.recLoops * Math.max(1, Math.round((m ? m.len : 16) / 16)) : 0; }
@@ -61,6 +62,7 @@ function songPlayStep(t) {
   const bar = it.sec && SONG.sections[it.sec] && SONG.sections[it.sec].bars[it.bar]; if (!bar) return;
   const muteDrums = typeof muteOwnDrums === 'function' && muteOwnDrums(it);
   for (const x of bar) {
+    if (x.dm) { if (!muteDrums) { const sx = 60 / st.bpm / 4, S = DRUM_STYLES[x.style] || {}; for (const e of x.ev) if (e.s === s) { let tt = brainOn() ? humanT(t, e.kind, s) : t; if (S.shuffle && s % 4 === 2) tt += sx * S.shuffle; playClipEvent(Object.assign({ lane: 'drums', kit: x.kit }, e, { rel: s }), tt, 0); } } continue; }   // drum machine recorded with the section
     const c = secClip(SONG.sections[it.sec], x.clipId); if (!c) continue;
     const L = loopOf(c), rel = L.st0 + (x.off + s) % L.len, shift = st.key - c.key;
     const pi = x.fx !== undefined ? snapKey(x) : (x.pad != null && PADS[x.pad] && PADS[x.pad].clipId === x.clipId && (PADS[x.pad].lane || null) === (x.lane || null) ? x.pad : null);
@@ -96,7 +98,7 @@ function playList(list, loop, what) {
   Object.assign(SP, { on: true, list, loop, what, start: absStep(), idx: -1 }); songDirty = true;
 }
 function stopSong() { SP.on = false; SP.idx = -1; songDirty = true; }
-function songRows(bars) { const seen = new Map(); for (const b of bars) for (const x of b) { const k = x.clipId + '|' + (x.lane || ''); if (!seen.has(k)) seen.set(k, x); } return [...seen.entries()]; }
+function songRows(bars) { const seen = new Map(); for (const b of bars) for (const x of b) { const k = x.dm ? 'dm' : x.clipId + '|' + (x.lane || ''); if (!seen.has(k)) seen.set(k, x); } return [...seen.entries()]; }
 function padLane(c, lane) { return lane || (c && Object.keys(LANES).find((l) => c.layers[l] && c.keep[l])) || 'lead'; }
 function renderRecBar(box) {
   if (!box) return; box.textContent = ''; box.className = 'recbar';
@@ -121,12 +123,12 @@ function drawSong() {
     g.fillStyle = b === songSel ? '#2a3466' : b % 4 === 0 ? '#141a36' : '#10142b'; g.fillRect(x + 1, 0, CW - 2, H);
     if (sec.takes.includes(b) && b > 0) { g.fillStyle = '#ffd34d'; g.fillRect(x, 0, 2, H); }
     g.fillStyle = b % 4 === 0 ? '#e6e9f5' : '#6d76a0'; g.font = (b % 4 === 0 ? '700 ' : '') + "11px 'IBM Plex Mono', monospace"; g.fillText(String(b + 1), x + 4, 14);
-    rows.forEach(([k, r], i) => { if (!bars[b].some((x2) => x2.clipId === r.clipId && (x2.lane || null) === (r.lane || null))) return; const c = secClip(curSec(), r.clipId); g.fillStyle = LCOL[padLane(c, r.lane)]; g.globalAlpha = c ? 0.9 : 0.25; g.fillRect(x + 3, TOP + i * RH + 3, CW - 6, RH - 6); g.globalAlpha = 1; });
+    rows.forEach(([k, r], i) => { if (r.dm) { const x2 = bars[b].find((y) => y.dm); if (!x2) return; g.fillStyle = LCOL.drums; g.globalAlpha = /^F/.test(x2.part) ? 1 : 0.75; g.fillRect(x + 3, TOP + i * RH + 3, CW - 6, RH - 6); g.globalAlpha = 1; if (/^F|^E|^I/.test(x2.part)) { g.fillStyle = '#0a0d1b'; g.font = "700 10px 'IBM Plex Mono', monospace"; g.fillText(x2.part === 'I' ? 'In' : x2.part === 'E' ? 'End' : 'F', x + 6, TOP + i * RH + 17); } return; } if (!bars[b].some((x2) => x2.clipId === r.clipId && (x2.lane || null) === (r.lane || null))) return; const c = secClip(curSec(), r.clipId); g.fillStyle = LCOL[padLane(c, r.lane)]; g.globalAlpha = c ? 0.9 : 0.25; g.fillRect(x + 3, TOP + i * RH + 3, CW - 6, RH - 6); g.globalAlpha = 1; });
     if (b === playingBar) { g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.strokeRect(x + 1.5, 1.5, CW - 3, H - 3); }
   }
   if (REC.on && REC.sec === SONG.cur) { g.fillStyle = '#ff4d73'; g.fillRect(bars.length * CW + 2, 0, 4, H); }
   const key = $('#songKey'); key.textContent = '';
-  rows.forEach(([k, r], i) => { const c = secClip(curSec(), r.clipId), s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL[padLane(c, r.lane)] + '"></i>'; s.append((i + 1) + '. ' + (c ? c.name : 'deleted catch') + ' · ' + (r.lane ? LAYER_NAMES[r.lane] : 'all kept layers')); key.appendChild(s); });
+  rows.forEach(([k, r], i) => { if (r.dm) { const s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL.drums + '"></i>'; s.append((i + 1) + '. Drum machine · ' + ((DRUM_STYLES[r.style] || {}).name || 'drums')); key.appendChild(s); return; } const c = secClip(curSec(), r.clipId), s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL[padLane(c, r.lane)] + '"></i>'; s.append((i + 1) + '. ' + (c ? c.name : 'deleted catch') + ' · ' + (r.lane ? LAYER_NAMES[r.lane] : 'all kept layers')); key.appendChild(s); });
   renderSongCtl(); renderStruct();
 }
 function renderSongCtl() {

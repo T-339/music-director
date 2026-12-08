@@ -22,7 +22,7 @@ function guardTick() {
 }
 function audioRescue(why) {
   if (GUARD.busy) return; GUARD.busy = true; GUARD.rescues++;
-  const pads = PADS.map((p) => !!(p.playing || p.queued === 'on')), band = !!(bandWanted && state.bandOn), song = SP.on ? { list: SP.list, loop: SP.loop, what: SP.what } : null;
+  const dm = typeof DM !== 'undefined' && DM.on ? DM.verse : null, pads = PADS.map((p) => !!(p.playing || p.queued === 'on')), band = !!(bandWanted && state.bandOn), song = SP.on ? { list: SP.list, loop: SP.loop, what: SP.what } : null;
   if (typeof AREC !== 'undefined' && AREC.on) { try { stopAudioRec(true); } catch (e) {} }
   if (REC.on) { try { stopRecording(); } catch (e) {} }
   try { stopMusic(); } catch (e) {}
@@ -34,6 +34,7 @@ function audioRescue(why) {
       if (band) { bandWanted = true; state.bandOn = true; startMusic(); }
       if (song) playList(song.list, song.loop, song.what);
       else pads.forEach((on, i) => { if (on) togglePad(i); });
+      if (dm && !song) { const intro = DM.intro; DM.intro = false; dmStart(dm); DM.intro = intro; }
       padsDirty = true; if (typeof syncBandBtn === 'function') syncBandBtn();
     } finally { GUARD.busy = false; GUARD.lastT = -1; GUARD.silentSince = 0; }
   }, 400);
