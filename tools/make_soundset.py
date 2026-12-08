@@ -4,7 +4,7 @@
     python3 tools/make_soundset.py GeneralUser-GS.sf2 sounds/gm
 
 Writes sounds/gm/index.json (the instruments: which recording plays for which
-note, its tuning, loop and envelope) and one .bin file per instrument family
+note, its tuning, loop and envelope) and one .json file per instrument family
 (the recordings, squeezed with Ogg Vorbis; very short ones kept as plain
 16-bit). The player in js/26-samples.js only downloads the family files an
 instrument needs, the first time you pick it.
@@ -12,7 +12,7 @@ instrument needs, the first time you pick it.
 Only bank 0 (the 128 General MIDI instruments) and bank 128 (drum kits) are
 kept. Needs ffmpeg with libvorbis.
 """
-import json, os, struct, subprocess, sys, tempfile
+import base64, json, os, struct, subprocess, sys, tempfile
 
 GEN_NAMES = {0: 'startAddrsOffset', 1: 'endAddrsOffset', 2: 'startloopAddrsOffset', 3: 'endloopAddrsOffset',
              4: 'startAddrsCoarseOffset', 8: 'initialFilterFc', 9: 'initialFilterQ', 11: 'modEnvToFilterFc',
@@ -172,8 +172,8 @@ def main(src, dest):
             while len(buf) % 4: buf += b'\0'   # keep 16-bit data aligned for the player
             sys.stderr.write('.' if kind == 'v' else ','); sys.stderr.flush()
     sys.stderr.write('\n')
-    for fam, buf in files.items():
-        open(os.path.join(dest, fam + '.bin'), 'wb').write(buf)
+    for fam, buf in files.items():   # base64 inside JSON, so any static host (GitHub Pages, claude.ai) serves it
+        json.dump({'family': fam, 'data': base64.b64encode(bytes(buf)).decode()}, open(os.path.join(dest, fam + '.json'), 'w'))
     # renumber recordings 0..n so the index stays small
     ids = {s: i for i, s in enumerate(sorted(samples))}
     for p in presets:

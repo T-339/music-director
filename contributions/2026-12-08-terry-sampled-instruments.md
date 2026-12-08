@@ -23,7 +23,7 @@ Terry asked whether we could have Zynthian's kind of sounds. Zynthian's engines 
 6. Pick "None" to go back to the synth sounds.
 
 ## Technical notes (for people and AIs)
-See HANDOVER.md, "Sampled instruments". New: `26-samples.js` (`GM`, `gmPrepare`, `gmNote`, `gmStandIn`, `gmPanel`, `gmAddOptions`), `tools/make_soundset.py`, `sounds/gm/` (index.json and 17 family files, about 7.7 MB in all, fetched per family), setting `st.gtrTone`, and caught power chords store `tone`. `padNote`, `bassNote`, `powerChord` and the drum functions are wrapped, not changed. Rebuild the sound set with `python3 tools/make_soundset.py GeneralUser-GS.sf2 sounds/gm` (needs ffmpeg with libvorbis).
+See HANDOVER.md, "Sampled instruments". New: `26-samples.js` (`GM`, `gmPrepare`, `gmNote`, `gmStandIn`, `gmPanel`, `gmAddOptions`), `tools/make_soundset.py`, `sounds/gm/` (index.json and 17 family files, about 10 MB as stored but close to 7.7 MB over the wire as servers compress JSON, fetched per family), setting `st.gtrTone`, and caught power chords store `tone`. `padNote`, `bassNote`, `powerChord` and the drum functions are wrapped, not changed. Rebuild the sound set with `python3 tools/make_soundset.py GeneralUser-GS.sf2 sounds/gm` (needs ffmpeg with libvorbis).
 
 ## Checked
 - [x] No console errors at phone width (about 390px) and desktop width

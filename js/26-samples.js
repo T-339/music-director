@@ -3,7 +3,7 @@
 //
 // The recordings are the GeneralUser GS 2.0.3 sound set by S. Christian Collins (see CREDITS.md), repacked into
 // sounds/gm/ by tools/make_soundset.py: index.json says which recording plays for which note (with its tuning,
-// loop and envelope), and each instrument family's recordings sit in one .bin file. Nothing is downloaded until a
+// loop and envelope), and each instrument family's recordings sit in one .json file. Nothing is downloaded until a
 // sampled sound is chosen or used; then only that family's file comes down and only that instrument is decoded.
 //
 // Sampled sounds are named 'gm:<program>' (the 128 General MIDI instruments) and 'gmd:<program>' (drum kits). They
@@ -46,7 +46,10 @@ function gmIndex() {
   if (!GM.idxLoad) GM.idxLoad = gmFetch('index.json', true).then((j) => { GM.idx = j; for (const p of j.presets) GM.byKey[(p.bank === 128 ? 'gmd:' : 'gm:') + p.prog] = p; return j; });
   return GM.idxLoad;
 }
-function gmFile(f) { return GM.fileLoad[f] || (GM.fileLoad[f] = gmFetch(f + '.bin').then((b) => (GM.files[f] = b))); }
+// each family's recordings are one block of bytes, stored as base64 in a JSON file (any static host serves JSON)
+function gmFile(f) {
+  return GM.fileLoad[f] || (GM.fileLoad[f] = gmFetch(f + '.json', true).then((j) => { const s = atob(j.data), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return (GM.files[f] = u.buffer); }));
+}
 // decoding happens in its own little offline context, so it works before the music has started
 function gmDecoder() {
   if (!GM.dec) { const C = window.OfflineAudioContext || window.webkitOfflineAudioContext; GM.dec = new C(1, 1, (typeof ac !== 'undefined' && ac && ac.sampleRate) || 48000); }

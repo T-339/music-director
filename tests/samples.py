@@ -39,7 +39,7 @@ with sync_playwright() as p:
     hz, tail = pg.evaluate(PITCH, ['gm:48', 57])
     check(abs(hz / 220 - round(hz / 220)) < 0.02, f'strings A3 plays at {hz:.1f} Hz (or a harmonic of 220)')
     check(tail > -60, f'a held string note is still sounding after 2 s ({tail:.0f} dB), so the loop works')
-    check(sorted(set(fetched)) == ['index.json', 'piano.bin', 'strings.bin'], 'only the piano and strings files were fetched: %s' % sorted(set(fetched)))
+    check(sorted(set(fetched)) == ['index.json', 'piano.json', 'strings.json'], 'only the piano and strings files were fetched: %s' % sorted(set(fetched)))
 
     # the layer panel: pick a sampled bass, then a synth one again
     pg.evaluate("openLaySheet('bass')"); pg.wait_for_timeout(200)
