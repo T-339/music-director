@@ -5,7 +5,8 @@
 let bandWanted = true, padsDirty = true, padClear = false, padSure = -1;
 const PADS = Array.from({ length: 16 }, () => ({ clipId: null, lane: null, playing: false, queued: null, at: 0, start: 0 }));
 try { const sp = JSON.parse(localStorage.getItem('music-director-pads') || 'null'); if (Array.isArray(sp)) sp.forEach((x, i) => { if (PADS[i] && x) { PADS[i].clipId = x.clipId || null; PADS[i].lane = x.lane || null; PADS[i].fx = x.fx || null; PADS[i].snd = x.snd || null; } }); } catch (e) {}
-const savePads = () => { try { localStorage.setItem('music-director-pads', JSON.stringify(PADS.map((p) => ({ clipId: p.clipId, lane: p.lane, fx: p.fx || null, snd: p.snd || null })))); } catch (e) {} };
+// while a pad is trying out a fitted version (21-fit.js), its saved settings stay the original's
+const savePads = () => { try { localStorage.setItem('music-director-pads', JSON.stringify(PADS.map((p) => { const q = p.fitPreview || p; return { clipId: q.clipId, lane: p.lane, fx: q.fx || null, snd: q.snd || null }; }))); } catch (e) {} };
 // ---------- launch timing: when a pad (or your edit loop) comes in
 // "loop": wait for the start of the next cycle of the longest loop already playing, so things recorded together start together
 // "bar": the next bar line. "now": straight away, from the start of its loop.
@@ -107,7 +108,7 @@ function withPad(i, fn) {
 let sheetPad = -1;
 function openPadSheet(i) {
   const p = PADS[i], c = p && p.clipId && clipById(p.clipId); if (!c) return;
-  sheetPad = i; p.fx = Object.assign(padFxDefault(), p.fx || {});
+  sheetPad = i; p.fx = Object.assign(padFxDefault(), p.fx || {}); $('#padSheet').classList.remove('fitting');
   const sh = $('#padSheet'); sh.textContent = ''; sh.hidden = false;
   const head = document.createElement('div'); head.className = 'sheethead';
   const h = document.createElement('h2'); h.textContent = 'Pad ' + (i + 1) + ': ' + c.name; const sub = document.createElement('div'); sub.className = 'note'; sub.textContent = (p.lane ? LAYER_NAMES[p.lane] : 'All kept layers');
@@ -149,11 +150,13 @@ function openPadSheet(i) {
     if (live.clip === c) stopClip(); if (ED.clip === c) { $('#editor').hidden = true; ED.clip = null; }
     for (const q of PADS) if (q.clipId === c.id) Object.assign(q, { clipId: null, lane: null, playing: false, queued: null, fx: null, snd: null });
     if (SK.pad === i) SK.pad = -1; clips = clips.filter((x) => x !== c); saveClips(); savePads(); padsDirty = true; songDirty = true; renderShelf(); closePadSheet(); flash('"' + c.name + '" deleted.'); }), 'danger'); dl.dataset.label = 'Delete the recording';
+  if (typeof openFit === 'function') mk('⇄ Make it fit another pad…', () => openFit(i));
+  if (c.fitFrom && clipById(c.fitFrom)) mk('↶ Put the original back', () => { putOriginalBack(i); openPadSheet(i); });
   mk('◩ Use on the sketch pad', () => { closePadSheet(); SK.pad = i; SK.rep = null; saveSK(); renderSketchCtl(); renderKeys(); skDirty = true; $('#skCv').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
   sh.appendChild(btns);
   const tip = document.createElement('p'); tip.className = 'note'; tip.textContent = 'Changes are heard straight away and saved with the pad. They also apply when this pad plays back in your sections. Double-tap a setting\'s name to put it back to normal.'; sh.appendChild(tip);
 }
-function closePadSheet() { sheetPad = -1; $('#padSheet').hidden = true; padsDirty = true; }
+function closePadSheet() { if (typeof FIT !== 'undefined' && FIT.i >= 0) fitEnd(false); $('#padSheet').classList.remove('fitting'); sheetPad = -1; $('#padSheet').hidden = true; padsDirty = true; }
 
 // a short tap plays the pad; holding it for half a second opens its options instead
 let padPress = null;

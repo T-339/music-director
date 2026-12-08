@@ -62,9 +62,11 @@ js/17-shelf.js      the shelf of catches on the Capture tab
 js/18-controls.js   Band tab sliders and switches
 js/19-start.js      tabs, top bar, start-up
 js/20-export.js     Save your work: audio files (song, section, record what I hear) and backup files
+js/21-fit.js        Make a pad fit another pad: fold/trim length, fit notes to its chords, octave, borrow its tone and instrument
 tools/bundle.py     makes a single-file copy at dist/music-director.html
 tools/smoke.py      quick automated check that the page loads and plays without errors
 tests/export.py     tests audio export and backup save/load/undo
+tests/fit.py        tests making a pad fit another pad
 contributions/      the change log: one small file per change (see section 8)
 ```
 
@@ -84,6 +86,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **The band brain** (`03-brain.js`) adds swing, groove, tiny timing and velocity variations, ghost notes, fills before changes, and staggered entries. It can be switched off ("robot band").
 - **Audio export.** `20-export.js` taps the very end of the chain (`G.lim`, after the limiter) with an AudioWorklet (ScriptProcessor fallback) and writes 16-bit stereo WAV at the device's sample rate. It records in real time: the song or section plays through once. Leading silence is trimmed, and a 2.5s reverb tail is kept after the last bar. Recordings stop at 15 minutes. A MediaRecorder makes a small Opus/WebM (or AAC) copy at the same time. Inside claude.ai, files are saved through Claude's `downloads` capability, which refuses .wav, so only the small file and backups can be saved there.
 - **Backups.** A backup is a JSON file `{ app: 'music-director', format: 1, saved, data }`, where `data` holds every `music-director*` localStorage value as saved text (except the open tab). Loading one replaces everything, after storing the previous state under `md-undo-restore` so it can be undone. If you add a new saved key, start it with `music-director` and backups include it automatically. Bump `format` only if old apps couldn't read the new file.
+- **Fitting pads.** `21-fit.js` builds a new catch from a pad's catch, shaped to another pad. It sets the length (fold, picking bar by bar the part that best fits the other pad's chords, or a window, or repeat), moves the notes into the other pad's key and scale, and nudges them onto its chords. Gentle mode fixes out-of-key notes and semitone clashes; strict lands every strong note on a chord note. Bass goes to root or fifth, and guitar chords to the root with the right third. It can also copy the other pad's tone settings and instrument. While you try it, `PADS[i].fitPreview` holds the original, and `savePads` writes the original, so a reload never loses it. The kept catch records `fitFrom`, `fitTo` and `fitOrig` (the pad's old sound) for "Put the original back".
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
 ### Saved data (localStorage keys)
@@ -110,6 +113,7 @@ Working and tested on phone and desktop sizes:
 - 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete
 - Sketch pad (XY, assignable axes, beat and note repeat), keyboard with multi-touch, recording into new catches with fixed or open length
 - Sections and song order; teach the band from a section or the song
+- Make a pad fit another pad: length, notes, octave and sound, previewed together, never changing the original
 - Save your work: the song, a section or anything you hear as a WAV file (download or share); backup files to keep work safe or move it between devices, with undo
 
 ## 6. Roadmap and open ideas

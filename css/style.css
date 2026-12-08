@@ -184,3 +184,7 @@ main.wrapx{padding-bottom:96px}
 #exportCard .listenback{width:100%;margin-top:6px}
 #expResult .cbtns,#expBackupMsg .cbtns{margin-top:6px}
 .btn:disabled{opacity:.4;cursor:not-allowed}
+
+/* ---- make a pad fit another pad (21-fit.js) ---- */
+#padSheet.fitting h3{font-size:14px;margin:14px 0 6px;opacity:.9}
+#padSheet .fitpads .btn{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
