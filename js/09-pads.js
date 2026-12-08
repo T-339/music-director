@@ -98,8 +98,15 @@ function applyPadFx(i) {
 }
 // run fn with the instruments pointed at pad i's strip
 function withPad(i, fn) {
-  // pads with their own sound settings get their own channel strip; with auto mix on, every pad does, so it can balance them
-  if (!G0 || i == null || !padOf(i) || !(padFxOn(padOf(i)) || liveFxOn(i) || (st.automix && st.automix.on && typeof i === 'number'))) { const prev = CUR_PAD; CUR_PAD = i; try { return fn(); } finally { CUR_PAD = prev; } }
+  // pads with their own sound settings get their own channel strip. With auto mix on, the others get a light route
+  // (one volume control per layer) so auto mix can still balance them without much extra work for the phone.
+  if (G0 && typeof i === 'number' && padOf(i) && !(padFxOn(padOf(i)) || liveFxOn(i)) && st.automix && st.automix.on && typeof lightRig === 'function') {
+    const r = lightRig(i), saved = { lay: G.lay, duck: G.duck, duckPad: G.duckPad, guitarIn: G.guitarIn };
+    G.lay = r.lay; G.duck = r.node('duck'); G.duckPad = r.node('duckPad'); G.guitarIn = r.node('guitarIn');
+    const prev = CUR_PAD; CUR_PAD = i;
+    try { return fn(); } finally { Object.assign(G, saved); CUR_PAD = prev; }
+  }
+  if (!G0 || i == null || !padOf(i) || !(padFxOn(padOf(i)) || liveFxOn(i))) { const prev = CUR_PAD; CUR_PAD = i; try { return fn(); } finally { CUR_PAD = prev; } }
   const r = padRig(i), saved = { lay: G.lay, duck: G.duck, duckPad: G.duckPad, guitarIn: G.guitarIn, verbIn: G.verbIn, dlyIn: G.dlyIn, gateIn: G.gateIn };
   G.lay = r.lay; G.duck = r.strip('duck'); G.duckPad = r.strip('duckPad'); G.guitarIn = r.strip('guitarIn'); G.verbIn = r.sends.verbIn; G.dlyIn = r.sends.dlyIn; G.gateIn = r.sends.gateIn;
   const prev = CUR_PAD; CUR_PAD = i;

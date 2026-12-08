@@ -36,6 +36,7 @@ function playClipEvent(e, t, shift) {
   let m = e.m + shift;
   if (CUR_PAD != null && CUR_PAD === SK.pad && !isDrum(e) && (SK.active || SK.hold) && !skPlayMode()) m = degShift(m, transposeDeg(skVal('transpose')));
   if (SK.rec && CUR_PAD != null && CUR_PAD === SK.pad) { const rel = absStep() - SK.recFrom; if (rel >= 0) SK.take.push(Object.assign({}, e, { m, rel })); }
+  if (!voiceRoom(e)) return;   // note budget (01-audio.js): skip background notes when the phone is near its limit
   const ov = padSound(e), sv = { drumKit: st.drumKit, padInst: st.padInst, bassInst: st.bassInst };
   if (e.lane === 'drums') st.drumKit = ov || e.kit || st.drumKit; else if (e.kind === 'pad') st.padInst = ov || e.inst || st.padInst; else if (e.kind === 'bass') st.bassInst = ov || e.style || st.bassInst;
   try {

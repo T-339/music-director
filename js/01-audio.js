@@ -61,7 +61,23 @@ let LIVE_FAST = false;
 function env(g, t, a, peak, d, sus, rel, end) { if (LIVE_FAST) a = Math.min(a, 0.008); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.setTargetAtTime(peak * sus, t + a, d); g.gain.setTargetAtTime(0.0001, end, rel); }
 // tail: how long the oscillator keeps running after the note ends, long enough for its release to fade right out (so no clicks), short enough to keep the load down
 let OSC_TAIL = 0.3;
-function osc(type, f, t, end, det) { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; if (det) o.detune.value = det; o.start(t); o.stop(end + OSC_TAIL); return o; }
+function osc(type, f, t, end, det) { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; if (det) o.detune.value = det; o.start(t); o.stop(end + OSC_TAIL); VOICE_ENDS.push(end + OSC_TAIL); return o; }
+// ---------- note budget: phones run out of audio headroom if too much sounds at once (crackle, then the sound stops).
+// Every oscillator's end time is kept; when the count gets near the limit, background notes from pads and sections are
+// skipped first (pad chords, arpeggios, strums, quiet notes). Kick, snare, bass and lead keep playing until well past it.
+const VOICE_ENDS = [];
+let voiceWarned = 0, VOICE_SKIPS = 0;
+function voicesAlive() { if (!ac) return 0; const now = ac.currentTime; let w = 0; for (let i = 0; i < VOICE_ENDS.length; i++) if (VOICE_ENDS[i] > now) VOICE_ENDS[w++] = VOICE_ENDS[i]; VOICE_ENDS.length = w; return w; }
+function voiceCap() { return st.lite ? 140 : 220; }
+function voiceRoom(e) {
+  const n = voicesAlive(), cap = voiceCap(); if (n < cap * 0.75) return true;
+  const key = e.kind === 'kick' || e.kind === 'snare' || e.kind === 'bass' || (e.kind === 'mel' && e.lane === 'lead');
+  const ok = key ? n < cap * 1.3 : n < cap && (e.v == null || e.v >= 0.55) && !['pad', 'arp', 'strum', 'pluck'].includes(e.kind);
+  if (ok) return true;
+  VOICE_SKIPS++;
+  if (performance.now() - voiceWarned > 30000) { voiceWarned = performance.now(); flash('Lots playing at once: some background notes are being skipped so the sound doesn\'t break up.'); }
+  return false;
+}
 const INST = {
   synth(dest, t, m, d, v) { OSC_TAIL = 0.65;  const g = ac.createGain(), lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 4; lp.frequency.setValueAtTime(900, t); lp.frequency.exponentialRampToValueAtTime(4200 + v * 2500, t + 0.06); lp.frequency.setTargetAtTime(1800, t + 0.08, 0.3);
     const vib = osc('sine', 5.5, t, t + d), vg = ac.createGain(); vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(8, t + Math.min(d, 0.6)); vib.connect(vg);

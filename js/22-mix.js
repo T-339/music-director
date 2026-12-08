@@ -69,6 +69,22 @@ function mixPadStrip(i, key, n) {
   const g = ac.createGain(); n.vol.disconnect(); n.vol.connect(g); g.connect(n.pan);
   const tap = amTap(g); tap.gain = g; tap.lane = key.slice(4); tap.pad = i; AM.pads.set(i + '|' + key, tap);
 }
+// pads without their own sound settings: a light route (a volume control and a level meter per layer, nothing else)
+const LIGHT = new Map();
+const LIGHT_LANE = { duck: 'bass', duckPad: 'pad', guitarIn: 'guitar' };
+function lightRig(i) {
+  let r = LIGHT.get(i); if (r && r.ac === ac) return r;
+  r = { ac, n: {} };
+  r.node = (key) => {
+    if (r.n[key]) return r.n[key];
+    const dest = key.startsWith('lay.') ? G0.lay[key.slice(4)] : G0[key], g = ac.createGain(); g.connect(dest);
+    const an = ac.createAnalyser(); an.fftSize = 2048; an.smoothingTimeConstant = 0; g.connect(an);
+    AM.pads.set('L' + i + '|' + key, { an, L: null, last: 0, g: 0, gain: g, lane: key.startsWith('lay.') ? key.slice(4) : LIGHT_LANE[key], pad: i, light: true });
+    return (r.n[key] = g);
+  };
+  r.lay = {}; for (const k of Object.keys(G0.lay)) Object.defineProperty(r.lay, k, { get: () => r.node('lay.' + k) });
+  LIGHT.set(i, r); return r;
+}
 function mixApplyPreset(quick) {
   if (!AM.G || AM.G !== G) return;
   const P = MIX_PRESETS[st.automix.preset], on = st.automix.on, t = ac.currentTime, tc = quick ? 0.02 : 0.25;
@@ -96,7 +112,7 @@ function mixTick() {
   AM.leadOn = !!(AM.lanes.lead && AM.lanes.lead.active);
   const groups = {};
   for (const [id, tap] of AM.pads) {
-    const rig = RIGS.get(tap.pad); if (!rig || rig.ac !== ac) { AM.pads.delete(id); continue; }
+    const rig = (tap.light ? LIGHT : RIGS).get(tap.pad); if (!rig || rig.ac !== ac) { AM.pads.delete(id); continue; }
     if (amRead(tap) && tap.L) (groups[tap.lane] = groups[tap.lane] || []).push(tap);
   }
   if (on) {
