@@ -19,7 +19,7 @@ function laneSend(base, k) {
   return x.g;
 }
 function withLaneSends(k, fn) {
-  if (!G || !ac || !k || !st.mix || !(k in st.mix)) return fn();
+  if (PAD_CTX || !G || !ac || !k || !st.mix || !(k in st.mix)) return fn();   // pads have their own sends (29-padbus.js)
   const saved = {};
   for (const s of SEND_KEYS) { saved[s] = G[s]; if (G[s] && !G[s]._laneSend) G[s] = laneSend(G[s], k); }
   try { return fn(); } finally { Object.assign(G, saved); }
@@ -40,6 +40,14 @@ playClipEvent = function (e, t, shift) { return withLaneSends(e && e.lane, () =>
   hat = function (t, v, open) { return withLaneSends('drums', () => h0(t, v, open)); };
   crash = function (t, v) { return withLaneSends('drums', () => c0(t, v)); };
   tom = function (t, m, v) { return withLaneSends('drums', () => t0(t, m, v)); };
+}
+// the band's other layers: each sound function belongs to one layer
+{
+  const p0 = padNote, b0 = bassNote, pc0 = powerChord, sm0 = strum;
+  padNote = function (t, m, d, v) { return withLaneSends('pad', () => p0(t, m, d, v)); };
+  bassNote = function (t, m, d, v) { return withLaneSends('bass', () => b0(t, m, d, v)); };
+  powerChord = function (t, m, d, v, mute) { return withLaneSends('guitar', () => pc0(t, m, d, v, mute)); };
+  strum = function (...a) { return withLaneSends('guitar', () => sm0(...a)); };
 }
 // say so when the drums can't be heard
 const scDmStart0 = dmStart;

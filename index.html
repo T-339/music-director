@@ -159,6 +159,8 @@
   <section class="card" aria-label="Auto mix (quick)">
     <h2>Mix</h2>
     <div id="amQuick"></div>
+    <div class="row"><div class="rh"><label for="padVol">Pads volume</label><output id="padVolV"></output></div><input type="range" id="padVol" min="0" max="1.5" step="0.05"></div>
+    <p class="note">Pads, sections and the drum machine have their own sound: the band's mixer and sound settings don't change them.</p>
     <button class="btn" id="sndCheckBtn" type="button">Sound check</button>
     <pre id="sndCheck" class="sndcheck" hidden></pre>
   </section>
@@ -269,5 +271,6 @@
 <script src="js/26-samples.js"></script>
 <script src="js/27-soundcheck.js"></script>
 <script src="js/28-sends.js"></script>
+<script src="js/29-padbus.js"></script>
 </body>
 </html>

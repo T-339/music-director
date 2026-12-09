@@ -69,7 +69,7 @@ function playVoice(vc, t, stepInPhrase, chord, gainMul, dest, rollLane) {
     const g = ac.createGain(); g.gain.value = v; g.connect(dest);
     const inst = state.acoustic > 0 && rollLane === 'lead' ? 'pluck' : vc.inst;
     if (vc.oct < 0) { const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900 + 3000 * vc.level; g.disconnect(); g.connect(lp); lp.connect(dest); }
-    INST[inst](g, t, m, d, 0.9);
+    withLaneSends(rollLane, () => INST[inst](g, t, m, d, 0.9));   // reverb and echo follow the layer's fader (28-sends.js)
     roll(t, m, d, rollLane, v);
     rec(rollLane, 'mel', m, d / sixteenth, v, { inst, under: vc.oct < 0, lvl: vc.level });
   }
@@ -123,7 +123,7 @@ function playStep(t) {
     const tones = [chord.tones[0], chord.tones[1], chord.tones[2], chord.tones[0] + 12, chord.tones[2] + 12, chord.tones[1] + 12];
     const busyLead = brainOn() && (state.leadNotesBar || 0) >= 4;
     const dens = (I > 0.75 || state.overcharge) && !busyLead ? 1 : 2;
-    if (step % dens === 0) { const m = 60 + st.key + tones[(step / dens) % tones.length | 0] - (st.key > 6 ? 12 : 0); const g = ac.createGain(); g.gain.value = (0.6 + state.filter * 0.6) * (busyLead ? 0.7 : 1) * vv('arp', 1); g.connect(pan(G.lay.arp, step % 4 < 2 ? -0.5 : 0.5)); INST[st.arpInst in INST ? st.arpInst : 'square'](g, tt('arp'), m, sx * 0.8, 0.8); roll(t, m, sx * 0.8, 'arp', 0.5); rec('arp', 'arp', m, 0.8, 0.6 + state.filter * 0.6); }
+    if (step % dens === 0) { const m = 60 + st.key + tones[(step / dens) % tones.length | 0] - (st.key > 6 ? 12 : 0); const g = ac.createGain(); g.gain.value = (0.6 + state.filter * 0.6) * (busyLead ? 0.7 : 1) * vv('arp', 1); g.connect(pan(G.lay.arp, step % 4 < 2 ? -0.5 : 0.5)); { const at = tt('arp'); withLaneSends('arp', () => INST[st.arpInst in INST ? st.arpInst : 'square'](g, at, m, sx * 0.8, 0.8)); } roll(t, m, sx * 0.8, 'arp', 0.5); rec('arp', 'arp', m, 0.8, 0.6 + state.filter * 0.6); }
   }
   // rhythm guitar
   if ((st.rhythmInst === 'bossa' || st.rhythmInst === 'twang') && I > 0.3 && !ac0 && !ht && !held('guitar') && !stopNow) {
@@ -143,7 +143,7 @@ function playStep(t) {
   if (ac0 && step % 2 === 0) {
     const pat = [0, 2, 1, 2, 3, 2, 1, 2], tones = [chord.tones[0], chord.tones[2], chord.tones[1] + 12, chord.tones[0] + 12];
     const m = 52 + st.key + tones[pat[(step / 2) % 8]] - (st.key > 6 ? 12 : 0);
-    const g = ac.createGain(); g.gain.value = 1; g.connect(G.lay.acoustic); INST[st.acInst in INST ? st.acInst : 'pluck'](g, tt('acoustic'), m, sx * 4, step % 8 === 0 ? 1 : 0.75); roll(t, m, sx * 3, 'acoustic', 0.7); rec('acoustic', 'pluck', m, 4, step % 8 === 0 ? 1 : 0.75);
+    const g = ac.createGain(); g.gain.value = 1; g.connect(G.lay.acoustic); { const at = tt('acoustic'); withLaneSends('acoustic', () => INST[st.acInst in INST ? st.acInst : 'pluck'](g, at, m, sx * 4, step % 8 === 0 ? 1 : 0.75)); } roll(t, m, sx * 3, 'acoustic', 0.7); rec('acoustic', 'pluck', m, 4, step % 8 === 0 ? 1 : 0.75);
     if (step === 0 && bar % 2 === 0) { const gb = ac.createGain(); gb.connect(G.lay.acoustic); INST.pluck(gb, t, 40 + st.key + chord.tones[0] - (st.key > 6 ? 12 : 0), sx * 8, 1); rec('acoustic', 'pluck', 40 + st.key + chord.tones[0] - (st.key > 6 ? 12 : 0), 8, 1); }
   }
   // melodies: the lead on top, the next one rising underneath, the old one fading out

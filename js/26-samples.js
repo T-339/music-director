@@ -208,7 +208,7 @@ function gmKitOn() { return isGMKit(st.drumKit); }
 function gmDrum(n, t, v, dest) { return gmNote(st.drumKit, dest || G.lay.drums, t, n, 0.1, v, { kit: st.drumKit, gain: GM_TRIM.drums }); }
 function gmDuck(t) {   // the same sidechain the synth kick does: bass and pad dip under every kick
   const sc = st.fx.sidechain, now = ac.currentTime;
-  for (const d of [G0 ? G0.duck : G.duck, G0 ? G0.duckPad : G.duckPad]) { d.gain.cancelScheduledValues(Math.max(now, t - 0.001)); d.gain.setTargetAtTime(1 - sc * 0.8, t, 0.004); d.gain.setTargetAtTime(1, t + 0.03, 0.09); }
+  for (const d of duckNodes()) { d.gain.cancelScheduledValues(Math.max(now, t - 0.001)); d.gain.setTargetAtTime(1 - sc * 0.8, t, 0.004); d.gain.setTargetAtTime(1, t + 0.03, 0.09); }
 }
 const gmKick0 = kick, gmSnare0 = snare, gmHat0 = hat, gmCrash0 = crash, gmTom0 = tom;
 kick = function (t, v) { if (gmKitOn() && gmDrum(36, t, v)) return gmDuck(t); return gmKitOn() ? gmWith('drumKit', gmStandIn(st.drumKit, 'drums'), () => gmKick0(t, v)) : gmKick0(t, v); };

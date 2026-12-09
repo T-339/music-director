@@ -99,19 +99,29 @@ function applyPadFx(i) {
 }
 // run fn with the instruments pointed at pad i's strip
 function withPad(i, fn) {
-  // pads with their own sound settings get their own channel strip. With auto mix on, the others get a light route
-  // (one volume control per layer) so auto mix can still balance them without much extra work for the phone.
-  if (G0 && typeof i === 'number' && padOf(i) && !(padFxOn(padOf(i)) || liveFxOn(i)) && st.automix && st.automix.on && typeof lightRig === 'function') {
-    const r = lightRig(i), saved = { lay: G.lay, duck: G.duck, duckPad: G.duckPad, guitarIn: G.guitarIn };
-    G.lay = r.lay; G.duck = r.node('duck'); G.duckPad = r.node('duckPad'); G.guitarIn = r.node('guitarIn');
-    const prev = CUR_PAD; CUR_PAD = i;
-    try { return fn(); } finally { Object.assign(G, saved); CUR_PAD = prev; }
+  // Pads, sections and the drum machine have their own sound path (29-padbus.js: G0 is the pad graph), so the band's
+  // mixer, tick boxes and sound settings never change them. Pads with their own sound settings get their own channel
+  // strip; with auto mix on, the others get a light route (one volume control per layer) so auto mix can balance them.
+  if (!G0) { const prev = CUR_PAD; CUR_PAD = i; try { return fn(); } finally { CUR_PAD = prev; } }
+  const P = i != null ? padOf(i) : null;
+  if (P && (padFxOn(P) || liveFxOn(i))) {
+    const r = padRig(i);
+    return inPadCtx({ lay: r.lay, duck: r.strip('duck'), duckPad: r.strip('duckPad'), guitarIn: r.strip('guitarIn'), verbIn: r.sends.verbIn, dlyIn: r.sends.dlyIn, gateIn: r.sends.gateIn }, i, fn);
   }
-  if (!G0 || i == null || !padOf(i) || !(padFxOn(padOf(i)) || liveFxOn(i))) { const prev = CUR_PAD; CUR_PAD = i; try { return fn(); } finally { CUR_PAD = prev; } }
-  const r = padRig(i), saved = { lay: G.lay, duck: G.duck, duckPad: G.duckPad, guitarIn: G.guitarIn, verbIn: G.verbIn, dlyIn: G.dlyIn, gateIn: G.gateIn };
-  G.lay = r.lay; G.duck = r.strip('duck'); G.duckPad = r.strip('duckPad'); G.guitarIn = r.strip('guitarIn'); G.verbIn = r.sends.verbIn; G.dlyIn = r.sends.dlyIn; G.gateIn = r.sends.gateIn;
-  const prev = CUR_PAD; CUR_PAD = i;
-  try { return fn(); } finally { Object.assign(G, saved); CUR_PAD = prev; }
+  if (P && typeof i === 'number' && st.automix && st.automix.on && typeof lightRig === 'function') {
+    const r = lightRig(i);
+    return inPadCtx({ lay: r.lay, duck: r.node('duck'), duckPad: r.node('duckPad'), guitarIn: r.node('guitarIn'), verbIn: G0.verbIn, dlyIn: G0.dlyIn, gateIn: G0.gateIn }, i, fn);
+  }
+  return inPadCtx({ lay: G0.lay, duck: G0.duck, duckPad: G0.duckPad, guitarIn: G0.guitarIn, verbIn: G0.verbIn, dlyIn: G0.dlyIn, gateIn: G0.gateIn }, i, fn);
+}
+// run fn with the instruments pointed at the pad graph (or a pad's strip) and the effect settings the pads use
+function inPadCtx(nodes, i, fn) {
+  const saved = { lay: G.lay, duck: G.duck, duckPad: G.duckPad, guitarIn: G.guitarIn, verbIn: G.verbIn, dlyIn: G.dlyIn, gateIn: G.gateIn, leadCurve: G.leadCurve };
+  const sst = { fx: st.fx, gate: st.gate }, prevCtx = PAD_CTX, prev = CUR_PAD;
+  Object.assign(G, nodes); if (G0.leadCurve) G.leadCurve = G0.leadCurve;
+  if (G0.fx) { st.fx = G0.fx; st.gate = G0.gate; }
+  PAD_CTX = true; CUR_PAD = i;
+  try { return fn(); } finally { Object.assign(G, saved); st.fx = sst.fx; st.gate = sst.gate; PAD_CTX = prevCtx; CUR_PAD = prev; }
 }
 
 // ---------- the options sheet: press and hold a pad (or right-click it)

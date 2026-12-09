@@ -10,6 +10,8 @@ function makeImpulse(sec, decay) {
 }
 function driveCurve(k) { const n = 2048, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(x * (1 + k * 30)) / Math.tanh(1 + k * 30); } return c; }
 let G0 = null;
+let PAD_CTX = false;   // true while a pad, section or the drum machine is playing a note (29-padbus.js): they have their own sound path
+function duckNodes() { return PAD_CTX && G0 ? [G0.duck, G0.duckPad] : [G.duck, G.duckPad]; }
 function buildGraph() {
   const AC = window.AudioContext || window.webkitAudioContext;
   try { ac = new AC({ latencyHint: 'interactive' }); } catch (e) { ac = new AC(); }
@@ -206,7 +208,7 @@ function kick(t, v) { OSC_TAIL = 0.02;
   if (!brush) noiseHit(t, G.lay.drums, 'highpass', 3000, 0.7, (ind ? 0.3 : 0.18) * v, ind ? 0.03 : 0.02);
   // sidechain: the bass and pad duck under every kick
   const sc = st.fx.sidechain, now = ac.currentTime;
-  for (const d of [G0 ? G0.duck : G.duck, G0 ? G0.duckPad : G.duckPad]) { d.gain.cancelScheduledValues(Math.max(now, t - 0.001)); d.gain.setTargetAtTime(1 - sc * 0.8, t, 0.004); d.gain.setTargetAtTime(1, t + 0.03, 0.09); }
+  for (const d of duckNodes()) { d.gain.cancelScheduledValues(Math.max(now, t - 0.001)); d.gain.setTargetAtTime(1 - sc * 0.8, t, 0.004); d.gain.setTargetAtTime(1, t + 0.03, 0.09); }
 }
 function snare(t, v) { OSC_TAIL = 0.02; 
   if (st.drumKit === 'brushes') { const s = ac.createBufferSource(); s.buffer = G.noise; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = 0.6; const bg = ac.createGain(); bg.gain.setValueAtTime(0.0001, t); bg.gain.linearRampToValueAtTime(0.2 * v, t + 0.025); bg.gain.exponentialRampToValueAtTime(0.0001, t + 0.24); s.connect(f); f.connect(bg); bg.connect(pan(G.lay.drums, -0.15)); bg.connect(G.verbIn); s.start(t, Math.random()); s.stop(t + 0.3); return; }
