@@ -15,6 +15,12 @@ slider('bpm', () => st.bpm, (v) => st.bpm = v, (v) => v + ' bpm', applyFx);
 slider('trackVol', () => st.trackVol, (v) => st.trackVol = v, (v) => Math.round(v * 100) + '%', applyMix);
 $('#nerf').checked = st.nerf; $('#nerf').addEventListener('change', (e) => { st.nerf = e.target.checked; });
 $('#lite').checked = st.lite; $('#lite').addEventListener('change', (e) => { st.lite = e.target.checked; save(); flash(st.lite ? 'Lighter sound on: easier on your phone' : 'Full sound on: richer, but heavier on a phone'); });
+$('#steady').checked = !!st.steady; $('#steady').addEventListener('change', (e) => {
+  st.steady = e.target.checked; save();
+  // the buffer size is fixed when the sound starts, so restart the sound (whatever was playing carries on)
+  if (ac && typeof audioRescue === 'function') audioRescue('buffer size changed');
+  flash(st.steady ? 'Steady sound on: bigger buffer, fewer crackles' : 'Steady sound off: quickest response, more chance of crackles');
+});
 $('#autoplay').checked = st.autoplay; $('#autoplay').addEventListener('change', (e) => { st.autoplay = e.target.checked; save(); });
 $('#gate').checked = st.gate; $('#gate').addEventListener('change', (e) => { st.gate = e.target.checked; save(); });
 $('#trackOn').checked = st.trackOn; $('#trackOn').addEventListener('change', (e) => { st.trackOn = e.target.checked; save(); applyMix(); if (playing) { if (st.trackOn) startTrack(nextStepTime()); else stopTrack(); } });

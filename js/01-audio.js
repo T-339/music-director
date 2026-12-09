@@ -14,7 +14,8 @@ let PAD_CTX = false;   // true while a pad, section or the drum machine is playi
 function duckNodes() { return PAD_CTX && G0 ? [G0.duck, G0.duckPad] : [G.duck, G.duckPad]; }
 function buildGraph() {
   const AC = window.AudioContext || window.webkitAudioContext;
-  try { ac = new AC({ latencyHint: 'interactive' }); } catch (e) { ac = new AC(); }
+  // steady: ask for a bigger sound buffer (about 40 ms instead of the smallest possible), so a busy phone doesn't crackle
+  try { ac = new AC({ latencyHint: st.steady ? 'playback' : 'interactive' }); } catch (e) { ac = new AC(); }
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
   const master = ac.createGain(); master.gain.value = 0.6;
   const tone = ac.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 20000; tone.Q.value = 0.7;    // 'underwater' when the shield is offline
@@ -22,7 +23,7 @@ function buildGraph() {
   const bus = ac.createGain();
   const lim = ac.createDynamicsCompressor(); lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
   bus.connect(tone); tone.connect(warm); warm.connect(comp); comp.connect(master); master.connect(lim); lim.connect(ac.destination);
-  const verb = ac.createConvolver(); verb.buffer = makeImpulse(2.6, 3); const verbIn = ac.createGain(); verbIn.connect(verb); verb.connect(bus);
+  const verb = ac.createConvolver(); verb.buffer = makeImpulse(st.lite ? 1.7 : 2.6, 3); const verbIn = ac.createGain(); verbIn.connect(verb); verb.connect(bus);
   const gateVerb = ac.createConvolver(); gateVerb.buffer = makeImpulse(0.45, 0.6); const gateIn = ac.createGain(); gateIn.connect(gateVerb); gateVerb.connect(bus);
   const dly = ac.createDelay(2), fb = ac.createGain(), dlf = ac.createBiquadFilter(), dlyIn = ac.createGain();
   dlf.type = 'lowpass'; dlf.frequency.value = 3200; dlyIn.connect(dly); dly.connect(dlf); dlf.connect(fb); fb.connect(dly); dlf.connect(bus);

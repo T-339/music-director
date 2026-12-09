@@ -13,7 +13,7 @@ const PROGS = [
 ];
 const LEADS = { synth: 'Saw synth lead', guitar: 'Overdriven guitar', square: 'Square lead', brass: 'Synth brass', pluck: 'Acoustic pluck', bell: 'Glass bell' };
 const st = {
-  mode: 'reactive', meter: 30, danger: 0.3, nerf: false, autoplay: false, gameFx: true, launchQ: 'loop', recLoops: 1, lite: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), inten: 0.5,
+  mode: 'reactive', meter: 30, danger: 0.3, nerf: false, autoplay: false, gameFx: true, launchQ: 'loop', recLoops: 1, lite: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), steady: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), inten: 0.5,
   evo: 16, acFreq: 0.25, progEvo: 0.4, leads: { synth: true, guitar: true, square: false, brass: true, pluck: false, bell: false },
   rhythmInst: 'chug', bassInst: 'pulse', padInst: 'saw', drumKit: 'gated', arpInst: 'square', acInst: 'pluck', gtrTone: '', layFx: {}, brain: true, feel: { groove: 'laid', swing: 0.12, human: 0.6, fills: 0.5 },
   key: 8, scale: 'aeolian', bpm: 118, gate: true,

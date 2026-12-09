@@ -15,7 +15,7 @@ function buildPadGraph() {
   const bus = ac.createGain(); bus.gain.value = st.padVol == null ? 1 : st.padVol;
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
   bus.connect(comp); comp.connect(G.master);
-  const verb = ac.createConvolver(); verb.buffer = makeImpulse(2.6, 3); const verbIn = ac.createGain(); verbIn.gain.value = f.reverb * 0.9; verbIn.connect(verb); verb.connect(bus);
+  const verb = ac.createConvolver(); verb.buffer = makeImpulse(st.lite ? 1.7 : 2.6, 3); const verbIn = ac.createGain(); verbIn.gain.value = f.reverb * 0.9; verbIn.connect(verb); verb.connect(bus);
   const gateVerb = ac.createConvolver(); gateVerb.buffer = makeImpulse(0.45, 0.6); const gateIn = ac.createGain(); gateIn.connect(gateVerb); gateVerb.connect(bus);
   const dly = ac.createDelay(2), fb = ac.createGain(), dlf = ac.createBiquadFilter(), dlyIn = ac.createGain();
   dlyIn.gain.value = f.delay * 0.7; fb.gain.value = f.feedback * 0.8; dly.delayTime.value = 60 / st.bpm * 0.75;
