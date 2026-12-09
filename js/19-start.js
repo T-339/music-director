@@ -22,9 +22,10 @@ function statusText() {
   if (live.clip) parts.push('Loop: ' + live.clip.name);
   const np = PADS.filter((p) => p.playing).length; if (np) parts.push(np + ' pad' + (np > 1 ? 's' : ''));
   if (SP.on) parts.push(SP.what === 'song' ? 'Song' : 'Section ' + SONG.cur);
-  if (!parts.length) return 'Ready';
+  if (typeof DM !== 'undefined' && DM.on) parts.push('Drums');
+  if (!parts.length) return 'Ready' + (typeof healthText === 'function' ? healthText() : '');
   parts.push('bar ' + (state.bar + 1));
-  return parts.join(' · ');
+  return parts.join(' · ') + (typeof healthText === 'function' ? healthText() : '');
 }
 let lastStatus = '';
 function syncTop() { const t = statusText(); if (t !== lastStatus) { $('#status').textContent = t; lastStatus = t; } $('#topCatch').hidden = !(playing && state.bandOn); }

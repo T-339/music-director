@@ -4,9 +4,11 @@
 // ---------------------------------------------------------------- scheduler
 let playing = false, nextTime = 0, timer = null;
 function nextStepTime() { return Math.max(ac.currentTime + 0.01, nextTime); }
+let LATE_STEPS = 0;   // steps that were already due when the scheduler got to them (the phone is falling behind); 23-guard.js reports it
 function scheduler() {
   const ahead = 0.15;
   while (nextTime < ac.currentTime + ahead) {
+    if (nextTime < ac.currentTime - 0.005) LATE_STEPS++;
     playStep(nextTime);
     clipStep(nextTime);
     nextTime += 60 / st.bpm / 4;

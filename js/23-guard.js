@@ -4,7 +4,23 @@
 // Part of the Shmup Music Director. Read HANDOVER.md first. All files share one global scope and load in number order.
 
 const GUARD = { lastT: -1, lastWall: 0, silentSince: 0, an: null, anG: null, buf: new Float32Array(2048), rescues: 0, busy: false };
-function somethingPlaying() { return playing && (state.bandOn || PADS.some((p) => p.playing) || SP.on || !!live.clip); }
+function somethingPlaying() { return playing && (state.bandOn || PADS.some((p) => p.playing) || SP.on || !!live.clip || (typeof DM !== 'undefined' && DM.on)); }
+// sound health: is the phone keeping up? speed = how fast the audio clock really runs (100% = on time; lower = the sound
+// is slowed down and crackly because the phone can't work it out fast enough), late = notes that came out late
+const HEALTH = { pts: [], speed: null, late: 0, warnedAt: 0 };
+function healthTick() {
+  if (!ac || !playing || document.hidden || ac.state !== 'running') { HEALTH.pts = []; HEALTH.speed = null; return; }
+  const now = performance.now(); HEALTH.pts.push([now, ac.currentTime, LATE_STEPS]);
+  while (HEALTH.pts.length > 2 && now - HEALTH.pts[0][0] > 4000) HEALTH.pts.shift();
+  const a = HEALTH.pts[0], b = HEALTH.pts[HEALTH.pts.length - 1];
+  if (b[0] - a[0] < 2500) return;
+  HEALTH.speed = Math.min(100, Math.round(100 * (b[1] - a[1]) / ((b[0] - a[0]) / 1000))); HEALTH.late = b[2] - a[2];
+  if ((HEALTH.speed < 95 || HEALTH.late > 3) && now - HEALTH.warnedAt > 60000) {
+    HEALTH.warnedAt = now;
+    flash('Your phone is struggling to keep up (sound running at ' + HEALTH.speed + '% speed' + (HEALTH.late ? ', ' + HEALTH.late + ' late notes' : '') + '). Try Lighter sound on, fewer pads with effects, battery saver off, or close other apps.');
+  }
+}
+function healthText() { return HEALTH.speed == null ? '' : ' · sound ' + HEALTH.speed + '%' + (HEALTH.late ? ' ⚠' : ''); }
 function guardTick() {
   if (GUARD.busy || !ac || !G || document.hidden || !somethingPlaying()) { GUARD.lastT = -1; GUARD.silentSince = 0; return; }
   const now = performance.now();
@@ -40,3 +56,4 @@ function audioRescue(why) {
   }, 400);
 }
 setInterval(guardTick, 500);
+setInterval(healthTick, 500);
