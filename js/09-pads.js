@@ -4,9 +4,9 @@
 // ---------------------------------------------------------------- stage 2: the pad grid
 let bandWanted = true, padsDirty = true, padClear = false, padSure = -1;
 const PADS = Array.from({ length: 16 }, () => ({ clipId: null, lane: null, playing: false, queued: null, at: 0, start: 0 }));
-try { const sp = JSON.parse(localStorage.getItem('music-director-pads') || 'null'); if (Array.isArray(sp)) sp.forEach((x, i) => { if (PADS[i] && x) { PADS[i].clipId = x.clipId || null; PADS[i].lane = x.lane || null; PADS[i].fx = x.fx || null; PADS[i].snd = x.snd || null; } }); } catch (e) {}
+try { const sp = JSON.parse(localStorage.getItem('music-director-pads') || 'null'); if (Array.isArray(sp)) sp.forEach((x, i) => { if (PADS[i] && x) { PADS[i].clipId = x.clipId || null; PADS[i].lane = x.lane || null; PADS[i].fx = x.fx || null; PADS[i].snd = x.snd || null; PADS[i].turn = !!x.turn; } }); } catch (e) {}
 // while a pad is trying out a fitted version (21-fit.js), its saved settings stay the original's
-const savePads = () => { try { localStorage.setItem('music-director-pads', JSON.stringify(PADS.map((p) => { const q = p.fitPreview || p; return { clipId: q.clipId, lane: p.lane, fx: q.fx || null, snd: q.snd || null }; }))); } catch (e) {} };
+const savePads = () => { try { localStorage.setItem('music-director-pads', JSON.stringify(PADS.map((p) => { const q = p.fitPreview || p; return { clipId: q.clipId, lane: p.lane, fx: q.fx || null, snd: q.snd || null, turn: !!p.turn }; }))); } catch (e) {} };
 // ---------- launch timing: when a pad (or your edit loop) comes in
 // "loop": wait for the start of the next cycle of the longest loop already playing, so things recorded together start together
 // "bar": the next bar line. "now": straight away, from the start of its loop.
@@ -54,7 +54,7 @@ function assignPad(c, lane) {
   if (!c.saved) { c.saved = true; saveClips(); }
   const i = PADS.findIndex((p) => !p.clipId || !clipById(p.clipId));
   if (i < 0) { flash('The pad grid is full: clear a pad first'); return; }
-  Object.assign(PADS[i], { clipId: c.id, lane: lane || null, playing: false, queued: null, fx: null, snd: null });
+  Object.assign(PADS[i], { clipId: c.id, lane: lane || null, playing: false, queued: null, fx: null, snd: null, turn: st.turnNew !== false });   // new pads get a turnaround (30-turnaround.js)
   savePads(); padsDirty = true; renderShelf(); flash('Added to pad ' + (i + 1));
 }
 // ---------------------------------------------------------------- per-pad sound: volume, EQ, tone, reverb, echo, pan
@@ -160,6 +160,7 @@ function openPadSheet(i) {
   const btns = document.createElement('div'); btns.className = 'cbtns';
   const mk = (label, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn' + (cls ? ' ' + cls : ''); b.textContent = label; b.addEventListener('click', fn); btns.appendChild(b); return b; };
   mk(p.playing ? '■ Stop this pad' : '▶ Play this pad', () => { togglePad(i); setTimeout(() => openPadSheet(i), 30); });
+  if (typeof turnButton === 'function') turnButton(i, c, mk);
   mk('Reset sound', () => { p.fx = padFxDefault(); if (ac && G0) applyPadFx(i); savePads(); padsDirty = true; openPadSheet(i); });
   mk('✎ Edit its notes', () => { closePadSheet(); if (curTab !== 'pads') showTab('pads'); openEditor(c, p.lane, false, 'pads'); });
   // two ways to get rid of it: empty the pad, or delete the recording itself

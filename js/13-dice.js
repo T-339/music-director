@@ -162,6 +162,7 @@ function padEl(p, i, mini) {
   el.addEventListener('pointerdown', (e) => padPointerDown(e, i, mini));
   el.addEventListener('contextmenu', (e) => { e.preventDefault(); if (padPress) { clearTimeout(padPress.timer); padPress = null; } openPadSheet(i); });
   if (padFxOn(p)) { const fxm = document.createElement('span'); fxm.className = 'fxm'; fxm.textContent = 'FX'; el.appendChild(fxm); }
+  if (p.turn) { const tm = document.createElement('span'); tm.className = 'turnm'; tm.textContent = '↩'; tm.title = 'Ends each loop with a turnaround'; el.appendChild(tm); }
   if (sheetPad === i) el.classList.add('opened');
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePad(i); } });
   el.append(pc, num, b, sm, x); return el;

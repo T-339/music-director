@@ -24,6 +24,7 @@ h1{margin:0;font-size:22px}
 .roll{position:relative;height:330px}
 .roll canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:4px}
 .sndcheck{white-space:pre-wrap;word-break:break-all;font:12px/1.35 'IBM Plex Mono',monospace;background:#070915;color:#cfe;padding:8px;border-radius:4px;margin:8px 0 0}
+.turnm{position:absolute;left:4px;bottom:3px;font:700 13px/1 'Chakra Petch',sans-serif;color:#ffd36b;opacity:.9}
 .rollticks{position:absolute;left:70px;top:0;bottom:0;width:30px;display:flex;flex-direction:column}
 .rtick{flex:1;min-height:0;padding:0;border:0;background:none;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .rtick::before{z-index:-1;content:'';position:absolute;width:22px;height:22px;border:2px solid var(--c);border-radius:5px;background:rgba(10,13,27,.85);box-sizing:border-box}

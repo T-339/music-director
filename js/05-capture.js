@@ -66,10 +66,11 @@ function playEntry(c, start, solo, t, relOverride) {
   if (isLive && live.hold) return;
   const L = loopOf(c), rel = relOverride != null ? relOverride : L.st0 + (abs - start) % L.len, shift = st.key - c.key;
   if (isLive) { live.trail.push({ t, rel }); if (live.trail.length > 40) live.trail.shift(); }
+  const TR = typeof turnFor === 'function' ? turnFor(c, rel, L) : null;   // a pad's turnaround replaces the loop's last bar (30-turnaround.js)
   for (const lane in c.layers) {
     // a layer you've picked to hear always plays, even if it was dropped from the catch
     if (solo ? solo !== lane : !c.keep[lane]) continue;
-    for (const e of c.layers[lane]) if (e.rel === rel) playClipEvent(e, brainOn() ? humanT(t, lane === 'drums' ? e.kind : lane, abs % 16) : t, isDrum(e) ? 0 : shift);
+    for (const e of (TR ? TR[lane] || [] : c.layers[lane])) if (e.rel === rel) playClipEvent(e, brainOn() ? humanT(t, lane === 'drums' ? e.kind : lane, abs % 16) : t, isDrum(e) ? 0 : shift);
   }
 }
 function clipStep(t) {
