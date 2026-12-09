@@ -36,7 +36,7 @@ function humanV(lane, v, s) {
 function layersAt(I) { const r = st.rhythmInst; return { drums: I > 0.18, bass: I > 0.12, mel: I > 0.28, arp: I > 0.45, guitar: r === 'off' ? false : (r === 'bossa' || r === 'twang') ? I > 0.3 : I > 0.58 }; }
 function fadeLayer(k, t, dur) {
   if (!G) return; const lanes = k === 'mel' ? ['lead', 'rise'] : [k];
-  for (const l of lanes) { const gn = G.lay[l].gain, target = soloLayer && soloLayer !== l ? 0 : st.mix[l]; gn.cancelScheduledValues(t); gn.setValueAtTime(target * 0.3, t); gn.linearRampToValueAtTime(target, t + dur); }
+  for (const l of lanes) { const gn = G.lay[l].gain, target = layerLevel(l); gn.cancelScheduledValues(t); gn.setValueAtTime(target * 0.3, t); gn.linearRampToValueAtTime(target, t + dur); }
 }
 const held = (k) => !!(brainOn() && state.hold && state.hold[k] > state.bar);
 // once a bar: the conductor decides what the next bars do

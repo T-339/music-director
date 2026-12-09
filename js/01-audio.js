@@ -53,7 +53,9 @@ function applyFx() {
   G.warm.gain.setTargetAtTime((0.5 - f.warmth) * 14, t, 0.1);
 }
 let soloLayer = null;
-function applyMix() { if (!G) return; const t = ac.currentTime; for (const k in st.mix) G.lay[k].gain.setTargetAtTime(soloLayer && soloLayer !== k ? 0 : st.mix[k], t, 0.08); G.lay.fxhit.gain.value = 0.8; G.lay.track.gain.setTargetAtTime(track.buf && st.trackOn ? st.trackVol : 0, t, 0.08); }
+const LAYER_OFF = {};   // layers switched off with the tick boxes beside the graph (kept for this visit only, so nothing is silent after a reload)
+const layerLevel = (k) => LAYER_OFF[k] || (soloLayer && soloLayer !== k) ? 0 : st.mix[k];
+function applyMix() { if (!G) return; const t = ac.currentTime; for (const k in st.mix) G.lay[k].gain.setTargetAtTime(layerLevel(k), t, 0.08); G.lay.fxhit.gain.value = 0.8; G.lay.track.gain.setTargetAtTime(track.buf && st.trackOn ? st.trackVol : 0, t, 0.08); }
 
 // ---------------------------------------------------------------- instruments (each plays one note at time t)
 function pan(dest, p) { if (!ac.createStereoPanner) return dest; const n = ac.createStereoPanner(); n.pan.value = clamp(p * st.fx.width, -1, 1); n.connect(dest); return n; }
