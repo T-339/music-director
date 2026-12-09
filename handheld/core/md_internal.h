@@ -168,6 +168,7 @@ struct MdEngine {
     int cur;                 /* the sound path new notes go into */
     int ctx_strip_owner; MdPadFx ctx_fx;   /* the channel strip new notes go through (owner -1: none) */
     float ctx_dry; float ctx_dry_lp;       /* md_note_dry */
+    float ctx_send;                        /* md_note_sends */
     MdStrip strips[MD_MAX_STRIPS];
 
     MdCurve crush_curve, grit_curve, ind_curve;

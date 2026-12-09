@@ -341,13 +341,13 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     v->rng = xs32(&e->rng);
     v->graph = e->cur;
     v->dry_mul = e->ctx_dry;
-    v->send_scale = 1.0f;
+    v->send_scale = e->ctx_send;
     v->strip = e->ctx_strip_owner >= 0 ? strip_for(e, e->ctx_strip_owner, e->cur, dest) : -1;
     if (v->strip >= 0) {
         MdStrip *st = &e->strips[v->strip];
         int hold = (int)(v->start - e->now) + e->sr / 2;   /* keep the strip until the note starts (it may be planned ahead) */
         if (st->hold < hold) st->hold = hold;
-        v->send_scale = e->ctx_fx.vol;   /* the strip's sends (r.sends) carry the pad's volume */
+        v->send_scale *= e->ctx_fx.vol;   /* the strip's sends (r.sends) carry the pad's volume */
     }
     if (e->ctx_dry_lp > 0.0f) {
         v->dry_lp_on = 1;
@@ -890,6 +890,7 @@ void md_set_pad_volume(MdEngine *e, float v)
 }
 
 void md_note_dry(MdEngine *e, float gain, float lowpass_hz) { e->ctx_dry = gain; e->ctx_dry_lp = lowpass_hz; }
+void md_note_sends(MdEngine *e, float gain) { e->ctx_send = gain; }
 
 void md_pad_fx_default(MdPadFx *f)
 {
@@ -942,7 +943,7 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
     for (i = 0; i < MD_NGRAPH; i++) if (graph_init(&e->g[i], sample_rate)) { md_destroy(e); return NULL; }
     e->g[MD_GRAPH_BAND].lay_strips = 1;   /* the pads' path has no layer strips (29-padbus.js) */
     e->cur = MD_GRAPH_BAND;
-    e->ctx_strip_owner = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f;
+    e->ctx_strip_owner = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_send = 1.0f;
     md_pad_fx_default(&e->ctx_fx);
 
     make_drive(e->grit_tab, 2048, 0.85f); e->grit_curve.c = e->grit_tab; e->grit_curve.n = 2048;

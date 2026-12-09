@@ -109,6 +109,9 @@ void md_set_pad_volume(MdEngine *e, float v);          /* st.padVol, 0..1.5 (1 b
 /* For the next notes, until called again with (1, 0): their level into the layer (sends unchanged) and an
  * optional low-pass on the way in (Hz, 0 for none): the web app's per-note gain and "played under" filter. */
 void md_note_dry(MdEngine *e, float gain, float lowpass_hz);
+/* The level of the next notes' reverb, echo and gated-reverb sends (1 = as the sound makes them). On the band's path
+   the app scales them by the layer's fader over its default level, at most 1.5 (28-sends.js, post-fader sends). */
+void md_note_sends(MdEngine *e, float gain);
 void md_pad_fx_default(MdPadFx *f);
 int md_pad_fx_on(const MdPadFx *f);                    /* any setting away from its default (padFxOn) */
 

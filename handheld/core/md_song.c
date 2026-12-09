@@ -918,6 +918,11 @@ static void play_event(MdPlayer *p, const Ev *e, double t, int shift, const Snd 
     double d = e->d * step_len(p);
     int m = e->m + shift;
     MdSettings keep = E->st;
+    if (E->cur == MD_GRAPH_BAND && e->lane < NLANE) {   /* post-fader sends (28-sends.js): only on the band's path */
+        static const float mix_default[NLANE] = { 0.8f, 0.75f, 0.5f, 0.35f, 0.55f, 0.7f, 0.7f, 0.7f };   /* MIX_DEFAULT */
+        float g = E->st.mix[e->lane] / mix_default[e->lane];
+        md_note_sends(E, g < 1.5f ? g : 1.5f);
+    }
     if (e->lane == MD_LAY_DRUMS || IS_DRUM(e->kind)) {
         int k = ov && ov->kit >= 0 ? ov->kit : e->snd >= 0 ? e->snd : kit_override;
         if (k >= 0) E->st.kit = (MdKit)k;
@@ -965,6 +970,7 @@ static void play_event(MdPlayer *p, const Ev *e, double t, int shift, const Snd 
     default: break;
     }
     E->st.kit = keep.kit; E->st.pad_inst = keep.pad_inst; E->st.bass_inst = keep.bass_inst;
+    md_note_sends(E, 1.0f);
 }
 
 /* withPad: the pads' sound path, through the pad's channel strip if its settings aren't all at their defaults */

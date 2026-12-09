@@ -19,6 +19,10 @@
 #include <string.h>
 
 #include "md_core.h"
+#include "md_song.h"
+#include <dirent.h>
+#include <sys/stat.h>
+#include <time.h>
 #include "../phase0/font5x7.h"
 
 #define SCREEN_W 320
@@ -26,7 +30,7 @@
 #define POOL 64            /* voice pool for the live band */
 #define FRAMES 512         /* md-core is given at most this many frames at a time */
 static const int g_bufsizes[3] = { 512, 1024, 2048 };
-static int g_bufi;
+static int g_bufi = 1;   /* 1024 frames, the plan since the second engine test */
 
 /* ------------------------------------------------------------------ log */
 
@@ -335,12 +339,103 @@ static void progress(const char *step, int i, int n)
     SDL_PumpEvents();
 }
 
+/* ------------------------------------------------------------------ a song from a backup */
+/* If Terry copies a Music Director backup (the app's Backup button) into the handheld's home folder, the test
+   also plays its song: offline for timing, then live with the load meter. The newest backup that loads is used. */
+
+static MdSong *g_song;
+static char g_song_name[96];
+static double g_song_len;    /* seconds, with the drum arrangement's intro and ending */
+static int g_song_voices = 64;
+static const int g_voice_opts[3] = { 64, 48, 32 };
+
+static char *read_file(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    char *buf = NULL;
+    long n;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) == 0 && (n = ftell(f)) > 0 && n < 32L * 1024 * 1024 && fseek(f, 0, SEEK_SET) == 0
+        && (buf = (char *)malloc((size_t)n + 1)) != NULL) {
+        if (fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); buf = NULL; }
+        else { buf[n] = 0; *len = (size_t)n; }
+    }
+    fclose(f);
+    return buf;
+}
+
+static void find_song(const char *dir)
+{
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    time_t best = 0;
+    if (!d) return;
+    while ((de = readdir(d)) != NULL) {
+        size_t nl = strlen(de->d_name), len = 0;
+        char path[1024], err[160];
+        struct stat sb;
+        char *text;
+        MdSong *sg;
+        if (nl < 6 || strcmp(de->d_name + nl - 5, ".json")) continue;
+        if (snprintf(path, sizeof path, "%s/%s", dir, de->d_name) >= (int)sizeof path) continue;
+        if (stat(path, &sb) || !S_ISREG(sb.st_mode) || (g_song && sb.st_mtime <= best)) continue;
+        if (!(text = read_file(path, &len))) continue;
+        sg = md_song_load(text, len, err, sizeof err);
+        free(text);
+        if (!sg) { logf_("backup: %s is not a backup that loads (%s)", path, err); continue; }
+        if (g_song) md_song_free(g_song);
+        g_song = sg; best = sb.st_mtime;
+        snprintf(g_song_name, sizeof g_song_name, "%s", de->d_name);
+    }
+    closedir(d);
+    if (g_song) {
+        MdSongInfo inf;
+        md_song_info(g_song, &inf);
+        g_song_len = inf.bpm > 0 ? inf.song_bars * 240.0 / inf.bpm : 0;
+        logf_("backup: playing the song from %s/%s: %.0f bpm, %d catches, %d pads, song %s (%d bars, %.0f s)",
+              dir, g_song_name, inf.bpm, inf.clips, inf.pads, inf.order, inf.song_bars, g_song_len);
+    } else logf_("backup: none in %s (copy a Music Director backup .json there to time a song)", dir);
+}
+
+/* Time the song offline: `secs` of it from the top, in buffers of 1024 frames, as the live sound would ask. */
+static double song_time(int sr, int voices, double secs, double *worst, int *peak, int *stolen)
+{
+    MdEngine *e = md_create(sr, voices, 1u);
+    MdPlayer *p;
+    static float buf[2 * 1024];
+    double total = 0, t;
+    long frames = (long)(secs * sr), done = 0;
+    MdStats ms;
+    *worst = 0;
+    if (!e) return 0;
+    if (!(p = md_player_new(e, g_song, 1u))) { md_destroy(e); return 0; }
+    md_player_song(p, 0);
+    while (done < frames) {
+        int n = frames - done > 1024 ? 1024 : (int)(frames - done);
+        double t0 = now_s();
+        md_player_run(p, md_time(e) + 0.25);
+        md_render(e, buf, n);
+        t = now_s() - t0;
+        total += t;
+        if (t * sr / n > *worst) *worst = t * sr / n;
+        done += n;
+    }
+    md_stats(e, &ms);
+    if (peak) *peak = ms.voices_peak;
+    if (stolen) *stolen = (int)ms.voices_stolen;
+    md_player_free(p);
+    md_destroy(e);
+    return total / frames * 1e6;
+}
+
 /* ------------------------------------------------------------------ live playing */
 
 typedef struct {
     MdEngine *e;
+    MdPlayer *p;             /* playing the song from the backup, or NULL: the band */
     Sched sc;
     int freq, frames;
+    volatile double win_busy, win_audio, win_peak;   /* since the last log line: CPU seconds, audio seconds, worst buffer */
     float buf[2 * FRAMES];
     volatile double load_avg, load_peak;
     volatile int gaps, callbacks, voices;
@@ -362,7 +457,8 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
     a->last = t0;
     while (done < frames) {
         int n = frames - done > FRAMES ? FRAMES : frames - done;
-        sched_run(&a->sc, a->e, md_time(a->e) + (double)n / a->freq + 0.1);
+        if (a->p) md_player_run(a->p, md_time(a->e) + (double)n / a->freq + 0.25);   /* the app plans 0.25 s ahead on phones */
+        else sched_run(&a->sc, a->e, md_time(a->e) + (double)n / a->freq + 0.1);
         md_render(a->e, a->buf, n);
         for (i = 0; i < 2 * n; i++) {
             float x = a->buf[i] * 32767.0f;
@@ -371,8 +467,10 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         done += n;
     }
     {
-        double load = (double)(SDL_GetPerformanceCounter() - t0) / g_pf * a->freq / frames;
+        double busy = (double)(SDL_GetPerformanceCounter() - t0) / g_pf, load = busy * a->freq / frames;
         MdStats ms;
+        a->win_busy += busy; a->win_audio += (double)frames / a->freq;
+        if (load > a->win_peak) a->win_peak = load;
         md_stats(a->e, &ms);
         a->voices = ms.voices_active;
         a->load_avg = a->load_avg * 0.9 + load * 0.1;
@@ -381,12 +479,14 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
     }
 }
 
+static int g_song_mode;   /* live: 1 plays the backup's song, 0 the band */
 static int live_open(int freq)
 {
     SDL_AudioSpec want, have;
     MdSettings st;
     if (g_dev) SDL_CloseAudioDevice(g_dev);
     g_dev = 0;
+    if (g_live.p) md_player_free(g_live.p);
     if (g_live.e) md_destroy(g_live.e);
     memset(&g_live, 0, sizeof g_live);
     SDL_zero(want);
@@ -396,12 +496,18 @@ static int live_open(int freq)
     if (!g_dev) { logf_("audio: could not open: %s", SDL_GetError()); return -1; }
     g_live.freq = have.freq;
     g_live.frames = have.samples;
-    g_live.e = md_create(have.freq, POOL, 12345u);
+    g_live.e = md_create(have.freq, g_song_mode ? g_song_voices : POOL, 12345u);
     if (!g_live.e) { logf_("md_create failed"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return -1; }
-    md_default_settings(&st);
-    md_set_settings(g_live.e, &st);
-    logf_("live: playing the band at %d Hz, buffer %d frames (%.1f ms)", have.freq, have.samples,
-          1000.0 * have.samples / have.freq);
+    if (g_song_mode && (g_live.p = md_player_new(g_live.e, g_song, 1u)) != NULL) {
+        md_player_song(g_live.p, 0);
+        logf_("live: playing the song at %d Hz, buffer %d frames (%.1f ms), %d voices", have.freq, have.samples,
+              1000.0 * have.samples / have.freq, g_song_voices);
+    } else {
+        md_default_settings(&st);
+        md_set_settings(g_live.e, &st);
+        logf_("live: playing the band at %d Hz, buffer %d frames (%.1f ms)", have.freq, have.samples,
+              1000.0 * have.samples / have.freq);
+    }
     SDL_PauseAudioDevice(g_dev, 0);
     return 0;
 }
@@ -454,6 +560,8 @@ int main(int argc, char **argv)
     const char *home = getenv("HOME"), *test_secs = getenv("MD_TEST_SECONDS");
     int running = 1, i, steps, step = 0, mhz, rate_hi = 1;
     double fx_worst, band_us, band_dry_us, band_worst, band32_us, band32_worst, lo = 1e9, hi = 0;
+    double song_us[3] = { 0, 0, 0 }, song_worst[3] = { 0, 0, 0 }, song_secs = 0, song_t0 = 0, song_end = -1;
+    int song_peak = 0, vi = 0;
     Uint32 started, last_log = 0, last_draw = 0;
     (void)argc; (void)argv;
 
@@ -483,10 +591,11 @@ int main(int argc, char **argv)
     logf_("SDL video %s, CPU %d MHz (0 = unknown). Times are microseconds of CPU per sample of sound;", SDL_GetCurrentVideoDriver(), mhz);
     logf_("at 44100 Hz a sample lasts 22.7 us, so half the chip is 11.3 us per sample.");
     check_card();
+    find_song(home ? home : ".");
 
     /* ---- 1. timing, silent ---- */
     md_default_settings(&st);
-    steps = 1 + MD_INST_COUNT + MD_PAD_COUNT + MD_BASS_COUNT + MD_KIT_COUNT + 2;
+    steps = 1 + MD_INST_COUNT + MD_PAD_COUNT + MD_BASS_COUNT + MD_KIT_COUNT + 2 + (g_song ? 3 : 0);
     progress("THE CHIP ITSELF", step, steps);
     micro(mhz);
     progress("SILENCE", step++, steps);
@@ -540,11 +649,26 @@ int main(int argc, char **argv)
     band32_us = band_time(32000, &st, &band32_worst, NULL);
     logf_("timing: the band at 32000 Hz: %.2f us/sample, load %.1f%%, worst block %.1f%%",
           band32_us, band32_us * 3.2, band32_worst * 100);
+    if (g_song) {   /* the first 30 s of the song (or all of it), at 44.1 kHz with 64 and 48 voices, and at 32 kHz */
+        static const int srs[3] = { 44100, 44100, 32000 }, vs[3] = { 64, 48, 64 };
+        int k, stolen = 0, pk = 0;
+        song_secs = g_song_len > 0 && g_song_len < 30 ? g_song_len : 30;
+        for (k = 0; k < 3; k++) {
+            snprintf(name, sizeof name, "YOUR SONG, %s KHZ, %d VOICES", srs[k] == 44100 ? "44.1" : "32", vs[k]);
+            progress(name, step++, steps);
+            song_us[k] = song_time(srs[k], vs[k], song_secs, &song_worst[k], &pk, &stolen);
+            if (k == 0) song_peak = pk;
+            logf_("timing: the song's first %.0f s at %d Hz with %d voices: %.2f us/sample, load %.1f%%, worst buffer (1024) %.1f%%, peak voices %d, notes stolen %d",
+                  song_secs, srs[k], vs[k], song_us[k], song_us[k] * srs[k] / 1e4, song_worst[k] * 100, pk, stolen);
+        }
+    }
     logf_("summary: effects while the band plays %.1f%% of the chip; one note %.2f to %.2f us/sample; at 44.1 kHz between %.0f and %.0f notes at once fit in half the chip beside them",
           (band_us - band_dry_us) * 4.41, lo, hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / lo);
 
     /* ---- 2. listening ---- */
+    g_song_mode = g_song != NULL;
     live_open(44100);
+    song_t0 = g_live.e ? md_time(g_live.e) : 0;
     started = SDL_GetTicks();
     while (running) {
         SDL_Event ev;
@@ -553,18 +677,50 @@ int main(int argc, char **argv)
             if (ev.type == SDL_QUIT) running = 0;
             if (ev.type == SDL_KEYDOWN && !ev.key.repeat) switch (ev.key.keysym.sym) {
                 case SDLK_ESCAPE: running = 0; break;
-                case SDLK_LCTRL: SDL_LockAudioDevice(g_dev); g_live.sc.next = 0; g_live.sc.base = md_time(g_live.e) + 0.1; SDL_UnlockAudioDevice(g_dev); break;
-                case SDLK_RETURN: rate_hi = !rate_hi; live_open(rate_hi ? 44100 : 32000); break;
+                case SDLK_LCTRL:   /* A: from the top */
+                    SDL_LockAudioDevice(g_dev);
+                    if (g_live.p) { md_player_song(g_live.p, 0); song_t0 = md_time(g_live.e); song_end = -1; }
+                    else { g_live.sc.next = 0; g_live.sc.base = md_time(g_live.e) + 0.1; }
+                    SDL_UnlockAudioDevice(g_dev);
+                    break;
+                case SDLK_SPACE:   /* Y: the song or the band */
+                    if (g_song) { g_song_mode = !g_song_mode; live_open(rate_hi ? 44100 : 32000); song_t0 = md_time(g_live.e); song_end = -1; }
+                    break;
+                case SDLK_LSHIFT:   /* X: the song's voices, 64, 48 or 32 */
+                    if (g_song_mode) { vi = (vi + 1) % 3; g_song_voices = g_voice_opts[vi]; live_open(rate_hi ? 44100 : 32000); song_t0 = md_time(g_live.e); song_end = -1; }
+                    break;
+                case SDLK_RETURN: rate_hi = !rate_hi; live_open(rate_hi ? 44100 : 32000); song_t0 = md_time(g_live.e); song_end = -1; break;
                 case SDLK_PAGEDOWN: g_live.load_peak = 0; g_live.gaps = 0; break;
-                case SDLK_TAB: if (g_bufi > 0) { g_bufi--; live_open(rate_hi ? 44100 : 32000); } break;
-                case SDLK_BACKSPACE: if (g_bufi < 2) { g_bufi++; live_open(rate_hi ? 44100 : 32000); } break;
+                case SDLK_TAB: if (g_bufi > 0) { g_bufi--; live_open(rate_hi ? 44100 : 32000); song_t0 = md_time(g_live.e); song_end = -1; } break;
+                case SDLK_BACKSPACE: if (g_bufi < 2) { g_bufi++; live_open(rate_hi ? 44100 : 32000); song_t0 = md_time(g_live.e); song_end = -1; } break;
                 default: break;
             }
         }
         if (test_secs && now - started > (Uint32)(atoi(test_secs) * 1000)) running = 0;
-        if (now - last_log > 10000) {
-            logf_("live: %d Hz, buffer %d, load avg %.1f%% peak %.1f%%, gaps %d, voices now %d, CPU %d MHz",
-                  g_live.freq, g_live.frames, 100 * g_live.load_avg, 100 * g_live.load_peak, g_live.gaps, g_live.voices, read_cpu_mhz());
+        if (g_live.p) {   /* the song: start it again 3 s after it ends */
+            MdPlayerState ps;
+            double t = md_time(g_live.e);
+            SDL_LockAudioDevice(g_dev);
+            md_player_state(g_live.p, &ps);
+            if (ps.song_on) song_end = -1;
+            else if (song_end < 0) song_end = t;
+            else if (t - song_end > 3) { md_player_song(g_live.p, 0); song_t0 = md_time(g_live.e); song_end = -1; logf_("live: the song again from the top"); }
+            SDL_UnlockAudioDevice(g_dev);
+        }
+        if (now - last_log > (g_live.p ? 5000u : 10000u)) {
+            double busy, aud, wpk;
+            SDL_LockAudioDevice(g_dev);
+            busy = g_live.win_busy; aud = g_live.win_audio; wpk = g_live.win_peak;
+            g_live.win_busy = g_live.win_audio = g_live.win_peak = 0;
+            SDL_UnlockAudioDevice(g_dev);
+            if (g_live.p) {
+                double at = md_time(g_live.e) - song_t0;
+                logf_("song at %d:%04.1f: %d Hz, buffer %d, %d voices: load %.1f%% (last 5 s), worst buffer %.1f%%, gaps %d so far, voices now %d",
+                      (int)(at / 60), at - 60 * (int)(at / 60), g_live.freq, g_live.frames, g_song_voices,
+                      aud > 0 ? 100 * busy / aud : 0, 100 * wpk, g_live.gaps, g_live.voices);
+            } else
+                logf_("live: %d Hz, buffer %d, load avg %.1f%% peak %.1f%%, gaps %d, voices now %d, CPU %d MHz",
+                      g_live.freq, g_live.frames, 100 * g_live.load_avg, 100 * g_live.load_peak, g_live.gaps, g_live.voices, read_cpu_mhz());
             last_log = now;
         }
         if (now - last_draw < 100) { SDL_Delay(10); continue; }   /* the screen 10 times a second: more of the chip for the sound */
@@ -572,7 +728,12 @@ int main(int argc, char **argv)
         {
             double ld = g_live.load_avg, pk = g_live.load_peak;
             int barw = (int)(ld * 300), px = (int)(pk * 300), r = 12;
-            header("PLAYING THE BAND (4 BARS, ROUND AND ROUND)");
+            if (g_live.p) {
+                double at = md_time(g_live.e) - song_t0;
+                header("PLAYING YOUR SONG");
+                text(1, 3, DIM, "SONG"); text(9, 3, FG, "%d:%02d OF %d:%02d, %d VOICES", (int)(at / 60), (int)at % 60,
+                                                (int)(g_song_len / 60), (int)g_song_len % 60, g_song_voices);
+            } else header("PLAYING THE BAND (4 BARS, ROUND AND ROUND)");
             text(1, 4, DIM, "SOUND"); text(9, 4, FG, "%d HZ, BUFFER %d (%.0f MS)", g_live.freq, g_live.frames, 1000.0 * g_live.frames / g_live.freq);
             text(1, 5, DIM, "LOAD"); text(9, 5, FG, "NOW %3.0f%%  PEAK %3.0f%%  GAPS %d", 100 * ld, 100 * pk, g_live.gaps);
             fill(10, 50, 300, 8, 0xFF2A333C);
@@ -586,17 +747,22 @@ int main(int argc, char **argv)
             text(1, r++, FG, "THE BAND        %4.1f%% (WORST MOMENT %3.0f%%)", band_us * 4.41, band_worst * 100);
             text(1, r++, FG, "THE BAND 32KHZ  %4.1f%%", band32_us * 3.2);
             text(1, r++, FG, "NOTES AT ONCE IN HALF THE CHIP: %.0f TO %.0f", (0.5e6 / 44100 - (band_us - band_dry_us)) / hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / lo);
-            text(1, r++, DIM, "(DEPENDS ON THE SOUND; DETAILS IN THE LOG)");
-            text(1, 21, DIM, "A  START THE BAND AGAIN   START  44/32 KHZ");
+            if (g_song) {
+                text(1, r++, FG, "YOUR SONG       %4.1f%% (WORST %3.0f%%), 48 V %4.1f%%", song_us[0] * 4.41, song_worst[0] * 100, song_us[1] * 4.41);
+                text(1, r++, FG, "YOUR SONG 32KHZ %4.1f%%  (FIRST %.0f S, PEAK %d VOICES)", song_us[2] * 3.2, song_secs, song_peak);
+            } else text(1, r++, DIM, "(DEPENDS ON THE SOUND; DETAILS IN THE LOG)");
+            text(1, 21, DIM, "A  FROM THE TOP           START  44/32 KHZ");
             text(1, 22, DIM, "L1/R1  BUFFER SIZE        R2  RESET PEAK");
-            text(1, 23, DIM, "SELECT  QUIT");
+            text(1, 23, DIM, g_song ? "Y  SONG/BAND   X  VOICES  SELECT  QUIT" : "SELECT  QUIT");
             text(1, 26, DIM, "LOG: %s", logpath);
             present();
         }
     }
     logf_("quit: %d Hz, load avg %.1f%% peak %.1f%%, gaps %d", g_live.freq, 100 * g_live.load_avg, 100 * g_live.load_peak, g_live.gaps);
     if (g_dev) SDL_CloseAudioDevice(g_dev);
+    if (g_live.p) md_player_free(g_live.p);
     if (g_live.e) md_destroy(g_live.e);
+    if (g_song) md_song_free(g_song);
     SDL_DestroyTexture(g_tex);
     SDL_DestroyRenderer(g_ren);
     SDL_DestroyWindow(win);

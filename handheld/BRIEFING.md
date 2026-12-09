@@ -150,9 +150,15 @@ sequencer. Measure early and adjust.
   *Done for a demo backup (2026-12-09): `core/md_song.c` loads a backup and plays its pads, sections and song with
   the drum arrangement; `build/md_play` writes the WAV. `make test-song` plays the song, each section and each pad
   both ways (md-core, and the whole web app in Chromium) and compares them: all 13 cases match, the whole song
-  within 0.1 dB. Details in `core/README.md`. Still to do: try it on one of Terry's own backups from the phone, and
-  time the song on the RG280V itself.*
-  - *Voices: the demo song needs up to 45 at once, so plan on 48 to 64, not 32.*
+  within 0.1 dB. Details in `core/README.md`.*
+  *Terry's own backup (9 December 2026) matches as well: his 3 minute 18 second song within 0.7 dB, and all 16 pads.
+  But it is about four times as heavy as the band test (up to 101 voices at once, 64 needed to sound the same), so
+  on the RG280V it probably won't fit in half the chip at 44.1 kHz. The engine test now times a song from a backup
+  on the device; next: run it, then decide (32 kHz, fewer voices, cheaper filters for fading tails, or fixed-point
+  maths on the chip's integer unit).*
+  - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
+    listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*
+  - *Voices: the demo song needs up to 45 at once and Terry's song up to 101; plan on 64, not 32.*
   - *Not yet ported: the live drum machine (its bars recorded into sections do play), the band layers' own sound
     settings, and the band brain (Phase 3).*
   - *Things found in the web app on the way (for Terry to decide; md-core copies the app as it is):*

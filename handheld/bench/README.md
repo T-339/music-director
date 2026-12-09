@@ -6,6 +6,11 @@ same as the `band-demo` test in `tools/compare.py`, which matches the web app.
 
 ## Running it
 
+**To time one of your own songs as well** (optional): in the web app, press Backup, and copy the backup file (it
+ends in `.json`) into the handheld's **Home** folder over the cable, beside where `md-bench.log` appears. The test
+uses the newest backup there that loads, and plays its song instead of the band (see below). With no backup it
+works as before.
+
 1. Connect the RG280V to the PC with the USB-C data cable. Open it in File Explorer, open **Apps**, and copy
    `md-bench.opk` into it.
 2. Unplug, find **MD Engine Test** in the menu and start it.
@@ -15,13 +20,19 @@ same as the `band-demo` test in `tools/compare.py`, which matches the web app.
 
    | Button | Does |
    |---|---|
-   | A | start the band again from the top |
+   | A | start the band (or the song) again from the top |
+   | Y | switch between your song and the band (with a backup) |
+   | X | the song's voices: 64, 48 or 32 |
    | Start | switch between 44.1 kHz and 32 kHz |
    | L1 / R1 | smaller or bigger sound buffer (512, 1024, 2048) |
    | R2 | reset the peak and the gap count |
    | Select | quit |
 
-5. Let it play for a minute or so. If it crackles, try R1 for a bigger buffer, and Start for 32 kHz. Then quit with
+   With a backup, the timing takes a little longer (it also times the first 30 seconds of your song three ways),
+   and then your song plays from the top, starting again 3 seconds after it ends. The sound buffer starts at
+   1024 frames, the plan since the second test.
+5. Let it play for a minute or so (with a song, let it play right through once: the log notes the load every
+   5 seconds, so it shows which parts are heaviest). If it crackles, try R1 for a bigger buffer, and Start for 32 kHz. Then quit with
    Select.
 6. Plug the cable back in, open **Home**, copy `md-bench.log` to the PC, and send it to Claude.
 
@@ -42,7 +53,10 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 - **The band** (4 bars at 118 bpm, about 25 voices at the busiest moment), at 44.1 kHz and 32 kHz: the average
   load and the worst single buffer. Also without the reverb, echo and gated reverb, which gives what the effects
   cost while music plays.
-- **Live:** the load, the peak and the gaps (crackles) while the band plays through the speaker. The screen is
+- **Your song** (with a backup): the first 30 seconds at 44.1 kHz with 64 and with 48 voices, and at 32 kHz: the
+  average load and the worst buffer of 1024 frames.
+- **Live:** the load, the peak and the gaps (crackles) while the band plays through the speaker. With a song, every
+  5 seconds: where it is in the song, the load over those 5 seconds, the worst buffer and the voices sounding. The screen is
   redrawn 10 times a second, to leave the chip for the sound.
 
 ## Results so far

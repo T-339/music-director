@@ -7,8 +7,8 @@
 #
 # The same CROSS, SDL_INCLUDE and SDL_LIBDIR settings as ../phase0/Makefile.
 
-SRC     = md_bench.c ../core/md_engine.c ../core/md_inst.c
-HDR     = ../core/md_core.h ../core/md_internal.h ../phase0/font5x7.h
+SRC     = md_bench.c ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_json.c
+HDR     = ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_json.h ../phase0/font5x7.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I../core
 
 CROSS      ?= mipsel-gcw0-linux-uclibc-

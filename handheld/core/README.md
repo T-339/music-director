@@ -110,6 +110,11 @@ the web app itself: it catches four band loops with different sounds, puts them 
 sound settings and turnarounds), records four sections with the clock running, and makes a song ABACD with a rock
 drum arrangement. All 13 cases match; the whole song is within 0.1 dB, and within about 1 dB second by second.
 
+Terry's own backup (9 December 2026, kept out of the repo: 142 bpm, 24 catches, 16 pads, one 113-bar section, a funk
+drum arrangement, his own layer settings and faders) matches too: the 3 minute 18 second song within 0.7 dB (0.3 dB
+second by second on average, never more than 2 dB), and all 16 pads. Pads played with plucked strings need 10 to 20
+takes to average out their random strings.
+
 What had to match the app, beyond the sounds:
 
 - **Two sound paths.** Pads, sections and the live drum machine play through the pads' own path (`29-padbus.js`):
@@ -128,12 +133,15 @@ What had to match the app, beyond the sounds:
   two sides differ, and md-core runs a second set of reverb loops for the right.
 - **A pad's channel strip** (only when its sound settings differ from the default): EQ, drive, tone, volume and pan,
   with its own reverb and echo sends. It must stay in use from when its first note is scheduled, not when it starts.
+- **Post-fader sends** (`28-sends.js`): on the band's path, a note's reverb, echo and gated-reverb sends are scaled
+  by its layer's fader over the fader's default level (at most 1.5), so a layer turned down takes its reverb with it.
 - **Old app quirks kept:** the Pads volume and auto mix aren't restored when the app reloads (they are left out of the
   saved settings), so a backup plays at Pads volume 100%; md-core does the same. Auto mix is off in the tests (it
   rides levels as it listens, which can't be repeated exactly).
 
-Not done yet: the live drum machine (only the bars recorded into sections), the band layers' own sound settings
-(`st.layFx`), the pads' echo in stereo (it takes the two sides mixed; the same level, a little narrower), and the
+Not done yet: auto mix (Terry's phone has it on; the tests turn it off on both sides), the live drum machine (only
+the bars recorded into sections), the band layers' own sound settings (`st.layFx`: a song only plays its drums through the band's path, and Terry's backup has no settings for the
+drums layer), the pads' echo in stereo (it takes the two sides mixed; the same level, a little narrower), and the
 band brain (Phase 3). After a pad stops, its reverb tail fades a little more slowly than the app's (about 8 dB
 louder half a second on, some 25 dB below the music).
 
@@ -160,9 +168,17 @@ Real timings on the device come from the Phase 0 benchmark (`md-phase0.log`). Th
 voices, pads with their own channel strips) renders at about 85 times real time on a PC; the RG280V build plays it
 the same (under QEMU, a few thousand samples out of 4.7 million differ, by one step of 16-bit audio).
 
+Terry's song is much heavier: about 40 times real time on a PC, against 160 for the four-bar band that took 32% of
+the RG280V. On average 42 voices are sounding (25 in the band), and pads with their own sound settings add their
+channel strips. About 60% of the time goes on the voices (half of that in their filters), 20% on the pads' strips.
+Under QEMU its first 30 seconds take twice the band's time, so on the device it is likely to need more than half the
+chip, and its busiest moments more than all of it. The engine test (`../bench/`) now times a song from a backup on
+the device itself; what to do about it waits on those numbers.
+
 ## Rules the engine keeps
 
 - No memory is allocated after `md_create`. The voices, string buffers and delay lines are all made up front.
 - One thread. The program calls `md_render` from its audio callback; inside, it works 32 samples at a time.
 - A fixed pool of voices. When it runs out, the voice closest to finishing is stolen. The demo song needs up to 45 at
-  once (with 32, some are stolen; the difference is hard to hear, but plan on 48 to 64).
+  once; Terry's song up to 101 (most of them fading tails). With 64 his song sounds the same as with no limit (0.1 dB
+  in the tone), with 48 nearly (0.6 dB), with 32 the difference shows (1 dB quieter, 2.5 dB in the tone). Plan on 64.

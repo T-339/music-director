@@ -4,7 +4,7 @@ who: Terry (T-339)
 ai: Claude Code
 date: 2026-12-09
 status: trying it
-files: handheld/core/ (md_song.h, md_song.c, md_json.h, md_json.c, md_core.h, md_internal.h, md_engine.c, md_inst.c, README.md), handheld/tools/ (md_play.c, web_song.js, song_compare.py, web_harness.html), handheld/Makefile, handheld/BRIEFING.md
+files: handheld/core/ (md_song.h, md_song.c, md_json.h, md_json.c, md_core.h, md_internal.h, md_engine.c, md_inst.c, README.md), handheld/tools/ (md_play.c, web_song.js, song_compare.py, web_harness.html), handheld/bench/ (md_bench.c, Makefile, README.md), handheld/Makefile, handheld/BRIEFING.md
 idea-board:
 ---
 
@@ -35,6 +35,11 @@ BACKUP=file.json` does the same for any backup.
   - A pad channel strip must stay in use from when its first note is scheduled, or the first chord is lost.
 - `tools/web_song.js` runs the whole app (`index.html`) in an offline audio context with a seeded `Math.random`, so
   renders repeat exactly. `--eval` runs a line in the page after the sound is set up (for experiments).
+- Post-fader sends (`28-sends.js`) on the band's path: `md_note_sends`, set per note by the song player.
+- Terry's own backup matches too (song within 0.7 dB, all 16 pads), but it is about four times as heavy as the band
+  test. The engine test (`handheld/bench/`) now finds a backup in the handheld's home folder, times the first 30
+  seconds of its song, and plays it live with the load logged every 5 seconds (Y: song or band, X: 64/48/32 voices).
+  It starts with a 1024-frame buffer.
 - Nothing in the web app was changed.
 
 ## Checked
@@ -42,7 +47,8 @@ BACKUP=file.json` does the same for any backup.
 - [x] `make test-song`: 13 of 13 cases match (6 takes each)
 - [x] Cross-compiled for the RG280V and run under QEMU: the demo song plays the same (5,734 of 4.7 million samples
   off by one step)
-- [ ] Tried on one of Terry's own backups from the phone
+- [x] Tried on Terry's own backup from the phone (9 December 2026): the song and all 16 pads match
+- [x] Engine test with a song: runs on the desktop and, as the RG280V build, under QEMU
 - [ ] Timed on the real RG280V
 - [x] Web app files not touched
 
@@ -50,4 +56,6 @@ BACKUP=file.json` does the same for any backup.
 - For Terry (details in `handheld/BRIEFING.md`, Phase 1): the song's drum arrangement plays through the band's
   path, not the pads' path; the Pads volume, auto mix and "new turnaround" settings are lost on reload; and the flat
   layer strips change the sound (3 dB on unpanned layers, a louder reverb). Fix them in the app, or keep them?
-- Not yet ported: the live drum machine, the band layers' own sound settings, stereo echo for pads.
+- Not yet ported: auto mix (on in Terry's phone; off in the tests), the live drum machine, the band layers' own
+  sound settings, stereo echo for pads.
+- Terry's song may be too heavy for the RG280V at 44.1 kHz: wait for the engine test's numbers before choosing a fix.
