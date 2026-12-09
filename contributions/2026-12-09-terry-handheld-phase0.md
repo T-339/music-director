@@ -24,7 +24,7 @@ L2 for the benchmark, then copy `md-phase0.log` from **Home** back to the PC.
 ## Technical notes (for people and AIs)
 - Plain C99 with SDL2. One source file for now; md-core starts in Phase 1.
 - The firmware's C library is uClibc-ng 1.0.38, so ordinary glibc cross-compilers won't do. The toolchain was built
-  from OpenDingux's Buildroot at the firmware's exact commit (`26145a93f2`): gcc 11.1, binutils 2.37,
+  from OpenDingux's Buildroot at the firmware's exact commit (`26145a93f2`): gcc 11.1, binutils 2.37, hard float (FPXX, legacy NaN, as the firmware; Buildroot defaults to soft float, which the firmware cannot mix with),
   `--with-mips-plt`. The program links against the firmware's own `libSDL2` (2.0.16).
 - The buttons are read as the keys the device tree gives them (A = Left Ctrl, B = Left Alt, X = Space, Y = Left
   Shift, L1 = Tab, R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Enter, Select = Escape), so the desktop

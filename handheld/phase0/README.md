@@ -52,11 +52,11 @@ Page Up / Page Down (L2 / R2), Enter (Start), Escape (Select).
 
 For the RG280V: `make opk CROSS=<toolchain prefix>`, see the top of the `Makefile`. The official OpenDingux toolchain
 works. The one used for this build was built from OpenDingux's own Buildroot at the firmware's exact version
-(`26145a93f2`, uClibc-ng 1.0.38, gcc 11.1, binutils 2.37, `--with-mips-plt`), with `SDL_INCLUDE` pointing at the
+(`26145a93f2`, uClibc-ng 1.0.38, gcc 11.1, binutils 2.37, hard float in FPXX mode, legacy NaN, `--with-mips-plt`), with `SDL_INCLUDE` pointing at the
 SDL 2.0.16 headers and `SDL_LIBDIR` at the firmware's own `usr/lib`, because the firmware's C library is uClibc,
 not glibc.
 
 Testing without the device: the RG280V build runs in `qemu-mipsel` with the firmware's libraries
-(`qemu-mipsel -L <firmware root> ./md-phase0`) and SDL's dummy video and disk audio drivers. Settings for tests:
+(`qemu-mipsel -cpu 24Kf -L <firmware root> ./md-phase0`) and SDL's dummy video and disk audio drivers. Settings for tests:
 `MD_TEST_SECONDS=n` quits after n seconds, `MD_BENCH=1` runs the benchmark and quits, `MD_SCREENSHOT=file.bmp` saves
 the last screen. QEMU's timings mean nothing; only the real device's numbers count.
