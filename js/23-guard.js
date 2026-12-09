@@ -37,7 +37,7 @@ function guardTick() {
   else GUARD.silentSince = 0;
 }
 function audioRescue(why) {
-  if (GUARD.busy) return; GUARD.busy = true; GUARD.rescues++;
+  if (GUARD.busy) return; if (typeof diagCrash === 'function') try { diagCrash(why); } catch (e) {} GUARD.busy = true; GUARD.rescues++;
   const dm = typeof DM !== 'undefined' && DM.on ? DM.verse : null, pads = PADS.map((p) => !!(p.playing || p.queued === 'on')), band = !!(bandWanted && state.bandOn), song = SP.on ? { list: SP.list, loop: SP.loop, what: SP.what } : null;
   if (typeof AREC !== 'undefined' && AREC.on) { try { stopAudioRec(true); } catch (e) {} }
   if (REC.on) { try { stopRecording(); } catch (e) {} }

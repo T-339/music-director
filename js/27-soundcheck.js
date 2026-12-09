@@ -28,7 +28,31 @@ function scText() {
   L.push('keys ' + Object.keys(localStorage).filter((k) => k.startsWith('music-director')).map((k) => k.replace('music-director', 'md') + ':' + localStorage.getItem(k).length).join(' '));
   return L.join('\n');
 }
-function scShow() { const el = $('#sndCheck'); if (!el.hidden) el.textContent = scText(); }
+// a rolling log of the last 60 seconds, kept across restarts (key md-diag, not part of backups)
+const DIAG = { log: [], lastNodes: 0, lastT: 0 };
+try { DIAG.saved = JSON.parse(localStorage.getItem('md-diag') || 'null'); DIAG.prev = JSON.parse(localStorage.getItem('md-diag-live') || 'null'); } catch (e) {}
+localStorage.removeItem('md-diag-live');
+function diagSample() {
+  if (!playing || !ac) return;
+  const now = performance.now(), dt = DIAG.lastT ? (now - DIAG.lastT) / 1000 : 1; DIAG.lastT = now;
+  const nps = Math.round((NODES_MADE - DIAG.lastNodes) / dt); DIAG.lastNodes = NODES_MADE;
+  DIAG.log.push([new Date().toTimeString().slice(0, 8), HEALTH.speed, LATE_STEPS, voicesAlive(), nps, PADS.filter((p) => p.playing).length, RIGS.size, VOICE_SKIPS, +(ac.currentTime).toFixed(1)]);
+  if (DIAG.log.length > 60) DIAG.log.shift();
+  if (DIAG.log.length % 3 === 0) try { localStorage.setItem('md-diag-live', JSON.stringify({ when: new Date().toLocaleString(), log: DIAG.log.slice(-20) })); } catch (e) {}
+}
+function diagCrash(why) {
+  const rep = { when: new Date().toLocaleString(), why, lite: st.lite, steady: st.steady, base: ac && ac.baseLatency, padsOn: PADS.filter((p) => p.playing).map((p) => PADS.indexOf(p) + 1), fxPads: PADS.filter((p) => p.playing && padFxOn(p)).length, dm: DM.on, band: state.bandOn, log: DIAG.log.slice(-20) };
+  DIAG.saved = rep; try { localStorage.setItem('md-diag', JSON.stringify(rep)); } catch (e) {}
+}
+setInterval(diagSample, 1000);
+function diagText() {
+  const fmt = (r) => r.map((x) => x[0] + ' spd' + x[1] + ' late' + x[2] + ' v' + x[3] + ' n/s' + x[4] + ' pads' + x[5] + ' rig' + x[6] + ' skip' + x[7]).join('\n');
+  let s = '\nlast 10 s:\n' + fmt(DIAG.log.slice(-10));
+  if (DIAG.saved) { const r = DIAG.saved; s += '\nLAST CRASH ' + r.when + ' (' + r.why + ') lite ' + r.lite + ' steady ' + r.steady + ' base ' + r.base + ' pads ' + JSON.stringify(r.padsOn) + ' fxPads ' + r.fxPads + ' dm ' + r.dm + ' band ' + r.band + '\n' + fmt(r.log); }
+  if (DIAG.prev) s += '\nBEFORE THE LAST RELOAD (' + DIAG.prev.when + '):\n' + fmt(DIAG.prev.log);
+  return s;
+}
+function scShow() { const el = $('#sndCheck'); if (!el.hidden) el.textContent = scText() + diagText(); }
 $('#sndCheckBtn').addEventListener('click', () => {
   const el = $('#sndCheck'); el.hidden = !el.hidden; $('#sndCheckBtn').textContent = el.hidden ? 'Sound check' : 'Hide sound check';
   clearInterval(SC.timer); if (!el.hidden) { scShow(); SC.timer = setInterval(scShow, 1000); }

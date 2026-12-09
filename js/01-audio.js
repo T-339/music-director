@@ -10,6 +10,9 @@ function makeImpulse(sec, decay) {
 }
 function driveCurve(k) { const n = 2048, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(x * (1 + k * 30)) / Math.tanh(1 + k * 30); } return c; }
 let G0 = null;
+let NODES_MADE = 0;   // audio nodes created so far (27-soundcheck.js logs the rate per second)
+(() => { const P = (window.AudioContext || window.webkitAudioContext || function () {}).prototype; if (!P) return;
+  for (const m of ['createGain', 'createOscillator', 'createBiquadFilter', 'createBufferSource', 'createWaveShaper', 'createStereoPanner', 'createAnalyser', 'createConvolver', 'createDelay', 'createDynamicsCompressor']) { const o = P[m]; if (o) P[m] = function () { NODES_MADE++; return o.apply(this, arguments); }; } })();
 let PAD_CTX = false;   // true while a pad, section or the drum machine is playing a note (29-padbus.js): they have their own sound path
 function duckNodes() { return PAD_CTX && G0 ? [G0.duck, G0.duckPad] : [G.duck, G.duckPad]; }
 function buildGraph() {
