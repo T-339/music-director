@@ -137,6 +137,10 @@ USB if the hardware allows, and recording to WAV on the SD card.
   version.
 - Measure on the device before adding anything heavy. Keep the load meter.
 - Don't touch Terry's existing SD cards or firmware: work on spare cards, and say clearly before anything is written.
+- **Terry's backups are test data, never commit them.** The repo is public, and a backup holds his pads, catches and
+  songs. Put any backup he gives you (`music-director-backup-*.json`) in `handheld/test-data/`, which Git ignores.
+  Tests that need a backup look there and skip politely if it's missing. For tests that must run anywhere (CI), make
+  a small made-up backup with `tools/` instead.
 
 ## 8. Rights and licences (before anything is shared or sold)
 

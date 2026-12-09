@@ -1,2 +1,6 @@
 dist/
 __pycache__/
+
+# Terry's own backups used as test data: never commit (the repo is public)
+handheld/test-data/
+music-director-backup-*.json
