@@ -123,11 +123,15 @@ function refInst(refPad, ref, cat) {
   for (const l of padLanes(refPad, ref)) for (const e of ref.layers[l]) if (eventCat(e) === cat) { const v = cat === 'drums' ? e.kit : cat === 'bass' ? e.style : e.inst; if (v) return v; }
   return null;
 }
-const FIT_TONE_KEYS = ['low', 'mid', 'high', 'tone', 'res', 'reverb', 'delay'];
+const FIT_TONE_KEYS = ['low', 'mid', 'high', 'tone', 'res'];
+// reverb and echo aren't copied whole: copying a pad drowned in 100% reverb and echo onto a bass or pad made it hollow
+// and washed out (and spread from pad to pad as fits were chained). The fitted pad meets the reference halfway, capped,
+// and bass and drums stay nearly dry.
+function fitSpace(own, ref, lane) { const cap = lane === 'bass' || lane === 'drums' ? 0.12 : 0.4; return Math.min(cap, ((own || 0) + (ref || 0)) / 2); }
 function fitSound(i, o) {
   const P = PADS[i], pv = P.fitPreview, ref = clipById(PADS[FIT.ref].clipId), rp = PADS[FIT.ref];
   let fx = pv.fx ? Object.assign({}, pv.fx) : null, snd = pv.snd ? Object.assign({}, pv.snd) : null;
-  if (o.tone) { fx = Object.assign(padFxDefault(), fx || {}); const rf = Object.assign(padFxDefault(), rp.fx || {}); for (const k of FIT_TONE_KEYS) fx[k] = rf[k]; }
+  if (o.tone) { fx = Object.assign(padFxDefault(), fx || {}); const rf = Object.assign(padFxDefault(), rp.fx || {}); for (const k of FIT_TONE_KEYS) fx[k] = rf[k]; const ln = P.lane || null; fx.reverb = fitSpace(fx.reverb, rf.reverb, ln); fx.delay = fitSpace(fx.delay, rf.delay, ln); }
   if (o.inst) for (const cat of sharedCats()) { const v = refInst(rp, ref, cat); if (v) snd = Object.assign(snd || {}, { [cat]: v }); }
   return { fx, snd };
 }
