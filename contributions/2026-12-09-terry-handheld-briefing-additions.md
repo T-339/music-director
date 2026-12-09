@@ -11,7 +11,9 @@ idea-board:
 ## What changed
 The handheld briefing now includes four things Terry asked for: a media player (music and video), a USB cable link to
 the PC instead of swapping SD cards, a plan that uses both SD card slots (system and storage), and a planning session
-for the screens and buttons before any UI is built.
+for the screens and buttons before any UI is built. It also records what Terry's RG280V really has, read from copies
+of the files on its SD card: the hardware, the buttons, the firmware's libraries and the USB file link, which
+already works.
 
 ## Why
 So the next sessions build the handheld with these in mind from the start, especially the storage layout and the
@@ -28,6 +30,8 @@ second card and USB device mode.
 ## Checked
 - [x] No code changed, so no console or smoke checks needed
 - [x] HANDOVER.md unchanged (the web app works the same)
+- [x] Hardware facts read from the device tree in Terry's own kernel; firmware facts from his rootfs and modules images
+  (not added to the repo)
 
 ## Open questions
-- MTP or USB drive mode for the file link: MTP is recommended, to be confirmed once Phase 0 shows what the USB port can do.
+- Screen: is the panel 320 x 480 (tall pixels) or 320 x 240? To check on the device in Phase 0.

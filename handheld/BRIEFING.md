@@ -13,20 +13,36 @@ nothing else on it, no menus of emulators, no desktop. One program, one job.
 It should also be the first step towards a **portable Music Director engine** that can run on other cheap hardware
 later (other handhelds, a Raspberry Pi box, a VR headset plug-in), so build it with that in mind.
 
-## 2. The hardware (check these on the real device before relying on them)
+## 2. The hardware
+
+Most rows were confirmed on 9 December 2026 from the device tree built into Terry's own kernel (see section 11).
+Rows still marked "check" need the real device.
 
 | | RG280V |
 |---|---|
-| Chip | Ingenic JZ4770 (MIPS32r2 "XBurst", with a hardware FPU), about 1 GHz |
-| GPU | Vivante GC860 (assume no usable GPU; draw in software) |
+| Chip | Ingenic JZ4770 (MIPS32r2 "XBurst", hardware FPU, Ingenic MXU SIMD). Speed steps 444 MHz to **1.2 GHz** |
+| GPU | Vivante GC860. The firmware has a working open driver (etnaviv, OpenGL ES), but plan to draw in software anyway |
+| Video decoder | A hardware video unit (VPU); the kernel has a driver for it, but nothing ready-made plays video with it. A possible bonus, not the plan |
 | Memory | 512 MB DDR2 |
-| Screen | 2.8" IPS, 4:3. Sources disagree on resolution: probably 320 x 240, check on the device |
-| Storage | microSD (two slots): card 1 = system (boots from it), card 2 = storage. Assume both are ours (section 10) |
-| Controls | D-pad, A/B/X/Y, L1/R1/L2/R2, Start/Select, volume keys, power. No touchscreen. No analogue sticks (check) |
-| Sound | Speaker and 3.5 mm headphone jack (built-in JZ4770 codec) |
-| Wireless | None: no Wi-Fi, no Bluetooth |
-| Other | USB-C (charging, possibly USB gadget mode), video out (check), rumble |
+| Screen | 2.8" IPS, 4:3, panel ABT Y030XX067A. I believe it is 320 x 480 with tall pixels: apps draw at 320 x 240 and each line is doubled. Check in Phase 0 |
+| Storage | microSD (two slots): card 1 = system (boots from it, fixed), card 2 = storage (has a card-detect switch, so removal is seen). Assume both are ours (section 10) |
+| Controls | D-pad, A/B/X/Y, L1/R1/L2/R2, Start/Select, Volume +/-, Power. No touchscreen. **No analogue sticks** (support exists but is switched off). The buttons arrive as keyboard keys: see the table below |
+| Sound | Speaker and 3.5 mm headphone jack, each with its own amplifier; headphones plugged in are detected (JZ4770 codec) |
+| Wireless | None: no Wi-Fi, no Bluetooth (USB Wi-Fi dongle drivers exist in the firmware, not needed) |
+| USB | USB-C: charging, and **device mode works** (MTP file transfer and USB network, see section 11) |
+| Other | Rumble, a controllable power light, 13 backlight levels, battery level reading. No video out in the device description |
 | Released | November 2020, now discontinued |
+
+Button to key (from the device tree; SDL sees them as keyboard keys, so the desktop build uses the same keys):
+
+| Button | Key | Button | Key |
+|---|---|---|---|
+| D-pad | Up, Down, Left, Right | Start | Enter |
+| A | Left Ctrl | Select | Escape |
+| B | Left Alt | L1 / R1 | Tab / Backspace |
+| X | Space | L2 / R2 | Page Up / Page Down |
+| Y | Left Shift | Volume + / - | Volume Up / Volume Down |
+| Power | Power | | |
 
 It's the same chip family as the GCW-Zero, RG350 and RG280M. Those all run **OpenDingux**, whose kernel work
 (by Paul Cercueil) moved the JZ47xx support onto upstream Linux with device-tree files, so a normal Buildroot-built
@@ -224,9 +240,31 @@ Windows Explorer, to copy, rename, delete or edit files.
 | USB mass storage | appears as a USB stick | the Music Director must let go of card 2 while it's plugged in | fallback if MTP is troublesome |
 | USB network (RNDIS/ECM) + file share and SSH | a network drive, plus a shell for development | Windows drivers can be fiddly | safe mode and development |
 
-Recommendation: MTP in normal use, USB network in safe mode. Both need the USB port in "device mode" (the JZ4770's
-USB controller supports it and OpenDingux uses it, but check on the RG280V in Phase 0). The same cable could later
-add a USB MIDI device (Phase 6) as part of one combined USB gadget.
+Recommendation: MTP in normal use, USB network in safe mode. **Both already work on Terry's current firmware**
+(section 11), so Phase 5 reuses OpenDingux's set-up rather than writing it. USB mass storage is not built into that
+kernel, which is another reason to use MTP. The same cable could later add a USB MIDI device (Phase 6) as part of
+one combined USB gadget (it would need the kernel's MIDI gadget option turned on).
+
+## 11. What Terry's current firmware has (checked 9 December 2026)
+
+From copies of the card's `uzImage.bin`, `mininit-syspart`, `modules.squashfs`, `rootfs.squashfs` and the home folder.
+These files stay off this repo (it's public).
+
+- **System:** OpenDingux "beta" (kernel 5.15.0-rc6-opendingux, built 13 February 2022; Buildroot 2021.08). Its source is
+  public, which makes it the natural base for Phase 5.
+- **Start-up:** `mininit` mounts `rootfs.squashfs` and `modules.squashfs`, and keeps `.bak` copies to fall back on.
+  Then `~/.autostart` (from a community set-up by MashTec / FGL82) starts SimpleMenu, or gmenu2x if it's missing.
+- **Shortcut for phases 0 to 4:** pointing `~/.autostart` at the Music Director's `.opk` makes the handheld start
+  straight into it on the current firmware. Keep a copy of the original file so it's a one-file change back.
+- **Places:** home is `/media/data/local/home` (also `/usr/local/home`), apps go in `/media/data/apps`, the second card is
+  `/media/sdcard`. Apps are `.opk` files run with `opkrun` (the `gcw0` target).
+- **Libraries:** SDL2 2.0.16 with SDL2_mixer, SDL2_ttf, SDL2_image, SDL2_gfx and SDL2_net; SDL 1.2; ALSA; FLAC;
+  OpenGL ES; Python 3.9. No ffmpeg and no video player.
+- **USB link (works today):** when the cable goes in, the `usb` script sets up the port. In MTP mode (the default)
+  Windows sees a device with "Home", "Apps" and each card under `/media` (so `sdcard`, the second card), with
+  read and write. The other modes are USB network (ECM for Windows 10 and later, RNDIS for older Windows) at
+  10.1.1.2 with an SSH server (dropbear). The mode is chosen with `usb-chooser` and saved in `/usr/local/etc/usb.conf`.
+  So Phase 0 can install test builds over the cable instead of moving cards.
 
 ## Sources
 
