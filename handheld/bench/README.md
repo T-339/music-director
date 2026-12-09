@@ -49,7 +49,27 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 
 First run (2026-12-09): md-core was too heavy. The band took 64% of the chip at 44.1 kHz and crackled; the effects
 alone took 19% with nothing playing. The chip averages roughly 12 to 15 clock cycles per floating-point operation
-in this kind of code. md-core was then reworked (see `../core/README.md`, Speed); the second run measures that.
+in this kind of code. md-core was then reworked (see `../core/README.md`, Speed).
+
+Second run (2026-12-09), after the rework:
+
+- **The band: 32% of the chip at 44.1 kHz** (was 64%), 24% at 32 kHz. Without the reverb, echo and gated reverb,
+  27%: the effects cost about 5% while music plays (they cost 19% before, with nothing playing). Silence costs 2%.
+- **One note: 330 to 870 cycles a sample** (was 630 to 1600). The cheapest are the square and synth leads, saw and
+  strings pads, and the pulse and sub basses (about 330 to 440); the dearest are the upright bass, twang, industrial
+  drums, choir pad and pluck (680 to 870): plucked strings and two-voice notes. 12 to 31 notes fit in half the chip
+  beside the effects.
+- **Live:** with a 512-frame buffer (11.6 ms) it still crackled now and then (25 gaps in about 40 s) although the
+  average load was about 30%: single buffers spiked to over 400% (something else on the chip). With **1024 frames
+  (23 ms) there were no gaps** (peak 79%), and none at 2048 either. 32 kHz with 1024 frames: no gaps, 28%.
+- **The chip:** a floating-point add takes 7 cycles before the next can use it; independent multiply-adds 4.5 cycles
+  each; a whole-number add under 2. A float biquad filter costs 79 cycles a sample, the same in fixed point 36
+  (2.2 times faster). `powf` 1372 cycles, `sinf` 463, `expf` 417, a divide 45: never per sample.
+
+**Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip
+for the sound; a voice pool of about 32 with stealing. If a busy song needs more, the next speed-ups are fixed-point
+filters (2.2 times faster on the device) and the plucked strings, and trying a real-time priority for the audio
+thread to get back to 512 frames.
 
 ## Building
 

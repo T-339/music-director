@@ -136,7 +136,9 @@ sequencer. Measure early and adjust.
     the one core. They didn't cause crackles at low load, but they are why the target is half the chip, not all.*
   - *Screen 320 x 480 at 60 Hz, CPU 996 MHz, second card at `/media/<card name>` (see section 10).*
   - *Next: `handheld/bench/` (MD Engine Test) times md-core itself on the device. Its first run found md-core too
-    heavy (the band at 64%, crackling), so md-core was reworked for speed; see `handheld/bench/README.md`.*
+    heavy (the band at 64%, crackling), so md-core was reworked for speed. Second run: the band at 32%, no crackles
+    with a 1024-frame buffer (23 ms). Plan: 44.1 kHz, 1024 frames, about half the chip for sound, about 32 voices
+    with stealing. Details in `handheld/bench/README.md`.*
 
 **Phase 1: md-core on the desktop (several sessions).**
 - Port the sounds: the synth voices, drum kits and effects from `js/01-audio.js`, using the light reverb from the start.
