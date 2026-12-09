@@ -20,7 +20,7 @@ const MIX_PRESETS = {
   faders: { name: 'Just my faders', desc: 'Evens raw loudness, then your mixer faders decide the balance.', bal: { drums: 0, bass: 0, pad: 0, arp: 0, guitar: 0, lead: 0, rise: 0, acoustic: 0 }, hp: { pad: 120, arp: 160, guitar: 90, lead: 120, rise: 140, acoustic: 100 }, pan: {}, room: 0, bus: { low: 0, high: 0, mid: 0, trim: 0, thr: -16, ratio: 4 } }
 };
 const CARVE_LANES = ['pad', 'arp', 'guitar', 'rise', 'acoustic'];
-st.automix = Object.assign({ on: true, preset: 'balanced', strength: 0.8, room: true, wide: true }, st.automix || {});
+st.automix = Object.assign({ on: true, preset: 'balanced', strength: 0.8, room: true, wide: true }, st.automix || {});   // defaults also in st (00-core.js), which restores them after a reload
 if (!MIX_PRESETS[st.automix.preset]) st.automix.preset = 'balanced';
 
 const AM = { G: null, lanes: {}, pads: new Map(), bus: null, timer: null, leadOn: false, buf: null };

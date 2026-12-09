@@ -19,8 +19,12 @@ const st = {
   key: 8, scale: 'aeolian', bpm: 118, gate: true,
   mix: { drums: 0.8, bass: 0.75, pad: 0.5, arp: 0.35, guitar: 0.55, lead: 0.7, rise: 0.7, acoustic: 0.7 },
   fx: { reverb: 0.35, delay: 0.25, feedback: 0.35, drive: 0.6, sidechain: 0.6, width: 0.6, warmth: 0.5 },
-  trackVol: 0.85, trackOn: true
+  trackVol: 0.85, trackOn: true,
+  // these three must be listed here, or the loader below drops them when the app reloads
+  padVol: 1, turnNew: true,   // Pads volume (29-padbus.js); new pads get a turnaround (09-pads.js, 30-turnaround.js)
+  automix: { on: true, preset: 'balanced', strength: 0.8, room: true, wide: true }   // auto mix (22-mix.js)
 };
+// only names st already has are read back; objects are merged into st's defaults, so a setting added later gets its default
 try { const s = JSON.parse(localStorage.getItem('music-director') || '{}'); for (const k in s) if (k in st && typeof s[k] === typeof st[k]) st[k] = (typeof s[k] === 'object') ? Object.assign(st[k], s[k]) : s[k]; } catch (e) {}
 if (st.steadyV !== 2) { st.steady = false; st.steadyV = 2; }   // steady sound briefly defaulted to on (Dec 2026) and made things worse
 const save = () => { try { localStorage.setItem('music-director', JSON.stringify(st)); } catch (e) {} };

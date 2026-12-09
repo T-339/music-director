@@ -85,7 +85,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 
 - **Timing.** A lookahead scheduler (`06-scheduler.js`) wakes every 25ms and schedules 16th-note steps up to 0.15s ahead on the audio clock. `state.bar` and `state.step` say where we are; `absStep()` gives a running step count.
 - **Layers.** The band has these layers: `drums`, `bass`, `pad`, `arp`, `guitar`, `lead`, `rise`, `acoustic` (plus `fxhit` and `track`). Each has its own gain and effects strip (`G.lay[k]`, `G.layStrip`).
-- **Settings.** `st` (in `00-core.js`) holds the saved settings: key, scale, tempo, mix, effects, instrument choices, feel. Call `save()` after changing it.
+- **Settings.** `st` (in `00-core.js`) holds the saved settings: key, scale, tempo, mix, effects, instrument choices, feel, Pads volume (`padVol`), auto mix (`automix`) and whether new pads get a turnaround (`turnNew`). Call `save()` after changing it. On start-up only the names already in the `st` list (with the same type) are read back, and saved objects are merged into the defaults. So **a new setting must be added to that list with its default**, or it is saved but lost at every reload (the Pads volume and auto mix were, until Dec 2026).
 - **Notes.** Instruments are functions that play one note at audio time `t`. Melodic lanes use MIDI note numbers (`m`), converted with `mtof(m)`.
 - **Catches** (`clips`) look like `{ id, name, bars, key, scale, bpm, chords, layers: { lead: [notes…], … }, keep, stars, saved, made }`. Each note is a step position, MIDI note, length and velocity, plus sound tags.
 - **Pads** (`PADS`, 16 slots) point to a catch and hold that pad's lane choice, effects (`fx`) and sound overrides (`snd`).
