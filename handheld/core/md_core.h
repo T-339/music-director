@@ -47,6 +47,16 @@ typedef struct {
     MdKit kit;
 } MdSettings;
 
+/* A pad's own sound settings (the options sheet's channel strip, padFxDefault in js/09-pads.js). */
+typedef struct {
+    float vol;                 /* 1 */
+    float low, mid, high;      /* EQ, dB: shelf at 220 Hz, peak at 1 kHz, shelf at 3.5 kHz */
+    float tone, res;           /* tone 0..1 (a low-pass, 1 = open), resonance 0..1 */
+    float drive;               /* 0..1 */
+    float reverb, delay;       /* extra sends, 0..1 */
+    float pan;                 /* -1..1 */
+} MdPadFx;
+
 /* Live counters for the load meter and the note budget. */
 typedef struct {
     int voices_active;         /* voices sounding now */
@@ -85,6 +95,22 @@ void md_snare(MdEngine *e, double t, float v);
 void md_hat(MdEngine *e, double t, float v, int open);
 void md_crash(MdEngine *e, double t, float v);
 void md_tom(MdEngine *e, double t, int m, float v);
+
+/* ---- Where notes go. The web app has two sound paths: the band's, which follows the settings above, and
+ *      the pads' own (js/29-padbus.js), which pads, sections and the drum machine play through: its own
+ *      layer levels, echo and guitar drive at the factory settings, its own compressor and the Pads volume,
+ *      sharing only the reverbs and the master. Notes go into the band's path until told otherwise. ---- */
+void md_route_band(MdEngine *e);
+/* The pads' path. owner >= 0 (any number the caller picks, one per pad) sends the notes through that pad's own
+ * channel strip with these settings (fx), as the web app does for a pad whose settings aren't all at their
+ * defaults; owner -1 (fx NULL) plays straight into the pads' path. */
+void md_route_pads(MdEngine *e, int owner, const MdPadFx *fx);
+void md_set_pad_volume(MdEngine *e, float v);          /* st.padVol, 0..1.5 (1 by default) */
+/* For the next notes, until called again with (1, 0): their level into the layer (sends unchanged) and an
+ * optional low-pass on the way in (Hz, 0 for none): the web app's per-note gain and "played under" filter. */
+void md_note_dry(MdEngine *e, float gain, float lowpass_hz);
+void md_pad_fx_default(MdPadFx *f);
+int md_pad_fx_on(const MdPadFx *f);                    /* any setting away from its default (padFxOn) */
 
 void md_stats(const MdEngine *e, MdStats *out);
 

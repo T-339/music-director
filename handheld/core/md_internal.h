@@ -78,13 +78,22 @@ typedef struct {
 
 /* Destinations a voice can play into. */
 enum { DEST_LAYER0 = 0, DEST_DUCK = MD_LAY_COUNT, DEST_DUCKPAD, DEST_GUITARIN, DEST_COUNT };
+#define MD_NBUF (DEST_COUNT)
+
+/* The two sound paths: the band's (buildGraph) and the pads' own (buildPadGraph in js/29-padbus.js). */
+enum { MD_GRAPH_BAND, MD_GRAPH_PADS, MD_NGRAPH };
+#define MD_MAX_STRIPS 16     /* pad channel strips sounding at once (one per pad and destination) */
 
 typedef struct MdVoice {
     int active;
     int64_t start, stop;     /* in samples */
-    int dest;
+    int graph, dest;
+    int strip;               /* a pad's channel strip it plays through, or -1 */
     int panned; float pan_l, pan_r;
     float dry;               /* level into the destination only (a strum's per-string gain); sends are not scaled */
+    float dry_mul;           /* the same again, set by the caller for the note (md_note_dry) */
+    float send_scale;        /* the sends' level: a pad's volume, when it has its own channel strip */
+    int dry_lp_on; MdFilter dry_lp;   /* a low-pass on the way into the destination only (a melody played under) */
     MdSrc src[MD_MAX_SRC]; int nsrc;
     MdParam pitch;           /* Hz */
     float vib_rate; float vib_phase; MdParam vib_depth;   /* cents */
@@ -106,12 +115,48 @@ typedef struct MdVoice {
     float sub;               /* start sample minus the exact start time, in samples (0 to 1) */
 } MdVoice;
 
-#define MD_NBUF (DEST_COUNT)
+/* One sound path: layer channels, sidechain ducks, guitar drive and cabinet, echo, and the sends into the
+ * shared reverbs. The band's follows the settings; the pads' has the factory settings (PAD_FX_DEFAULT). */
+typedef struct MdGraph {
+    MdSettings st;           /* what its notes play with: st.fx and st.gate (inPadCtx swaps these) */
+    float lay_gain[MD_LAY_COUNT];
+    float out_gain;          /* the pads: the Pads volume (the bus, and the sends into the reverbs) */
+    /* per-block mix buffers: each destination is stereo */
+    float bufL[MD_NBUF][MD_BLOCK], bufR[MD_NBUF][MD_BLOCK];
+    float verb_in[MD_BLOCK], gate_in[MD_BLOCK], dly_in[MD_BLOCK];
+    int lay_strips;          /* the band: each layer ends in its channel strip's StereoPanner (buildLayerStrips) */
+    unsigned char lay_stereo[MD_LAY_COUNT];   /* this block, the layer has a panned (stereo) note in it */
+    float verb_in_r[MD_BLOCK]; int verb_stereo;   /* a channel strip's reverb send is stereo: verb_in is then the left */
+    /* which of those have anything in them this block (the rest are left at zero and skipped) */
+    unsigned char touched[MD_NBUF]; int verb_touched, gate_touched, dly_touched;
+    int guitar_hold;         /* samples the guitar's drive and cabinet keep running after the last input */
+    MdParam duck, duck_pad;
+    MdCurve drive_curve, lead_curve;
+    float drive_tab[2048], lead_tab[2048];
+    MdFilter cab, cab2;
+    float verb_in_gain, gate_in_gain;
+    float *dly_line; int dly_len, dly_pos; float dly_frac;   /* echo time in samples = dly_len + dly_frac */
+    float dly_fbq[128]; int dly_q;   /* the feedback arrives one 128-sample block late, as in Chromium's loop */
+    float dly_in_gain, dly_fb; MdFilter dly_lp;
+    int dly_quiet;           /* samples since the echo last had anything audible in it */
+    int quiet;               /* samples since anything reached this path's compressor (skipped after a second) */
+} MdGraph;
+
+/* A pad's own channel strip (padRig in js/09-pads.js): EQ, drive, tone, volume, pan, and sends. */
+typedef struct MdStrip {
+    int used, owner, graph, dest;
+    MdPadFx fx;
+    int stereo;              /* a panned (stereo) voice reached it this block: Chromium's panner then works in stereo */
+    int touched, hold;
+    MdFilter low[2], mid[2], high[2], tone[2];
+    int drv_on; float drv_amt; float drv_tab[2048];
+    float L[MD_BLOCK], R[MD_BLOCK];
+} MdStrip;
 
 struct MdEngine {
     int sr;
     int64_t now;             /* samples rendered */
-    MdSettings st;
+    MdSettings st;           /* the settings the next notes play with (their sound path's) */
     uint32_t rng;
     uint32_t seed0;   /* the seed md_create was given: the strings use it so one seed always gives the same strings */
 
@@ -119,35 +164,28 @@ struct MdEngine {
     float *ks_pool;
     MdStats stats;
 
-    /* per-block mix buffers: each destination is stereo */
-    float bufL[MD_NBUF][MD_BLOCK], bufR[MD_NBUF][MD_BLOCK];
-    float verb_in[MD_BLOCK], gate_in[MD_BLOCK], dly_in[MD_BLOCK];
-    /* which of those have anything in them this block (the rest are left at zero and skipped) */
-    unsigned char touched[MD_NBUF]; int verb_touched, gate_touched, dly_touched;
-    int dly_quiet;           /* samples since the echo last had anything audible in it */
-    int guitar_hold;         /* samples the guitar's drive and cabinet keep running after the last input */
+    MdGraph g[MD_NGRAPH];
+    int cur;                 /* the sound path new notes go into */
+    int ctx_strip_owner; MdPadFx ctx_fx;   /* the channel strip new notes go through (owner -1: none) */
+    float ctx_dry; float ctx_dry_lp;       /* md_note_dry */
+    MdStrip strips[MD_MAX_STRIPS];
 
-    /* the graph (buildGraph) */
-    float lay_gain[MD_LAY_COUNT];
-    MdParam duck, duck_pad;
-    MdCurve drive_curve, lead_curve, crush_curve, grit_curve, ind_curve;
-    float drive_tab[2048], lead_tab[2048], crush_tab[1024], grit_tab[2048], ind_tab[2048];
-    MdFilter cab, cab2;
+    MdCurve crush_curve, grit_curve, ind_curve;
+    float crush_tab[1024], grit_tab[2048], ind_tab[2048];
     MdFilter warmL, warmR;
 
     struct MdVerb {
-        MdFilter pre;
-        float *line[4]; int len[4], size[4], pos[4];   /* each loop is len + 128 samples round: see verb_run */
-        MdFilter lp[4];
+        MdFilter pre, pre_r;
+        float *line[4], *line_r[4]; int len[4], size[4], pos[4];   /* each loop is len + 128 samples round: see verb_block */
+        MdFilter lp[4], lp_r[4];
         float fb[4], pl[4], pr[4];
+        float sm[4][4];                               /* stereo in: each tap's StereoPanner as L->L, L->R, R->L, R->R */
+        int stereo;                                   /* running in stereo (a pad's channel strip is sending to it) */
+        int upmix;                                    /* its input is always stereo: a mono send comes in on both sides */
+        float ul[4], ur[4];                           /* each tap's gains for that (the same signal on both sides) */
         float out;
         int idle;                                     /* silent with nothing coming in: skipped */
     } verb, gate_verb;
-    float verb_in_gain;
-
-    float *dly_line; int dly_len, dly_pos; float dly_frac;   /* echo time in samples = dly_len + dly_frac */
-    float dly_fbq[128]; int dly_q;   /* the feedback arrives one 128-sample block late, as in Chromium's loop */
-    float dly_in_gain, dly_fb; MdFilter dly_lp; float dly_last;
 
     struct MdComp {
         float lin_thr, slope, k, knee_thr, knee_thr_db, yknee_thr_db, makeup;
@@ -157,6 +195,8 @@ struct MdEngine {
     } comp, lim;
     float master;
 };
+
+#define MD_G(e) (&(e)->g[(e)->cur])   /* the sound path new notes go into */
 
 /* helpers for md_inst.c */
 float md_rand(MdEngine *e);                 /* 0..1 */

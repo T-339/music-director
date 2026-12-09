@@ -246,6 +246,59 @@ void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant)
     }
 }
 
+/* ================================================================ pad channel strips */
+
+static float pad_tone_hz(float x) { float f = 180.0f * powf(2.0f, x * 6.8f); return f < 20000.0f ? f : 20000.0f; }   /* toneHz */
+static void make_drive(float *c, int n, float k);
+
+/* applyPadFx: the strip's settings */
+static void strip_apply(MdEngine *e, MdStrip *s, const MdPadFx *fx)
+{
+    int c;
+    float da = floorf(fx->drive * 20.0f + 0.5f) / 20.0f;
+    s->fx = *fx;
+    for (c = 0; c < 2; c++) {
+        s->low[c].gain_db = fx->low; md_filter_coefs(&s->low[c], 220, e->sr);
+        s->mid[c].gain_db = fx->mid; md_filter_coefs(&s->mid[c], 1000, e->sr);
+        s->high[c].gain_db = fx->high; md_filter_coefs(&s->high[c], 3500, e->sr);
+        s->tone[c].q = 0.7f + fx->res * 16.0f; md_filter_coefs(&s->tone[c], pad_tone_hz(fx->tone), e->sr);
+    }
+    if (da != s->drv_amt || !s->drv_on) {
+        s->drv_amt = da; s->drv_on = da > 0.0f;
+        if (s->drv_on) make_drive(s->drv_tab, 2048, da * 0.6f);
+    }
+}
+
+/* the strip for this pad and destination: the one it already has, or a free one (padRig's r.strip) */
+static int strip_for(MdEngine *e, int owner, int graph, int dest)
+{
+    int i, free_i = -1;
+    for (i = 0; i < MD_MAX_STRIPS; i++) {
+        MdStrip *s = &e->strips[i];
+        if (s->used && s->owner == owner && s->graph == graph && s->dest == dest) {
+            if (memcmp(&s->fx, &e->ctx_fx, sizeof s->fx)) strip_apply(e, s, &e->ctx_fx);
+            return i;
+        }
+        if (!s->used && free_i < 0) free_i = i;
+    }
+    if (free_i < 0) return -1;   /* all in use: the note plays straight into the pads' path */
+    {
+        MdStrip *s = &e->strips[free_i];
+        int c;
+        s->used = 1; s->owner = owner; s->graph = graph; s->dest = dest;
+        s->stereo = 0; s->touched = 0; s->hold = 0; s->drv_on = 0; s->drv_amt = -1.0f;
+        for (c = 0; c < 2; c++) {
+            md_filter_init(&s->low[c], FT_LOWSHELF, 220, 1.0f);
+            md_filter_init(&s->mid[c], FT_PEAKING, 1000, 0.9f);
+            md_filter_init(&s->high[c], FT_HIGHSHELF, 3500, 1.0f);
+            md_filter_init(&s->tone[c], FT_LOWPASS, 20000, 0.7f);
+        }
+        memset(s->L, 0, sizeof s->L); memset(s->R, 0, sizeof s->R);
+        strip_apply(e, s, &e->ctx_fx);
+    }
+    return free_i;
+}
+
 /* ================================================================ voices */
 
 MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
@@ -286,6 +339,21 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     md_param_init(&v->ks_rate, 1.0f);
     v->pre = 1.0f; v->post = 1.0f; v->postA = 1.0f; v->postB = 1.0f; v->dry = 1.0f;
     v->rng = xs32(&e->rng);
+    v->graph = e->cur;
+    v->dry_mul = e->ctx_dry;
+    v->send_scale = 1.0f;
+    v->strip = e->ctx_strip_owner >= 0 ? strip_for(e, e->ctx_strip_owner, e->cur, dest) : -1;
+    if (v->strip >= 0) {
+        MdStrip *st = &e->strips[v->strip];
+        int hold = (int)(v->start - e->now) + e->sr / 2;   /* keep the strip until the note starts (it may be planned ahead) */
+        if (st->hold < hold) st->hold = hold;
+        v->send_scale = e->ctx_fx.vol;   /* the strip's sends (r.sends) carry the pad's volume */
+    }
+    if (e->ctx_dry_lp > 0.0f) {
+        v->dry_lp_on = 1;
+        md_filter_init(&v->dry_lp, FT_LOWPASS, e->ctx_dry_lp, 1.0f);   /* a BiquadFilterNode's Q starts at 1 */
+        md_filter_coefs(&v->dry_lp, e->ctx_dry_lp, e->sr);
+    }
     return v;
 }
 
@@ -318,7 +386,7 @@ MdFilter *md_voice_add_filter(MdVoice *v, int type, float freq, float q)
 
 void md_voice_pan(MdEngine *e, MdVoice *v, float p)
 {
-    float x = p * e->st.width, xx;
+    float x = p * e->st.width, xx;   /* st.fx.width of the note's sound path */
     if (!v) return;
     if (x < -1) x = -1;
     if (x > 1) x = 1;
@@ -340,7 +408,7 @@ void md_duck(MdEngine *e, double t)
     double now = (double)e->now / e->sr;
     MdParam *ps[2];
     int i;
-    ps[0] = &e->duck; ps[1] = &e->duck_pad;
+    ps[0] = &MD_G(e)->duck; ps[1] = &MD_G(e)->duck_pad;   /* duckNodes(): the pads' own while a pad plays */
     for (i = 0; i < 2; i++) {
         md_param_cancel(ps[i], t - 0.001 > now ? t - 0.001 : now);
         md_param_target(ps[i], t, 1.0f - sc * 0.8f, 0.004f);
@@ -440,6 +508,7 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
     float pitch, vibc = 0.0f, inc[MD_MAX_SRC], e0, e1, tr0 = 1, tr1 = 1, sv, sd, sg, rate = 1.0f, de, g;
     float A[MD_BLOCK], B[MD_BLOCK], P[MD_BLOCK];
     float *L, *R;
+    MdGraph *gr_;
     if (v->stop <= bstart) { v->active = 0; return; }
     if (s0 < 0) s0 = 0;
     if (s1 > n) s1 = n;
@@ -511,16 +580,30 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
     for (i = 0; i < m; i++) { A[i] *= g; g += de; }
     if (v->shape_after_env && v->shape.c) shape_block(v->shape, A, m, v->post);
 
-    /* into the destination, and the sends */
-    L = e->bufL[v->dest] + s0; R = e->bufR[v->dest] + s0;
-    e->touched[v->dest] = 1;
-    {
-        float gl = v->dry * (v->panned ? v->pan_l : 1.0f), gr = v->dry * (v->panned ? v->pan_r : 1.0f);
-        for (i = 0; i < m; i++) { L[i] += A[i] * gl; R[i] += A[i] * gr; }
+    /* into the destination (or the pad's channel strip), and the sends */
+    gr_ = &e->g[v->graph];
+    if (v->strip >= 0) {
+        MdStrip *st = &e->strips[v->strip];
+        L = st->L + s0; R = st->R + s0;
+        st->touched = 1;
+        if (v->panned) st->stereo = 1;
+    } else {
+        L = gr_->bufL[v->dest] + s0; R = gr_->bufR[v->dest] + s0;
+        gr_->touched[v->dest] = 1;
     }
-    if (sv != 0.0f) { float *o = e->verb_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sv; e->verb_touched = 1; }
-    if (sd != 0.0f) { float *o = e->dly_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sd; e->dly_touched = 1; }
-    if (sg != 0.0f) { float *o = e->gate_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sg; e->gate_touched = 1; }
+    {
+        float gl = v->dry * v->dry_mul * (v->panned ? v->pan_l : 1.0f), gr = v->dry * v->dry_mul * (v->panned ? v->pan_r : 1.0f);
+        if (v->dry_lp_on) {
+            filter_block(&v->dry_lp, A, P, m);
+            for (i = 0; i < m; i++) { L[i] += P[i] * gl; R[i] += P[i] * gr; }
+        } else {
+            for (i = 0; i < m; i++) { L[i] += A[i] * gl; R[i] += A[i] * gr; }
+        }
+    }
+    sv *= v->send_scale; sd *= v->send_scale; sg *= v->send_scale;
+    if (sv != 0.0f) { float *o = gr_->verb_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sv; gr_->verb_touched = 1; }
+    if (sd != 0.0f) { float *o = gr_->dly_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sd; gr_->dly_touched = 1; }
+    if (sg != 0.0f) { float *o = gr_->gate_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sg; gr_->gate_touched = 1; }
     if (v->stop <= bstart + n) v->active = 0;
 }
 
@@ -543,49 +626,96 @@ static int verb_init(struct MdVerb *r, int sr, float sec, int bright)
         float xx = (pn[k] + 1) * 0.5f;
         r->len[k] = (int)(dl[k] * sr + 0.5f); r->size[k] = r->len[k] + 128; r->pos[k] = 0;
         r->line[k] = (float *)calloc((size_t)r->size[k], sizeof(float));
-        if (!r->line[k]) return -1;
+        r->line_r[k] = (float *)calloc((size_t)r->size[k], sizeof(float));
+        if (!r->line[k] || !r->line_r[k]) return -1;
         md_filter_init(&r->lp[k], FT_LOWPASS, bright ? 6000.0f : 3800.0f, -6.0f);
         md_filter_coefs(&r->lp[k], bright ? 6000.0f : 3800.0f, sr);
         r->fb[k] = powf(10.0f, -3.0f * dl[k] / sec); if (r->fb[k] > 0.85f) r->fb[k] = 0.85f;
         r->pl[k] = cosf(xx * PI_F * 0.5f); r->pr[k] = sinf(xx * PI_F * 0.5f);
+        if (pn[k] <= 0.0f) {   /* StereoPanner, stereo in: the left keeps its side, the right is shared out */
+            float a = (pn[k] + 1.0f) * PI_F * 0.5f;
+            r->sm[k][0] = 1.0f; r->sm[k][1] = 0.0f; r->sm[k][2] = cosf(a); r->sm[k][3] = sinf(a);
+        } else {
+            float a = pn[k] * PI_F * 0.5f;
+            r->sm[k][0] = cosf(a); r->sm[k][1] = sinf(a); r->sm[k][2] = 0.0f; r->sm[k][3] = 1.0f;
+        }
+        r->ul[k] = r->sm[k][0] + r->sm[k][2]; r->ur[k] = r->sm[k][1] + r->sm[k][3];
     }
     r->out = 0.55f;
     return 0;
 }
 
-static void verb_block(struct MdVerb *r, const float *in, float gain, int has_in, float *L, float *R, int n)
+/* One loop of the reverb (delay -> lowpass -> feedback), its output added into y */
+static float verb_line(float *line, MdFilter *f, float fb, int *pos, int len, int size, const float *x, float *y, int n)
 {
-    float x[MD_BLOCK], peak = 0.0f;
-    int i, k;
-    if (!has_in) {
-        if (r->idle) return;                  /* silent and nothing coming in: nothing to do */
-        for (i = 0; i < n; i++) x[i] = 0.0f;
-    } else {
-        r->idle = 0;
-        for (i = 0; i < n; i++) x[i] = in[i] * gain;
-    }
-    filter_block(&r->pre, x, x, n);
+    float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2, peak = 0.0f;
+    int i, p = *pos;
     /* Chromium runs a feedback loop one 128-sample block late: the input comes out after len samples,
        each trip round the loop takes len + 128. The line is len + 128 long; the input is written len
        ahead of the read point, the feedback at it. */
-    for (k = 0; k < 4; k++) {
-        MdFilter *f = &r->lp[k];
-        float *line = r->line[k], fb = r->fb[k], gl = r->pl[k] * r->out, gr = r->pr[k] * r->out;
-        float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2;
-        int p = r->pos[k], len = r->len[k], size = r->size[k];
-        for (i = 0; i < n; i++) {
-            int ah = p + len;
-            float d = line[p], y = b0 * d + z1;
-            z1 = b1 * d - a1 * y + z2;
-            z2 = b2 * d - a2 * y;
-            if (ah >= size) ah -= size;
-            line[p] = y * fb;
-            line[ah] += x[i];
-            L[i] += y * gl; R[i] += y * gr;
-            if (fabsf(y) > peak) peak = fabsf(y);
-            if (++p >= size) p = 0;
+    for (i = 0; i < n; i++) {
+        int ah = p + len;
+        float d = line[p], o = b0 * d + z1;
+        z1 = b1 * d - a1 * o + z2;
+        z2 = b2 * d - a2 * o;
+        if (ah >= size) ah -= size;
+        line[p] = o * fb;
+        line[ah] += x[i];
+        y[i] = o;
+        if (fabsf(o) > peak) peak = fabsf(o);
+        if (++p >= size) p = 0;
+    }
+    f->z1 = z1; f->z2 = z2; *pos = p;
+    return peak;
+}
+
+/* cheapVerb. Its taps are StereoPanners, which treat a mono and a stereo input differently. The main reverb's input
+   is always stereo in the app (the band's layer strips send to it, at zero), so a mono send arrives on both sides
+   (upmix: no extra work, other gains). in_r is the right channel when the two sides differ (a pad's channel strip
+   sending to it), else NULL: then the reverb runs a second set of loops for the right. */
+static void verb_block(struct MdVerb *r, const float *in, const float *in_r, int has_in, float *L, float *R, int n)
+{
+    float x[MD_BLOCK], xr[MD_BLOCK], y[MD_BLOCK], yr[MD_BLOCK], peak = 0.0f, pk;
+    int i, k, st = has_in && in_r;
+    if (!has_in) {
+        if (r->idle) return;                  /* silent and nothing coming in: nothing to do */
+        for (i = 0; i < n; i++) x[i] = xr[i] = 0.0f;
+        st = r->stereo;                       /* the tail keeps the channels it had */
+    } else {
+        r->idle = 0;
+        memcpy(x, in, sizeof(float) * n);
+        if (st) memcpy(xr, in_r, sizeof(float) * n);
+    }
+    if (st && !r->stereo) {                   /* turning stereo: the right starts as a copy of the left */
+        r->pre_r = r->pre;
+        for (k = 0; k < 4; k++) { memcpy(r->line_r[k], r->line[k], sizeof(float) * r->size[k]); r->lp_r[k] = r->lp[k]; }
+    } else if (!st && r->stereo) {            /* back to mono: the two channels mixed down */
+        r->pre.z1 = (r->pre.z1 + r->pre_r.z1) * 0.5f; r->pre.z2 = (r->pre.z2 + r->pre_r.z2) * 0.5f;
+        for (k = 0; k < 4; k++) {
+            float *a = r->line[k], *b = r->line_r[k];
+            for (i = 0; i < r->size[k]; i++) a[i] = (a[i] + b[i]) * 0.5f;
+            r->lp[k].z1 = (r->lp[k].z1 + r->lp_r[k].z1) * 0.5f; r->lp[k].z2 = (r->lp[k].z2 + r->lp_r[k].z2) * 0.5f;
         }
-        f->z1 = z1; f->z2 = z2; r->pos[k] = p;
+    }
+    r->stereo = st;
+    filter_block(&r->pre, x, x, n);
+    if (st) filter_block(&r->pre_r, xr, xr, n);
+    for (k = 0; k < 4; k++) {
+        int pos = r->pos[k];
+        pk = verb_line(r->line[k], &r->lp[k], r->fb[k], &pos, r->len[k], r->size[k], x, y, n);
+        if (pk > peak) peak = pk;
+        if (!st) {
+            float gl = (r->upmix ? r->ul[k] : r->pl[k]) * r->out, gr = (r->upmix ? r->ur[k] : r->pr[k]) * r->out;
+            for (i = 0; i < n; i++) { L[i] += y[i] * gl; R[i] += y[i] * gr; }
+        } else {
+            const float *m = r->sm[k];
+            float ll = m[0] * r->out, lr = m[1] * r->out, rl = m[2] * r->out, rr = m[3] * r->out;
+            pos = r->pos[k];
+            pk = verb_line(r->line_r[k], &r->lp_r[k], r->fb[k], &pos, r->len[k], r->size[k], xr, yr, n);
+            if (pk > peak) peak = pk;
+            for (i = 0; i < n; i++) { L[i] += y[i] * ll + yr[i] * rl; R[i] += y[i] * lr + yr[i] * rr; }
+        }
+        r->pos[k] = pos;
     }
     if (!has_in && peak < 1e-5f) r->idle = 1;   /* below -100 dB: stop until something comes in */
 }
@@ -681,34 +811,117 @@ void md_default_settings(MdSettings *s)
     s->pad_inst = MD_PAD_SAW; s->bass_inst = MD_BASS_PULSE; s->kit = MD_KIT_GATED;
 }
 
-void md_set_settings(MdEngine *e, const MdSettings *s)
+/* applyFx and applyMix for one sound path */
+static void graph_apply(MdEngine *e, MdGraph *g)
 {
+    const MdSettings *s = &g->st;
     int k;
-    e->st = *s;
-    for (k = 0; k < MD_LAY_COUNT; k++) e->lay_gain[k] = s->mix[k];
-    e->verb_in_gain = s->reverb * 0.9f;
-    e->dly_in_gain = s->delay * 0.7f;
-    e->dly_fb = s->feedback * 0.8f;
+    float wet = g == &e->g[MD_GRAPH_PADS] ? g->out_gain : 1.0f;   /* the Pads volume reaches their reverb too */
+    for (k = 0; k < MD_LAY_COUNT; k++) g->lay_gain[k] = s->mix[k];
+    g->verb_in_gain = s->reverb * 0.9f * wet;
+    g->gate_in_gain = wet;
+    g->dly_in_gain = s->delay * 0.7f;
+    g->dly_fb = s->feedback * 0.8f;
     {
         double exact = 60.0 / (s->bpm > 20 ? s->bpm : 20) * 0.75 * e->sr;
         int len = (int)exact;
         if (len < 1) len = 1;
         if (len > e->sr * 2 - 1) len = e->sr * 2 - 1;
-        e->dly_len = len;
-        e->dly_frac = (float)(exact - len);
-        if (e->dly_frac < 0 || len == e->sr * 2 - 1) e->dly_frac = 0;
-        if (e->dly_pos >= len) e->dly_pos = 0;
+        g->dly_len = len;
+        g->dly_frac = (float)(exact - len);
+        if (g->dly_frac < 0 || len == e->sr * 2 - 1) g->dly_frac = 0;
+        if (g->dly_pos >= len) g->dly_pos = 0;
     }
-    make_drive(e->drive_tab, 2048, s->drive);
-    make_drive(e->lead_tab, 2048, s->drive * 0.8f);
+    make_drive(g->drive_tab, 2048, s->drive);
+    make_drive(g->lead_tab, 2048, s->drive * 0.8f);
+}
+
+/* the sound path new notes go into; the instrument choices (padInst and so on) aren't part of a path */
+static void use_graph(MdEngine *e, int k)
+{
+    MdSettings keep = e->st;
+    e->cur = k;
+    e->st = e->g[k].st;
+    e->st.pad_inst = keep.pad_inst; e->st.bass_inst = keep.bass_inst; e->st.kit = keep.kit; e->st.filter = keep.filter;
+}
+
+void md_set_settings(MdEngine *e, const MdSettings *s)
+{
+    static const float pad_mix[MD_LAY_COUNT] = { 0.8f, 0.75f, 0.5f, 0.35f, 0.55f, 0.7f, 0.7f, 0.7f, 0.8f, 0.7f };   /* MIX_DEFAULT */
+    MdGraph *b = &e->g[MD_GRAPH_BAND], *p = &e->g[MD_GRAPH_PADS];
+    b->st = *s;
+    /* the pads' path: the factory settings (PAD_FX_DEFAULT, MIX_DEFAULT, gated snare on); the tempo, the
+       filter and the sounds are shared */
+    md_default_settings(&p->st);
+    memcpy(p->st.mix, pad_mix, sizeof pad_mix);
+    p->st.bpm = s->bpm; p->st.filter = s->filter;
+    p->st.pad_inst = s->pad_inst; p->st.bass_inst = s->bass_inst; p->st.kit = s->kit;
+    graph_apply(e, b);
+    graph_apply(e, p);
     e->warmL.gain_db = e->warmR.gain_db = (0.5f - s->warmth) * 14.0f;
     md_filter_coefs(&e->warmL, 6000, e->sr);
     md_filter_coefs(&e->warmR, 6000, e->sr);
+    e->st = e->g[e->cur].st;
+    e->st.pad_inst = s->pad_inst; e->st.bass_inst = s->bass_inst; e->st.kit = s->kit; e->st.filter = s->filter;
 }
 
-const MdSettings *md_settings(const MdEngine *e) { return &e->st; }
+const MdSettings *md_settings(const MdEngine *e) { return &e->g[MD_GRAPH_BAND].st; }
 double md_time(const MdEngine *e) { return (double)e->now / e->sr; }
 int md_sample_rate(const MdEngine *e) { return e->sr; }
+
+void md_route_band(MdEngine *e)
+{
+    e->ctx_strip_owner = -1;
+    if (e->cur != MD_GRAPH_BAND) use_graph(e, MD_GRAPH_BAND);
+}
+
+void md_route_pads(MdEngine *e, int owner, const MdPadFx *fx)
+{
+    e->ctx_strip_owner = fx && owner >= 0 ? owner : -1;
+    if (fx) e->ctx_fx = *fx;
+    if (e->cur != MD_GRAPH_PADS) use_graph(e, MD_GRAPH_PADS);
+}
+
+void md_set_pad_volume(MdEngine *e, float v)
+{
+    MdGraph *p = &e->g[MD_GRAPH_PADS];
+    p->out_gain = v < 0 ? 0 : v;
+    graph_apply(e, p);
+}
+
+void md_note_dry(MdEngine *e, float gain, float lowpass_hz) { e->ctx_dry = gain; e->ctx_dry_lp = lowpass_hz; }
+
+void md_pad_fx_default(MdPadFx *f)
+{
+    memset(f, 0, sizeof *f);
+    f->vol = 1; f->tone = 1;
+}
+
+int md_pad_fx_on(const MdPadFx *f)
+{
+    MdPadFx d;
+    const float *a = (const float *)f, *b = (const float *)&d;
+    size_t i;
+    md_pad_fx_default(&d);
+    for (i = 0; i < sizeof d / sizeof(float); i++) if (fabsf(a[i] - b[i]) > 0.001f) return 1;
+    return 0;
+}
+
+static int graph_init(MdGraph *g, int sr)
+{
+    md_param_init(&g->duck, 1.0f);
+    md_param_init(&g->duck_pad, 1.0f);
+    g->drive_curve.c = g->drive_tab; g->drive_curve.n = 2048;
+    g->lead_curve.c = g->lead_tab; g->lead_curve.n = 2048;
+    /* guitar: drive -> cabinet low-pass -> presence peak */
+    md_filter_init(&g->cab, FT_LOWPASS, 3800, 0.9f); md_filter_coefs(&g->cab, 3800, sr);
+    md_filter_init(&g->cab2, FT_PEAKING, 1500, 1.0f); g->cab2.gain_db = 4; md_filter_coefs(&g->cab2, 1500, sr);
+    md_filter_init(&g->dly_lp, FT_LOWPASS, 3200, 1.0f); md_filter_coefs(&g->dly_lp, 3200, sr);
+    g->dly_line = (float *)calloc((size_t)sr * 2 + 1, sizeof(float));
+    g->out_gain = 1.0f;
+    g->dly_quiet = 1 << 30; g->quiet = 1 << 30;
+    return g->dly_line ? 0 : -1;
+}
 
 MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
 {
@@ -724,30 +937,26 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
     e->nvoices = max_voices > 0 ? max_voices : 1;
     e->voices = (MdVoice *)calloc((size_t)e->nvoices, sizeof(MdVoice));
     e->ks_pool = (float *)calloc((size_t)e->nvoices * MD_KS_MAX, sizeof(float));
-    e->dly_line = (float *)calloc((size_t)sample_rate * 2 + 1, sizeof(float));
-    if (!e->voices || !e->ks_pool || !e->dly_line) { md_destroy(e); return NULL; }
+    if (!e->voices || !e->ks_pool) { md_destroy(e); return NULL; }
     for (i = 0; i < e->nvoices; i++) e->voices[i].ks_ring = e->ks_pool + (size_t)i * MD_KS_MAX;
+    for (i = 0; i < MD_NGRAPH; i++) if (graph_init(&e->g[i], sample_rate)) { md_destroy(e); return NULL; }
+    e->g[MD_GRAPH_BAND].lay_strips = 1;   /* the pads' path has no layer strips (29-padbus.js) */
+    e->cur = MD_GRAPH_BAND;
+    e->ctx_strip_owner = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f;
+    md_pad_fx_default(&e->ctx_fx);
 
-    md_param_init(&e->duck, 1.0f);
-    md_param_init(&e->duck_pad, 1.0f);
-    e->drive_curve.c = e->drive_tab; e->drive_curve.n = 2048;
-    e->lead_curve.c = e->lead_tab; e->lead_curve.n = 2048;
     make_drive(e->grit_tab, 2048, 0.85f); e->grit_curve.c = e->grit_tab; e->grit_curve.n = 2048;
     make_drive(e->ind_tab, 2048, 0.9f); e->ind_curve.c = e->ind_tab; e->ind_curve.n = 2048;
     for (i = 0; i < 1024; i++) { float x = (float)i / 1023 * 2 - 1; e->crush_tab[i] = roundf(x * 6) / 6; }
     e->crush_curve.c = e->crush_tab; e->crush_curve.n = 1024;
-
-    /* guitar: drive -> cabinet low-pass -> presence peak */
-    md_filter_init(&e->cab, FT_LOWPASS, 3800, 0.9f); md_filter_coefs(&e->cab, 3800, sample_rate);
-    md_filter_init(&e->cab2, FT_PEAKING, 1500, 1.0f); e->cab2.gain_db = 4; md_filter_coefs(&e->cab2, 1500, sample_rate);
     md_filter_init(&e->warmL, FT_HIGHSHELF, 6000, 1.0f);
     md_filter_init(&e->warmR, FT_HIGHSHELF, 6000, 1.0f);
-    md_filter_init(&e->dly_lp, FT_LOWPASS, 3200, 1.0f); md_filter_coefs(&e->dly_lp, 3200, sample_rate);
 
     if (verb_init(&e->verb, sample_rate, 2.2f, 0) || verb_init(&e->gate_verb, sample_rate, 0.4f, 1) ||
         comp_init(&e->comp, sample_rate, -16, 30, 4, 0.004f, 0.2f) ||
         comp_init(&e->lim, sample_rate, -4, 0, 20, 0.001f, 0.08f)) { md_destroy(e); return NULL; }
     e->master = 0.6f;
+    e->verb.upmix = 1;   /* the band's layer strips make its input stereo (the gated reverb's stays mono) */
 
     md_default_settings(&s);
     md_set_settings(e, &s);
@@ -758,66 +967,113 @@ void md_destroy(MdEngine *e)
 {
     int k;
     if (!e) return;
-    for (k = 0; k < 4; k++) { free(e->verb.line[k]); free(e->gate_verb.line[k]); }
+    for (k = 0; k < 4; k++) { free(e->verb.line[k]); free(e->gate_verb.line[k]); free(e->verb.line_r[k]); free(e->gate_verb.line_r[k]); }
     free(e->comp.dl); free(e->comp.dr); free(e->lim.dl); free(e->lim.dr);
-    free(e->dly_line); free(e->ks_pool); free(e->voices);
+    for (k = 0; k < MD_NGRAPH; k++) free(e->g[k].dly_line);
+    free(e->ks_pool); free(e->voices);
     free(e);
 }
 
-static void render_block(MdEngine *e, float *out, int n)
+/* A pad's channel strip: EQ -> drive -> tone -> volume -> pan, into its destination, plus its own reverb and
+   echo sends. Chromium's panner works one way for a mono input and another for stereo (StereoPannerNode). */
+static void strip_block(MdEngine *e, MdStrip *s, int n)
+{
+    MdGraph *g = &e->g[s->graph];
+    float *ol = g->bufL[s->dest], *or_ = g->bufR[s->dest];
+    float pan = s->fx.pan < -1 ? -1 : (s->fx.pan > 1 ? 1 : s->fx.pan), vol = s->fx.vol;
+    float rev = s->fx.reverb * 0.9f, del = s->fx.delay * 0.8f;
+    int c, i, nc = s->stereo ? 2 : 1;
+    if (s->touched) s->hold = e->sr / 2; else if ((s->hold -= n) <= 0) { s->used = 0; return; }
+    for (c = 0; c < nc; c++) {
+        float *x = c ? s->R : s->L;
+        if (s->fx.low != 0.0f) filter_block(&s->low[c], x, x, n);
+        if (s->fx.mid != 0.0f) filter_block(&s->mid[c], x, x, n);
+        if (s->fx.high != 0.0f) filter_block(&s->high[c], x, x, n);
+        if (s->drv_on) { MdCurve cv; cv.c = s->drv_tab; cv.n = 2048; shape_block(cv, x, n, 1.0f); }
+        filter_block(&s->tone[c], x, x, n);
+    }
+    if (!s->stereo) {   /* keep the right channel's filters in step for when it turns stereo */
+        s->low[1] = s->low[0]; s->mid[1] = s->mid[0]; s->high[1] = s->high[0]; s->tone[1] = s->tone[0];
+        {
+            float xx = (pan + 1.0f) * 0.5f, gl = cosf(xx * PI_F * 0.5f) * vol, gr = sinf(xx * PI_F * 0.5f) * vol;
+            for (i = 0; i < n; i++) { float x = s->L[i]; s->L[i] = x * gl; s->R[i] = x * gr; }
+        }
+    } else if (pan <= 0.0f) {
+        float xx = pan + 1.0f, gl = cosf(xx * PI_F * 0.5f), gr = sinf(xx * PI_F * 0.5f);
+        for (i = 0; i < n; i++) { float l = s->L[i] * vol, r = s->R[i] * vol; s->L[i] = l + r * gl; s->R[i] = r * gr; }
+    } else {
+        float gl = cosf(pan * PI_F * 0.5f), gr = sinf(pan * PI_F * 0.5f);
+        for (i = 0; i < n; i++) { float l = s->L[i] * vol, r = s->R[i] * vol; s->L[i] = l * gl; s->R[i] = r + l * gr; }
+    }
+    for (i = 0; i < n; i++) { ol[i] += s->L[i]; or_[i] += s->R[i]; }
+    g->touched[s->dest] = 1;
+    /* the echo takes a mono input here (the web app's runs in stereo: the same level, a little less width) */
+    /* its reverb send is stereo, so the reverb runs in stereo while the strip is in use (even at 0) */
+    if (!g->verb_stereo) {
+        if (g->verb_touched) memcpy(g->verb_in_r, g->verb_in, sizeof(float) * n);
+        else { memset(g->verb_in, 0, sizeof(float) * n); memset(g->verb_in_r, 0, sizeof(float) * n); }
+        g->verb_stereo = 1;
+    }
+    if (rev != 0.0f) for (i = 0; i < n; i++) { g->verb_in[i] += s->L[i] * rev; g->verb_in_r[i] += s->R[i] * rev; }
+    g->verb_touched = 1;
+    if (del != 0.0f) { for (i = 0; i < n; i++) g->dly_in[i] += (s->L[i] + s->R[i]) * 0.5f * del; g->dly_touched = 1; }
+    memset(s->L, 0, sizeof(float) * n); memset(s->R, 0, sizeof(float) * n);
+    s->touched = 0; s->stereo = 0;
+}
+
+/* One sound path's layers, ducks, guitar and echo, mixed into L/R. Returns 1 if anything reached it. */
+static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
 {
     int i, k, d, nl = 0, lays[MD_LAY_COUNT];
     double t0 = (double)e->now / e->sr, t1 = (double)(e->now + n) / e->sr;
-    float L[MD_BLOCK], R[MD_BLOCK];
-
-    for (k = 0; k < e->nvoices; k++) if (e->voices[k].active) voice_render(e, &e->voices[k], e->now, n);
 
     /* sidechain ducks into the bass and pad layers */
     for (d = 0; d < 2; d++) {
         int src = d ? DEST_DUCKPAD : DEST_DUCK, dst = d ? MD_LAY_PAD : MD_LAY_BASS;
-        MdParam *p = d ? &e->duck_pad : &e->duck;
-        float g0 = md_param_get(p, t0), g1 = md_param_get(p, t1), dg = (g1 - g0) / n, g = g0;
-        const float *sl = e->bufL[src], *sr = e->bufR[src];
-        float *ol = e->bufL[dst], *or_ = e->bufR[dst];
-        if (!e->touched[src]) continue;
-        for (i = 0; i < n; i++) { ol[i] += sl[i] * g; or_[i] += sr[i] * g; g += dg; }
-        e->touched[dst] = 1;
+        MdParam *p = d ? &g->duck_pad : &g->duck;
+        float g0 = md_param_get(p, t0), g1 = md_param_get(p, t1), dg = (g1 - g0) / n, gg = g0;
+        const float *sl = g->bufL[src], *sr = g->bufR[src];
+        float *ol = g->bufL[dst], *or_ = g->bufR[dst];
+        if (!g->touched[src]) continue;
+        for (i = 0; i < n; i++) { ol[i] += sl[i] * gg; or_[i] += sr[i] * gg; gg += dg; }
+        g->touched[dst] = 1;
     }
     /* guitar: drive, cabinet, presence (mono); keeps running a little after the last note for the tail */
-    if (e->touched[DEST_GUITARIN]) e->guitar_hold = 4096;
-    if (e->guitar_hold > 0) {
-        float g[MD_BLOCK];
-        const float *sl = e->bufL[DEST_GUITARIN], *sr = e->bufR[DEST_GUITARIN];
-        float *ol = e->bufL[MD_LAY_GUITAR], *or_ = e->bufR[MD_LAY_GUITAR];
-        for (i = 0; i < n; i++) g[i] = md_shape(e->drive_curve, (sl[i] + sr[i]) * 0.5f);
-        filter_block(&e->cab, g, g, n);
-        filter_block(&e->cab2, g, g, n);
-        for (i = 0; i < n; i++) { ol[i] += g[i]; or_[i] += g[i]; }
-        e->touched[MD_LAY_GUITAR] = 1;
-        e->guitar_hold -= n;
+    if (g->touched[DEST_GUITARIN]) g->guitar_hold = 4096;
+    if (g->guitar_hold > 0) {
+        float x[MD_BLOCK];
+        const float *sl = g->bufL[DEST_GUITARIN], *sr = g->bufR[DEST_GUITARIN];
+        float *ol = g->bufL[MD_LAY_GUITAR], *or_ = g->bufR[MD_LAY_GUITAR];
+        for (i = 0; i < n; i++) x[i] = md_shape(g->drive_curve, (sl[i] + sr[i]) * 0.5f);
+        filter_block(&g->cab, x, x, n);
+        filter_block(&g->cab2, x, x, n);
+        for (i = 0; i < n; i++) { ol[i] += x[i]; or_[i] += x[i]; }
+        g->touched[MD_LAY_GUITAR] = 1;
+        g->guitar_hold -= n;
     }
 
     /* the layers, at their levels, into the bus */
-    for (k = 0; k < MD_LAY_COUNT; k++) if (e->touched[k] && e->lay_gain[k] != 0.0f) lays[nl++] = k;
+    for (k = 0; k < MD_LAY_COUNT; k++) if (g->touched[k] && g->lay_gain[k] != 0.0f) lays[nl++] = k;
     if (nl == 0) for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
     for (k = 0; k < nl; k++) {
-        const float *sl = e->bufL[lays[k]], *sr = e->bufR[lays[k]];
-        float g = e->lay_gain[lays[k]];
-        if (k == 0) for (i = 0; i < n; i++) { L[i] = sl[i] * g; R[i] = sr[i] * g; }
-        else for (i = 0; i < n; i++) { L[i] += sl[i] * g; R[i] += sr[i] * g; }
+        const float *sl = g->bufL[lays[k]], *sr = g->bufR[lays[k]];
+        float gg = g->lay_gain[lays[k]];
+        /* the layer strip's StereoPanner, centred: a stereo input passes through; a mono one (no panned note in
+           the layer just now) comes out at cos(pi/4) on each side, 3 dB down */
+        if (g->lay_strips && !g->lay_stereo[lays[k]]) gg *= 0.70710678f;
+        if (k == 0) for (i = 0; i < n; i++) { L[i] = sl[i] * gg; R[i] = sr[i] * gg; }
+        else for (i = 0; i < n; i++) { L[i] += sl[i] * gg; R[i] += sr[i] * gg; }
     }
 
-    /* reverb, gated reverb and echo all return to the bus */
-    verb_block(&e->verb, e->verb_in, e->verb_in_gain, e->verb_touched && e->verb_in_gain != 0.0f, L, R, n);
-    verb_block(&e->gate_verb, e->gate_in, 1.0f, e->gate_touched, L, R, n);
-    if (e->dly_touched || e->dly_quiet < e->dly_len + 256) {
-        float *line = e->dly_line, gin = e->dly_touched ? e->dly_in_gain : 0.0f, fr = e->dly_frac, fbk = e->dly_fb;
-        int size = e->sr * 2 + 1, pos = e->dly_pos, len = e->dly_len, q = e->dly_q, quiet = e->dly_quiet;
-        MdFilter *f = &e->dly_lp;
+    /* the echo returns to the same bus */
+    if (g->dly_touched || g->dly_quiet < g->dly_len + 256) {
+        float *line = g->dly_line, gin = g->dly_touched ? g->dly_in_gain : 0.0f, fr = g->dly_frac, fbk = g->dly_fb;
+        int size = e->sr * 2 + 1, pos = g->dly_pos, len = g->dly_len, q = g->dly_q, quiet = g->dly_quiet;
+        MdFilter *f = &g->dly_lp;
         float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2;
         for (i = 0; i < n; i++) {
             int rp = pos - len, rp2;
-            float din = e->dly_in[i] * gin, dout, y;
+            float din = g->dly_in[i] * gin, dout, y;
             if (rp < 0) rp += size;
             rp2 = rp - 1; if (rp2 < 0) rp2 += size;   /* the fraction of a sample, like the web's DelayNode */
             dout = line[rp] + (line[rp2] - line[rp]) * fr;
@@ -825,30 +1081,117 @@ static void render_block(MdEngine *e, float *out, int n)
             z1 = b1 * dout - a1 * y + z2;
             z2 = b2 * dout - a2 * y;
             /* the feedback arrives one 128-sample block late, as in Chromium's loop */
-            line[pos] = din + e->dly_fbq[q];
-            e->dly_fbq[q] = y * fbk;
+            line[pos] = din + g->dly_fbq[q];
+            g->dly_fbq[q] = y * fbk;
             if (++q >= 128) q = 0;
             if (++pos >= size) pos = 0;
             L[i] += y; R[i] += y;
             if (din != 0.0f || fabsf(y) > 1e-5f) quiet = 0; else quiet++;
         }
         f->z1 = z1; f->z2 = z2;
-        e->dly_pos = pos; e->dly_q = q; e->dly_quiet = quiet;
+        g->dly_pos = pos; g->dly_q = q; g->dly_quiet = quiet;
+        nl++;
+    }
+    return nl > 0;
+}
+
+/* The reverb sends of both paths, at their levels, into the shared reverbs' input. Returns 1 if there is any,
+   2 if it is stereo (xr then holds the right; a mono send goes to both sides, as Chromium mixes it up). */
+static int verb_input(MdEngine *e, int gate, float *x, float *xr, int n)
+{
+    int k, i, any = 0, st = 0;
+    if (!gate) for (k = 0; k < MD_NGRAPH; k++) {
+        MdGraph *g = &e->g[k];
+        if (g->verb_touched && g->verb_stereo && g->verb_in_gain != 0.0f) st = 1;
+    }
+    for (k = 0; k < MD_NGRAPH; k++) {
+        MdGraph *g = &e->g[k];
+        const float *in = gate ? g->gate_in : g->verb_in;
+        const float *in_r = !gate && g->verb_stereo ? g->verb_in_r : in;
+        float gain = gate ? g->gate_in_gain : g->verb_in_gain;
+        if (!(gate ? g->gate_touched : g->verb_touched) || gain == 0.0f) continue;
+        if (!any) { for (i = 0; i < n; i++) x[i] = in[i] * gain; if (st) for (i = 0; i < n; i++) xr[i] = in_r[i] * gain; }
+        else { for (i = 0; i < n; i++) x[i] += in[i] * gain; if (st) for (i = 0; i < n; i++) xr[i] += in_r[i] * gain; }
+        any = 1;
+    }
+    return any ? 1 + st : 0;
+}
+
+static void graph_clear(MdGraph *g, int n)
+{
+    int d;
+    for (d = 0; d < MD_NBUF; d++) if (g->touched[d]) {
+        memset(g->bufL[d], 0, sizeof(float) * n); memset(g->bufR[d], 0, sizeof(float) * n); g->touched[d] = 0;
+    }
+    if (g->verb_touched) {
+        memset(g->verb_in, 0, sizeof(float) * n); g->verb_touched = 0;
+        if (g->verb_stereo) memset(g->verb_in_r, 0, sizeof(float) * n);
+    }
+    g->verb_stereo = 0;
+    if (g->gate_touched) { memset(g->gate_in, 0, sizeof(float) * n); g->gate_touched = 0; }
+    if (g->dly_touched) { memset(g->dly_in, 0, sizeof(float) * n); g->dly_touched = 0; }
+}
+
+/* Run a path's compressor, or skip it once nothing has reached it for a second (its gain is back at rest and
+   its look-ahead empty by then). */
+static int comp_path(MdEngine *e, struct MdComp *c, int *quiet, int any, float *L, float *R, int n)
+{
+    if (any) *quiet = 0;
+    else if (*quiet > e->sr) return 0;
+    else *quiet += n;
+    if (!any) { int i; for (i = 0; i < n; i++) L[i] = R[i] = 0.0f; }
+    comp_block(c, L, R, n, e->master);
+    if (*quiet > e->sr) { c->gain = 1.0f; memset(c->dl, 0, sizeof(float) * c->dlen); memset(c->dr, 0, sizeof(float) * c->dlen); }
+    return 1;
+}
+
+/* the layer a destination ends up in (the ducks and the guitar's amp feed one) */
+static int dest_layer(int d)
+{
+    return d == DEST_DUCK ? MD_LAY_BASS : d == DEST_DUCKPAD ? MD_LAY_PAD : d == DEST_GUITARIN ? MD_LAY_GUITAR : d;
+}
+
+static void render_block(MdEngine *e, float *out, int n)
+{
+    int i, k, band_any, pad_any, verb_on, gate_on;
+    float L[MD_BLOCK], R[MD_BLOCK], PL[MD_BLOCK], PR[MD_BLOCK], x[MD_BLOCK], xr[MD_BLOCK];
+    MdGraph *gb = &e->g[MD_GRAPH_BAND], *gp = &e->g[MD_GRAPH_PADS];
+
+    /* Chromium mixes a layer in stereo while any note in it has a StereoPanner (from when it is scheduled until it
+       ends), else in mono: which one decides what the layer strip's panner does with it */
+    memset(gb->lay_stereo, 0, sizeof gb->lay_stereo);
+    for (k = 0; k < e->nvoices; k++) {
+        const MdVoice *v = &e->voices[k];
+        if (v->active && v->panned && v->graph == MD_GRAPH_BAND) gb->lay_stereo[dest_layer(v->dest)] = 1;
+    }
+    for (k = 0; k < e->nvoices; k++) if (e->voices[k].active) voice_render(e, &e->voices[k], e->now, n);
+    for (k = 0; k < MD_MAX_STRIPS; k++) if (e->strips[k].used) strip_block(e, &e->strips[k], n);
+
+    /* the band: its layers and echo into its bus, then the reverbs (shared by both paths) return there too */
+    band_any = graph_block(e, gb, L, R, n);
+    verb_on = verb_input(e, 0, x, xr, n);
+    if (verb_on || !e->verb.idle) { verb_block(&e->verb, x, verb_on == 2 ? xr : NULL, verb_on, L, R, n); band_any = 1; }
+    gate_on = verb_input(e, 1, x, xr, n);
+    if (gate_on || !e->gate_verb.idle) { verb_block(&e->gate_verb, x, NULL, gate_on, L, R, n); band_any = 1; }
+    /* the pads: their layers and echo, at the Pads volume */
+    pad_any = graph_block(e, gp, PL, PR, n);
+    if (pad_any) {   /* at the Pads volume, then the master volume */
+        float pg = gp->out_gain * e->master;
+        for (i = 0; i < n; i++) { PL[i] *= pg; PR[i] *= pg; }
     }
 
-    /* bus -> warmth shelf (skipped when flat) -> compressor -> master -> limiter */
-    if (e->warmL.gain_db != 0.0f) { filter_block(&e->warmL, L, L, n); filter_block(&e->warmR, R, R, n); }
-    comp_block(&e->comp, L, R, n, e->master);
+    /* band bus -> warmth shelf (skipped when flat) -> compressor -> master. The pads bus goes straight to the
+       master: with "Lighter sound" on, the web app leaves out the pads' own compressor (29-padbus.js). */
+    if (band_any && e->warmL.gain_db != 0.0f) { filter_block(&e->warmL, L, L, n); filter_block(&e->warmR, R, R, n); }
+    band_any = comp_path(e, &e->comp, &gb->quiet, band_any, L, R, n);
+    if (!band_any) for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
+    if (pad_any) for (i = 0; i < n; i++) { L[i] += PL[i]; R[i] += PR[i]; }
+    /* -> limiter */
     comp_block(&e->lim, L, R, n, 1.0f);
     for (i = 0; i < n; i++) { out[2 * i] = L[i]; out[2 * i + 1] = R[i]; }
 
     /* leave every buffer that was used empty for the next block */
-    for (d = 0; d < MD_NBUF; d++) if (e->touched[d]) {
-        memset(e->bufL[d], 0, sizeof(float) * n); memset(e->bufR[d], 0, sizeof(float) * n); e->touched[d] = 0;
-    }
-    if (e->verb_touched) { memset(e->verb_in, 0, sizeof(float) * n); e->verb_touched = 0; }
-    if (e->gate_touched) { memset(e->gate_in, 0, sizeof(float) * n); e->gate_touched = 0; }
-    if (e->dly_touched) { memset(e->dly_in, 0, sizeof(float) * n); e->dly_touched = 0; }
+    for (k = 0; k < MD_NGRAPH; k++) graph_clear(&e->g[k], n);
     e->now += n;
 }
 

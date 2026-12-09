@@ -17,7 +17,19 @@
   const state = { filter: 0.5 };
   const RIGS = new Map();
   const track = { buf: null };
-  function buildLayerStrips() {}   // layer EQ strips are flat by default: leave them out
+  // The band's layer strips (js/12-sounds-ui.js buildLayerStrips), at their default settings. They are always in the
+  // app, and they matter even when flat: each ends in a StereoPanner (a mono layer comes out 3 dB down on each side),
+  // and their reverb and echo sends (at zero) make the shared reverb's input stereo.
+  function buildLayerStrips() {
+    G.layStrip = {};
+    for (const k of ['drums', 'bass', 'pad', 'arp', 'guitar', 'lead', 'rise', 'acoustic']) {
+      const n = { low: ac.createBiquadFilter(), mid: ac.createBiquadFilter(), high: ac.createBiquadFilter(), drv: ac.createWaveShaper(), tone: ac.createBiquadFilter(), pan: ac.createStereoPanner(), rev: ac.createGain(), del: ac.createGain() };
+      n.low.type = 'lowshelf'; n.low.frequency.value = 220; n.mid.type = 'peaking'; n.mid.frequency.value = 1000; n.mid.Q.value = 0.9; n.high.type = 'highshelf'; n.high.frequency.value = 3500; n.tone.type = 'lowpass'; n.tone.Q.value = 0.7; n.tone.frequency.value = 20000;
+      G.lay[k].disconnect(); G.lay[k].connect(n.low); n.low.connect(n.mid); n.mid.connect(n.high); n.high.connect(n.drv); n.drv.connect(n.tone); n.tone.connect(n.pan); n.pan.connect(G.bus);
+      n.pan.connect(n.rev); n.rev.connect(G.verbIn); n.pan.connect(n.del); n.del.connect(G.dlyIn); n.rev.gain.value = 0; n.del.gain.value = 0;
+      G.layStrip[k] = n;
+    }
+  }
   function flash() {}
 
   const DEF = JSON.parse(JSON.stringify({ fx: st.fx, mix: st.mix }));

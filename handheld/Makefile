@@ -1,26 +1,34 @@
 # Music Director handheld: md-core and its tools.
-#   make            build the tools for this computer (build/md_render)
-#   make rg280v CROSS=<toolchain prefix>   cross-compile md_render for the RG280V (to time it there)
+#   make            build the tools for this computer (build/md_render, build/md_play)
+#   make rg280v CROSS=<toolchain prefix>   cross-compile md_render and md_play for the RG280V (to time it there)
 #   make test       render the test scores and compare them with the web version's renders
-CORE    = core/md_engine.c core/md_inst.c
-HDRS    = core/md_core.h core/md_internal.h
+#   make test-song  play a backup's song, sections and pads both ways and compare them (BACKUP=file.json, optional)
+CORE    = core/md_engine.c core/md_inst.c core/md_song.c core/md_json.c
+HDRS    = core/md_core.h core/md_internal.h core/md_song.h core/md_json.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Icore
 LDLIBS  = -lm
 
-.PHONY: all rg280v test clean
-all: build/md_render
+.PHONY: all rg280v test test-song clean
+all: build/md_render build/md_play
 
 build/md_render: tools/md_render.c $(CORE) $(HDRS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ tools/md_render.c $(CORE) $(LDLIBS)
 
-rg280v: build/md_render.mips
-build/md_render.mips: tools/md_render.c $(CORE) $(HDRS)
+build/md_play: tools/md_play.c $(CORE) $(HDRS)
 	@mkdir -p build
-	$(CROSS)gcc $(CFLAGS) -march=mips32r2 -o $@ tools/md_render.c $(CORE) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ tools/md_play.c $(CORE) $(LDLIBS)
+
+rg280v: build/md_render.mips build/md_play.mips
+build/%.mips: tools/%.c $(CORE) $(HDRS)
+	@mkdir -p build
+	$(CROSS)gcc $(CFLAGS) -march=mips32r2 -o $@ $< $(CORE) $(LDLIBS)
 
 test: build/md_render
 	python3 tools/compare.py
+
+test-song: build/md_play
+	python3 tools/song_compare.py $(BACKUP)
 
 clean:
 	rm -rf build

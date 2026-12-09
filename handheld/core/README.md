@@ -3,7 +3,8 @@
 md-core is Music Director's sound engine rewritten in plain C (C99), so it can run on the RG280V without a
 browser. It is a line-by-line port of the **Lighter sound** recipes in `js/01-audio.js`, with the light reverb
 (`cheapVerb`), the echo, the gated reverb, the drive and cabinet for the guitar, the sidechain duck, the warmth
-shelf, the compressor and the limiter.
+shelf, the compressor and the limiter. On top of that sits a song player: it reads the web app's backup file and
+plays its pads, sections and song the way the app does.
 
 Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 
@@ -15,6 +16,8 @@ Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 | `md_internal.h` | The engine's inner parts (voices, filters, reverb), shared by the two `.c` files |
 | `md_engine.c` | The building blocks: Web Audio-style parameter ramps, oscillators, filters, plucked strings, the mix and effects |
 | `md_inst.c` | The instruments, drums, pads, bass and guitar chords, each one a port of its JavaScript recipe |
+| `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement |
+| `md_json.h`, `md_json.c` | A small JSON reader for the backup file |
 
 The tools that test it are in `handheld/tools/`:
 
@@ -23,6 +26,9 @@ The tools that test it are in `handheld/tools/`:
 | `md_render.c` | Plays a little text score through md-core and writes a WAV file |
 | `web_harness.html`, `web_render.js` | Play the same score through the web app's own code in headless Chromium |
 | `compare.py` | Renders every test case both ways and compares loudness, how the loudness moves, and tone |
+| `md_play.c` | Plays a backup's song, one section or some pads through md-core and writes a WAV file |
+| `web_song.js` | Plays the same through the whole web app in headless Chromium; also makes a demo backup |
+| `song_compare.py` | Plays a backup's song, each section and each pad both ways and compares them |
 
 ## Building and testing
 
@@ -31,10 +37,24 @@ From `handheld/`:
 ```
 make            # builds build/md_render for this computer
 make test       # renders all the test cases with both engines and compares them (needs numpy, Node, Playwright)
-make rg280v CROSS=<toolchain prefix>   # the same renderer for the RG280V, to time it there
+make test-song  # plays a backup both ways and compares (BACKUP=file.json; default: a demo backup it makes)
+make rg280v CROSS=<toolchain prefix>   # md_render and md_play for the RG280V, to time them there
 ```
 
 `build/md_render -speed score.txt out.wav` reports how many times faster than real time it renders.
+
+Playing a backup (the file the web app's Backup button saves):
+
+```
+build/md_play backup.json song.wav                  # the song
+build/md_play backup.json a.wav -what section:A     # one section
+build/md_play backup.json p.wav -pads 0,3 -bars 8   # pads 1 and 4 (counted from 0), for 8 bars
+build/md_play backup.json x.wav -info               # what's in it
+```
+
+Other options: `-human X` (timing feel, 0 to 1; the backup's own by default), `-seed N`, `-voices N` (default 32),
+`-seconds N`, `-speed`. `node tools/web_song.js render backup.json out.wav` takes the same choices
+(`--what`, `--pads`, `--bars`, `--human`, `--seed`) and plays it through the web app.
 
 ## Score format
 
@@ -82,6 +102,41 @@ Details that had to match Chromium exactly, for anyone porting more:
 - **Ramps with no start point** (the tom's pitch drop) begin at the note, as in the app, because the app schedules
   each note just before it plays.
 
+### The song player
+
+`make test-song` plays the song, each section and each pad on its own both ways, six takes each, and compares them
+as above (with a little more room for how the loudness moves: 3 dB). The demo backup (`web_song.js demo`) is made by
+the web app itself: it catches four band loops with different sounds, puts them on 8 pads (some with their own
+sound settings and turnarounds), records four sections with the clock running, and makes a song ABACD with a rock
+drum arrangement. All 13 cases match; the whole song is within 0.1 dB, and within about 1 dB second by second.
+
+What had to match the app, beyond the sounds:
+
+- **Two sound paths.** Pads, sections and the live drum machine play through the pads' own path (`29-padbus.js`):
+  their own layer levels (the mixer's defaults), echo, ducks and effect settings, at the Pads volume, then the
+  master volume. With Lighter sound on, that path has **no compressor**: it goes straight to the master and
+  limiter. The band, and the song's drum arrangement, play through the band's path (see the note to Terry in
+  `BRIEFING.md`).
+- **Each band layer ends in a channel strip** (`buildLayerStrips`), flat by default but with a StereoPanner at the
+  centre. Chromium's panner treats a mono input as one source to place: a layer with only unpanned notes in it
+  (a synth lead, the bass, the kick) comes out **3 dB down** on each side. As soon as a panned note (a hat, a pluck, a
+  pad) is in the same layer, the layer is stereo and passes through at full level. md-core does the same, block by
+  block. The score test now includes these strips (it used to leave them out as "flat").
+- **The shared reverb runs in stereo.** The layer strips' reverb sends (at zero) make its input stereo, so a mono
+  send arrives on both sides and each of its four panned taps adds the two together: about 6 dB more reverb than a
+  mono input would give. md-core uses those gains (no extra work). When a pad's own channel strip sends to it, the
+  two sides differ, and md-core runs a second set of reverb loops for the right.
+- **A pad's channel strip** (only when its sound settings differ from the default): EQ, drive, tone, volume and pan,
+  with its own reverb and echo sends. It must stay in use from when its first note is scheduled, not when it starts.
+- **Old app quirks kept:** the Pads volume and auto mix aren't restored when the app reloads (they are left out of the
+  saved settings), so a backup plays at Pads volume 100%; md-core does the same. Auto mix is off in the tests (it
+  rides levels as it listens, which can't be repeated exactly).
+
+Not done yet: the live drum machine (only the bars recorded into sections), the band layers' own sound settings
+(`st.layFx`), the pads' echo in stereo (it takes the two sides mixed; the same level, a little narrower), and the
+band brain (Phase 3). After a pad stops, its reverb tail fades a little more slowly than the app's (about 8 dB
+louder half a second on, some 25 dB below the music).
+
 ## Speed
 
 The RG280V's chip is slow at floating-point maths: about 12 to 15 clock cycles per operation in this kind of code
@@ -101,10 +156,13 @@ The RG280V's chip is slow at floating-point maths: about 12 to 15 clock cycles p
 About 300 times real time for one voice, and about 100 times for four bars of a full band (25 voices at once), on a
 PC. The RG280V build, run under QEMU, gives the same sound: on the full band, 141 of nearly a million samples differ,
 each by the smallest step of 16-bit audio (the two maths libraries round differently).
-Real timings on the device come from the Phase 0 benchmark (`md-phase0.log`).
+Real timings on the device come from the Phase 0 benchmark (`md-phase0.log`). The whole demo song (53 s, up to 45
+voices, pads with their own channel strips) renders at about 85 times real time on a PC; the RG280V build plays it
+the same (under QEMU, a few thousand samples out of 4.7 million differ, by one step of 16-bit audio).
 
 ## Rules the engine keeps
 
 - No memory is allocated after `md_create`. The voices, string buffers and delay lines are all made up front.
 - One thread. The program calls `md_render` from its audio callback; inside, it works 32 samples at a time.
-- A fixed pool of voices. When it runs out, the voice closest to finishing is stolen.
+- A fixed pool of voices. When it runs out, the voice closest to finishing is stolen. The demo song needs up to 45 at
+  once (with 32, some are stolen; the difference is hard to hear, but plan on 48 to 64).

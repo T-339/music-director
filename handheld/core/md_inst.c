@@ -83,7 +83,7 @@ static void inst_play(MdEngine *e, MdInst inst, int dest, double t, int m, doubl
         vibrato(v, 5.2f, 0); md_param_set(&v->vib_depth, t, 0); md_param_lin(&v->vib_depth, t + mind(d, 0.5), 14);
         md_voice_add_src(v, SRC_SAW, 1, 0, 1, 0, 1);
         md_param_set(&v->pitch, t, hz * 0.985f); md_param_lin(&v->pitch, t + 0.05, hz);
-        v->shape = e->lead_curve;
+        v->shape = MD_G(e)->lead_curve;   /* G.leadCurve: the pads' own while a pad plays */
         md_voice_add_filter(v, FT_LOWPASS, 4200, 0.8f);
         md_env(&v->env, t, 0.006f, 0.34f * vel, 0.4f, 0.8f, 0.1f, t + d);
         sends(v, 1, 1);
@@ -435,6 +435,7 @@ static const char *kit_names[MD_KIT_COUNT] = { "gated", "tight", "heavy", "brush
 static int find(const char *const *names, int n, const char *s)
 {
     int i;
+    if (!s) return -1;
     for (i = 0; i < n; i++) if (strcmp(names[i], s) == 0) return i;
     return -1;
 }

@@ -1,0 +1,1373 @@
+/* md_song.c: the song player (see md_song.h). Each part names the web app function it follows. */
+#include "md_song.h"
+#include "md_internal.h"
+#include "md_json.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NLANE 8              /* drums, bass, pad, arp, guitar, lead, rise, acoustic (MdLayer order) */
+#define NPAD 16
+#define MAXSEC 8
+#define MAXIVS 8
+
+enum { K_KICK, K_SNARE, K_HAT, K_CRASH, K_TOM, K_BASS, K_PAD, K_ARP, K_STRUM, K_PC, K_PLUCK, K_MEL, K_NONE };
+static const char *kind_names[] = { "kick", "snare", "hat", "crash", "tom", "bass", "pad", "arp", "strum", "pc", "pluck", "mel" };
+#define IS_DRUM(k) ((k) <= K_TOM)
+enum { F_OPEN = 1, F_MUTE = 2, F_UNDER = 4, F_HASV = 8 };
+/* drum parts (DPART_NAMES) */
+enum { P_I, P_A, P_B, P_FA, P_FB, P_E, P_NONE, NPART = 6 };
+enum { OWN_KEEP, OWN_ARR, OWN_BOTH };
+enum { TURN_OFF, TURN_END, TURN_EVERY };
+
+/* a note in a catch, or a drum hit in a part (s: its step in the bar) */
+typedef struct {
+    int16_t rel, s, m;
+    uint8_t kind, lane, flags, nivs;
+    float d, v, lvl;
+    int8_t snd;               /* its own sound (kit, pad sound, bass sound or instrument): -1 none, -2 not one we know */
+    int8_t ivs[MAXIVS];
+} Ev;
+typedef struct { Ev *ev; int n; } EvList;
+
+typedef struct {
+    char *id;
+    int key, bars, st0, len;   /* loopOf(c): st0, len */
+    unsigned keep;             /* bit per lane */
+    int has[NLANE];            /* the catch has this layer (c.layers[lane]) */
+    int order[NLANE], norder;  /* its layers in the order they were saved */
+    EvList lane[NLANE];        /* sorted by rel */
+    EvList turn[NLANE];        /* makeTurn: its turnaround bar, sorted by rel */
+} Clip;
+
+typedef struct { int kit, pad, bass, mel; } Snd;   /* a pad's own sounds (p.snd), -1 where it has none */
+
+typedef struct {
+    int dm;                    /* a drum machine bar (x.dm) */
+    int style_shuffle_x1000; int kit; EvList ev;
+    int clip;                  /* secClip(sec, x.clipId), or -1 */
+    int clip_global;           /* clipById(x.clipId): to see if the pad still holds it (old sections) */
+    int lane, off, turn, pad;
+    int has_fx_key;            /* x.fx !== undefined */
+    int owner;                 /* its channel strip (snapKey), when it has settings */
+    int has_fx; MdPadFx fx;
+    int has_snd; Snd snd;
+} Entry;
+typedef struct { Entry *x; int n; } Bar;
+typedef struct { char name; Bar *bars; int nbars; int clip0, nclips; } Section;
+
+typedef struct { int clip, lane, has_fx; MdPadFx fx; int has_snd; Snd snd; int turn; } PadDef;
+typedef struct { int chip, bar, part; } Edit;
+typedef struct { EvList *bars; int n; } Part;
+
+struct MdSong {
+    /* st */
+    MdSettings set;
+    int key; float bpm; int brain;
+    int groove; float swing, human;
+    int launch;                /* st.launchQ: 0 loop, 1 bar, 2 now */
+    /* catches, global then each section's own copies */
+    Clip *clips; int nclips, nglobal;
+    Section sec[MAXSEC]; int nsec;
+    char order[65]; int norder;
+    PadDef pads[NPAD];
+    /* SONG.drums */
+    int dr_on, dr_style, dr_kit, dr_intro, dr_fills, dr_end, dr_phrase, dr_own;
+    int sec_part[MAXSEC];      /* DR.secPart, -1 where not set */
+    Edit *edits; int nedits;
+    int mine[NPART];           /* DR.mine[part] is set */
+    Part parts[NPART];         /* partBars for the chosen style */
+    int nsnaps;                /* distinct pad settings in sections (each its own channel strip) */
+};
+
+/* ================================================================ names and sounds */
+
+static int find_name(const char *const *names, int n, const char *s)
+{
+    int i;
+    if (!s) return -1;
+    for (i = 0; i < n; i++) if (!strcmp(names[i], s)) return i;
+    return -1;
+}
+
+/* sampled sounds ('gm:N', 'gmd:N') aren't in md-core: the web app's stand-ins (gmStandIn in js/26-samples.js) */
+static int gm_num(const char *s, int drums)
+{
+    const char *p = drums ? "gmd:" : "gm:";
+    size_t n = strlen(p);
+    if (!s || strncmp(s, p, n)) return -1;
+    return atoi(s + n);
+}
+static int inst_of(const char *s)      /* INST[name]: -1 none, -2 not an instrument */
+{
+    static const MdInst fam[16] = { MD_INST_BELL, MD_INST_BELL, MD_INST_ORGAN, MD_INST_PLUCK, MD_INST_PLUCK, MD_INST_BRASS, MD_INST_CHOIR, MD_INST_BRASS,
+                                    MD_INST_SYNTH, MD_INST_SYNTH, MD_INST_SQUARE, MD_INST_SUPERSAW, MD_INST_SYNTH, MD_INST_PLUCK, MD_INST_BELL, MD_INST_SYNTH };
+    int n;
+    if (!s || !*s) return -1;
+    if ((n = gm_num(s, 0)) >= 0) return n < 128 ? (int)fam[n / 8] : -2;
+    n = md_inst_from_name(s);
+    return n >= 0 ? n : -2;
+}
+static int pad_of(const char *s)
+{
+    int n;
+    if (!s || !*s) return -1;
+    if ((n = gm_num(s, 0)) >= 0) { int f = n / 8; return f == 2 ? MD_PAD_ORGAN : f == 6 && n >= 52 ? MD_PAD_CHOIR : f == 11 ? MD_PAD_SAW : MD_PAD_STRINGS; }
+    n = md_pad_from_name(s);
+    return n >= 0 ? n : MD_PAD_STRINGS;    /* padNote plays strings for a name it doesn't know */
+}
+static int bass_of(const char *s)
+{
+    int n;
+    if (!s || !*s) return -1;
+    if ((n = gm_num(s, 0)) >= 0) return n == 38 || n == 39 || n == 87 ? MD_BASS_PULSE : n == 32 || n == 43 ? MD_BASS_UPRIGHT : MD_BASS_PICK;
+    n = md_bass_from_name(s);
+    return n >= 0 ? n : MD_BASS_PULSE;     /* 'octave' and the like: bassNote's default sound */
+}
+static int kit_of(const char *s)
+{
+    int n;
+    if (!s || !*s) return -1;
+    if ((n = gm_num(s, 1)) >= 0) return n == 24 || n == 25 || n == 26 ? MD_KIT_TIGHT : n == 40 || n == 32 ? MD_KIT_BRUSHES : n == 16 ? MD_KIT_HEAVY : MD_KIT_GATED;
+    n = md_kit_from_name(s);
+    return n >= 0 ? n : MD_KIT_GATED;
+}
+
+/* ================================================================ drum styles (DRUM_STYLES in js/24-drums.js) */
+
+typedef struct { const char *name; int kit, bpm; float shuffle; int intro, intro_n, end, end_n, fill_a, fill_b; const char *A[2][6]; const char *B[2][6]; } Style;
+enum { IN_BUILD, IN_HITS, IN_COUNT };
+enum { END_TAG, END_BIG, END_HIT };
+enum { FL_ROLL, FL_TOMS, FL_KICKSNARE, FL_SNARE8, FL_STOP };
+/* each bar: k kick, s snare, h closed hat, o open hat, c crash, t toms (NULL: none) */
+#define BAR(k, s, h, o, c, t) { k, s, h, o, c, t }
+#define NOBAR { 0, 0, 0, 0, 0, 0 }
+static const char *style_keys[] = { "rock", "hard", "metal", "synthwave", "pop", "dance", "industrial", "hiphop", "funk", "bossa", "country", "shuffle", "ballad" };
+static const Style STYLES[] = {
+    { "Rock", MD_KIT_HEAVY, 118, 0, IN_BUILD, 2, END_TAG, 2, FL_ROLL, FL_TOMS,
+      { BAR("x.......x.x.....", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x.....x.x.x.....", "....X.......X..g", "..x.x.x...x.x.x.", "x.......x.......", 0, 0), NOBAR } },
+    { "Hard rock", MD_KIT_HEAVY, 140, 0, IN_HITS, 2, END_BIG, 2, FL_KICKSNARE, FL_TOMS,
+      { BAR("x.x...x.x.x...x.", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x.x.x.x.x.x.x.x.", "....X.......X...", 0, 0, "x.......x.......", 0), NOBAR } },
+    { "Metal", MD_KIT_HEAVY, 160, 0, IN_COUNT, 1, END_BIG, 2, FL_TOMS, FL_ROLL,
+      { BAR("x-x-x-x-x-x-x-x-", "....X.......X...", "x...x...x...x...", 0, 0, 0), NOBAR },
+      { BAR("x.x.x.x.x.x.x.x.", "..X...X...X...X.", "x...x...x...x...", 0, "x...............", 0), NOBAR } },
+    { "Synthwave", MD_KIT_GATED, 108, 0, IN_BUILD, 4, END_TAG, 2, FL_TOMS, FL_ROLL,
+      { BAR("x.......x.......", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x.....x.x.......", "....X.......X...", "xgxgxgxgxgxgxgxg", 0, 0, 0), NOBAR } },
+    { "Pop", MD_KIT_GATED, 100, 0, IN_COUNT, 1, END_HIT, 1, FL_SNARE8, FL_ROLL,
+      { BAR("x......x.x......", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x..x..x.x.x.....", "....X.......X...", "x.x.x.x.x.x.x...", "..............x.", 0, 0), NOBAR } },
+    { "Four on the floor", MD_KIT_TIGHT, 126, 0, IN_BUILD, 4, END_HIT, 1, FL_ROLL, FL_STOP,
+      { BAR("x...x...x...x...", "....x.......x...", 0, "..x...x...x...x.", 0, 0), NOBAR },
+      { BAR("x...x...x...x...", "....x.......x...", "xg.gxg.gxg.gxg.g", "..x...x...x...x.", 0, 0), NOBAR } },
+    { "Industrial", MD_KIT_INDUSTRIAL, 112, 0, IN_HITS, 2, END_BIG, 1, FL_KICKSNARE, FL_STOP,
+      { BAR("x..x..x.x..x....", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x.xx..x.x.xx..x.", "....X..g....X.g.", "xxxxxxxxxxxxxxxx", 0, 0, 0), NOBAR } },
+    { "Hip hop", MD_KIT_TIGHT, 90, 0.35f, IN_COUNT, 1, END_HIT, 1, FL_STOP, FL_SNARE8,
+      { BAR("x......x..x.....", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), BAR("x.x....x..x..x..", "....X.......X...", "x.x.x.x.x.x.x.xx", 0, 0, 0) },
+      { BAR("x..x...x..x.....", "....X..g....X..g", "xgxgxgxgxgxgxgxg", 0, 0, 0), NOBAR } },
+    { "Funk", MD_KIT_HEAVY, 104, 0, IN_COUNT, 1, END_HIT, 1, FL_SNARE8, FL_TOMS,
+      { BAR("x.....x...x.....", "....X..g.g..X..g", "xgxgxgxgxgxgxgxg", 0, 0, 0), NOBAR },
+      { BAR("x.x...x...x..x..", ".g..X..g.g..X.g.", "xgxgxg.gxgxgxg.g", "......x.......x.", 0, 0), NOBAR } },
+    { "Bossa nova", MD_KIT_BRUSHES, 130, 0, IN_COUNT, 1, END_TAG, 2, FL_SNARE8, FL_TOMS,
+      { BAR("x..-x..-x..-x..-", "-..-..-...-.-...", "gggggggggggggggg", 0, 0, 0), NOBAR },
+      { BAR("x..-x..-x..-x..-", "..-.-...-..-..-.", "gggggggggggggggg", 0, 0, 0), NOBAR } },
+    { "Country train", MD_KIT_BRUSHES, 118, 0, IN_COUNT, 1, END_TAG, 2, FL_SNARE8, FL_ROLL,
+      { BAR("x.......x.......", "g-g-X-g-g-g-X-g-", 0, 0, 0, 0), NOBAR },
+      { BAR("x.......x.......", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR } },
+    { "Blues shuffle", MD_KIT_HEAVY, 96, 0.66f, IN_COUNT, 1, END_TAG, 2, FL_TOMS, FL_SNARE8,
+      { BAR("x.......x.......", "....X.......X...", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x.....x.x.......", "....X.....g.X...", "x.x.x.x.x.x.x...", "..............x.", 0, 0), NOBAR } },
+    { "Half-time ballad", MD_KIT_GATED, 80, 0, IN_COUNT, 1, END_HIT, 1, FL_SNARE8, FL_TOMS,
+      { BAR("x.......x.x.....", "........X.......", "x.x.x.x.x.x.x.x.", 0, 0, 0), NOBAR },
+      { BAR("x.....x.x.......", "........X.......", "x.x.x.x...x.x.x.", "........x.......", 0, 0), NOBAR } },
+};
+#define NSTYLE ((int)(sizeof STYLES / sizeof STYLES[0]))
+static const int TOM_M[5] = { 45, 55, 50, 45, 40 };   /* TOM_M[1..4] */
+
+/* a growing list of drum hits */
+typedef struct { Ev *ev; int n, cap; } Grow;
+static int grow_add(Grow *g, int s, int kind, float v, int open, int m)
+{
+    Ev *e;
+    if (g->n >= g->cap) {
+        int nc = g->cap ? g->cap * 2 : 32;
+        Ev *ne = (Ev *)realloc(g->ev, sizeof(Ev) * (size_t)nc);
+        if (!ne) return -1;
+        g->ev = ne; g->cap = nc;
+    }
+    e = &g->ev[g->n++];
+    memset(e, 0, sizeof *e);
+    e->s = (int16_t)s; e->rel = (int16_t)s; e->kind = (uint8_t)kind; e->lane = MD_LAY_DRUMS; e->v = v; e->m = (int16_t)m; e->snd = -1;
+    e->flags = (uint8_t)((open ? F_OPEN : 0) | F_HASV);
+    return 0;
+}
+static EvList grow_done(Grow *g) { EvList l; l.ev = g->ev; l.n = g->n; return l; }
+static void grow_copy(Grow *g, const EvList *src)
+{
+    int i;
+    for (i = 0; i < src->n; i++) {
+        if (g->n >= g->cap) { int nc = g->cap ? g->cap * 2 : 32; Ev *ne = (Ev *)realloc(g->ev, sizeof(Ev) * (size_t)nc); if (!ne) return; g->ev = ne; g->cap = nc; }
+        g->ev[g->n++] = src->ev[i];
+    }
+}
+
+/* parseBar */
+static EvList parse_bar(const char *const spec[6])
+{
+    static const int kinds[6] = { K_KICK, K_SNARE, K_HAT, K_HAT, K_CRASH, K_TOM };
+    Grow g = { 0, 0, 0 };
+    int line, i;
+    for (line = 0; line < 6; line++) {
+        const char *p = spec[line];
+        if (!p) continue;
+        for (i = 0; i < 16 && p[i]; i++) {
+            char ch = p[i];
+            float v;
+            if (ch == '.') continue;
+            if (line == 5) { int t = ch - '0'; grow_add(&g, i, K_TOM, 0.8f, 0, t >= 1 && t <= 4 ? TOM_M[t] : 45); continue; }
+            v = ch == 'X' ? 1.0f : ch == 'x' ? 0.8f : ch == '-' ? 0.55f : ch == 'g' ? 0.3f : 0.8f;
+            grow_add(&g, i, kinds[line], v, line == 3, 0);
+        }
+    }
+    return grow_done(&g);
+}
+
+/* fillBar(base, type): the first half of a bar of groove, then a fill */
+static EvList fill_bar(const EvList *base, int type)
+{
+    Grow g = { 0, 0, 0 };
+    int i, s;
+    for (i = 0; i < base->n; i++) if (base->ev[i].s < 8 && base->ev[i].kind != K_CRASH) {
+        if (g.n >= g.cap) { int nc = g.cap ? g.cap * 2 : 32; Ev *ne = (Ev *)realloc(g.ev, sizeof(Ev) * (size_t)nc); if (!ne) break; g.ev = ne; g.cap = nc; }
+        g.ev[g.n++] = base->ev[i];
+    }
+    if (type == FL_ROLL) { grow_add(&g, 8, K_KICK, 0.9f, 0, 0); for (s = 8; s < 16; s++) grow_add(&g, s, K_SNARE, 0.35f + (s - 8) * 0.09f, 0, 0); }
+    else if (type == FL_TOMS) {
+        static const int n[8] = { 1, 1, 2, 2, 3, 3, 4, 4 };
+        grow_add(&g, 8, K_KICK, 0.9f, 0, 0); grow_add(&g, 12, K_KICK, 0.8f, 0, 0);
+        for (s = 0; s < 8; s++) grow_add(&g, 8 + s, K_TOM, 0.7f + s * 0.04f, 0, TOM_M[n[s]]);
+    } else if (type == FL_KICKSNARE) { for (s = 8; s < 16; s++) grow_add(&g, s, s % 2 ? K_SNARE : K_KICK, s % 2 ? 0.55f + (s - 8) * 0.06f : 0.85f, 0, 0); }
+    else if (type == FL_SNARE8) { grow_add(&g, 8, K_KICK, 0.9f, 0, 0); for (s = 8; s < 16; s += 2) grow_add(&g, s, K_SNARE, 0.55f + (s - 8) * 0.06f, 0, 0); grow_add(&g, 15, K_SNARE, 0.5f, 0, 0); }
+    else if (type == FL_STOP) { grow_add(&g, 8, K_KICK, 1, 0, 0); grow_add(&g, 8, K_CRASH, 0.9f, 0, 0); grow_add(&g, 14, K_SNARE, 0.4f, 0, 0); grow_add(&g, 15, K_SNARE, 0.7f, 0, 0); }
+    return grow_done(&g);
+}
+
+static void part_free(Part *p)
+{
+    int i;
+    for (i = 0; i < p->n; i++) free(p->bars[i].ev);
+    free(p->bars);
+    p->bars = NULL; p->n = 0;
+}
+static int part_alloc(Part *p, int n)
+{
+    p->bars = (EvList *)calloc((size_t)(n > 0 ? n : 1), sizeof(EvList));
+    p->n = n;
+    return p->bars ? 0 : -1;
+}
+
+/* partBars(part) for the song's style (introBars, endingBars) */
+static int build_parts(MdSong *s)
+{
+    const Style *S = &STYLES[s->dr_style];
+    EvList A[2], B[2];
+    int na = S->A[1][0] || S->A[1][1] ? 2 : 1, nb = S->B[1][0] || S->B[1][1] ? 2 : 1, b, k;
+    for (k = 0; k < na; k++) A[k] = parse_bar(S->A[k]);
+    for (k = 0; k < nb; k++) B[k] = parse_bar(S->B[k]);
+    for (k = 0; k < NPART; k++) if (!s->mine[k]) part_free(&s->parts[k]);
+    if (!s->mine[P_A]) { part_alloc(&s->parts[P_A], na); for (k = 0; k < na; k++) { Grow g = { 0, 0, 0 }; grow_copy(&g, &A[k]); s->parts[P_A].bars[k] = grow_done(&g); } }
+    if (!s->mine[P_B]) { part_alloc(&s->parts[P_B], nb); for (k = 0; k < nb; k++) { Grow g = { 0, 0, 0 }; grow_copy(&g, &B[k]); s->parts[P_B].bars[k] = grow_done(&g); } }
+    if (!s->mine[P_FA]) { part_alloc(&s->parts[P_FA], 1); s->parts[P_FA].bars[0] = fill_bar(&A[0], S->fill_a); }
+    if (!s->mine[P_FB]) { part_alloc(&s->parts[P_FB], 1); s->parts[P_FB].bars[0] = fill_bar(&B[0], S->fill_b); }
+    if (!s->mine[P_I]) {   /* introBars */
+        Part *p = &s->parts[P_I];
+        part_alloc(p, S->intro_n);
+        for (b = 0; b < S->intro_n; b++) {
+            int last = b == S->intro_n - 1;
+            Grow g = { 0, 0, 0 };
+            if (S->intro == IN_COUNT) {
+                if (last) { for (k = 0; k < 16; k += 4) grow_add(&g, k, K_HAT, 0.75f, 0, 0); grow_add(&g, 14, K_SNARE, 0.4f, 0, 0); grow_add(&g, 15, K_SNARE, 0.6f, 0, 0); }
+                else { grow_add(&g, 0, K_HAT, 0.75f, 0, 0); grow_add(&g, 8, K_HAT, 0.75f, 0, 0); }
+                p->bars[b] = grow_done(&g);
+            } else if (S->intro == IN_HITS) {
+                grow_add(&g, 0, K_KICK, 1, 0, 0); grow_add(&g, 0, K_CRASH, 0.9f, 0, 0);
+                if (last) { EvList base = grow_done(&g); p->bars[b] = fill_bar(&base, FL_TOMS); free(base.ev); }
+                else { grow_add(&g, 8, K_KICK, 0.9f, 0, 0); grow_add(&g, 8, K_CRASH, 0.7f, 0, 0); p->bars[b] = grow_done(&g); }
+            } else {   /* build: kick and hats first, then a roll in */
+                const EvList *a = &A[b % na];
+                if (last) p->bars[b] = fill_bar(a, FL_ROLL);
+                else { for (k = 0; k < a->n; k++) if (a->ev[k].kind != K_SNARE) grow_copy(&g, &(EvList){ &a->ev[k], 1 }); p->bars[b] = grow_done(&g); }
+            }
+        }
+    }
+    if (!s->mine[P_E]) {   /* endingBars */
+        Part *p = &s->parts[P_E];
+        int n = S->end == END_HIT ? 1 : S->end_n;
+        part_alloc(p, n);
+        for (b = 0; b < n - 1; b++) {
+            Grow g = { 0, 0, 0 };
+            if (S->end == END_BIG) {
+                static const int t[16] = { 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4 };
+                grow_add(&g, 0, K_CRASH, 0.9f, 0, 0); grow_add(&g, 0, K_KICK, 1, 0, 0);
+                for (k = 0; k < 16; k++) grow_add(&g, k, k % 4 == 0 ? K_KICK : K_TOM, 0.6f + k * 0.02f, 0, TOM_M[t[k]]);
+            } else { grow_copy(&g, &A[b % na]); grow_add(&g, 0, K_CRASH, 0.85f, 0, 0); }
+            p->bars[b] = grow_done(&g);
+        }
+        {
+            Grow g = { 0, 0, 0 };
+            grow_add(&g, 0, K_KICK, 1, 0, 0); grow_add(&g, 0, K_CRASH, 1, 0, 0); grow_add(&g, 0, K_SNARE, 0.9f, 0, 0);
+            p->bars[n - 1] = grow_done(&g);
+        }
+    }
+    for (k = 0; k < na; k++) free(A[k].ev);
+    for (k = 0; k < nb; k++) free(B[k].ev);
+    return 0;
+}
+
+/* ================================================================ loading */
+
+static float fnum(const MdJson *o, const char *k, float def) { return (float)md_json_num(md_json_get(o, k), def); }
+
+static int lane_index(const char *s) { int l = s ? md_layer_from_name(s) : -1; return l >= 0 && l < NLANE ? l : -1; }
+
+/* one note of a catch */
+static void load_event(const MdJson *j, int lane, Ev *e)
+{
+    const MdJson *ivs = md_json_get(j, "ivs"), *x;
+    const char *kind = md_json_str(md_json_get(j, "kind"));
+    int k = find_name(kind_names, K_NONE, kind);
+    memset(e, 0, sizeof *e);
+    e->kind = (uint8_t)(k < 0 ? K_NONE : k);
+    e->lane = (uint8_t)lane;
+    e->rel = (int16_t)md_json_num(md_json_get(j, "rel"), 0);
+    e->m = (int16_t)floor(md_json_num(md_json_get(j, "m"), 0) + 0.5);
+    e->d = fnum(j, "d", 1);
+    if (md_json_is(md_json_get(j, "v"), MDJ_NUM)) { e->v = fnum(j, "v", 0.8f); e->flags |= F_HASV; } else e->v = 0.8f;
+    e->lvl = fnum(j, "lvl", 0);
+    if (md_json_truthy(md_json_get(j, "open"))) e->flags |= F_OPEN;
+    if (md_json_truthy(md_json_get(j, "mute"))) e->flags |= F_MUTE;
+    if (md_json_truthy(md_json_get(j, "under"))) e->flags |= F_UNDER;
+    if (lane == MD_LAY_DRUMS || IS_DRUM(e->kind)) e->snd = (int8_t)kit_of(md_json_str(md_json_get(j, "kit")));
+    else if (e->kind == K_PAD) e->snd = (int8_t)pad_of(md_json_str(md_json_get(j, "inst")));
+    else if (e->kind == K_BASS) e->snd = (int8_t)bass_of(md_json_str(md_json_get(j, "style")));
+    else e->snd = (int8_t)inst_of(md_json_str(md_json_get(j, "inst")));
+    if (ivs && ivs->type == MDJ_ARR) {
+        for (x = ivs->child; x && e->nivs < MAXIVS; x = x->next) e->ivs[e->nivs++] = (int8_t)md_json_num(x, 0);
+    } else { e->ivs[0] = 0; e->nivs = 1; }   /* e.ivs || [0] */
+}
+
+static int cmp_rel(const void *a, const void *b)
+{
+    const Ev *x = (const Ev *)a, *y = (const Ev *)b;
+    return x->rel != y->rel ? x->rel - y->rel : (x->s - y->s);   /* s holds the original order here */
+}
+static void sort_events(EvList *l)
+{
+    int i;
+    for (i = 0; i < l->n; i++) l->ev[i].s = (int16_t)i;
+    qsort(l->ev, (size_t)l->n, sizeof(Ev), cmp_rel);   /* stable: ties keep their order through s */
+    for (i = 0; i < l->n; i++) l->ev[i].s = 0;
+}
+
+static void make_turn(Clip *c);
+
+static int load_clip(const MdJson *j, Clip *c)
+{
+    const MdJson *layers = md_json_get(j, "layers"), *keep = md_json_get(j, "keep"), *l;
+    int total;
+    memset(c, 0, sizeof *c);
+    {
+        const char *id = md_json_str(md_json_get(j, "id"));
+        char buf[32];
+        if (!id) { snprintf(buf, sizeof buf, "%.0f", md_json_num(md_json_get(j, "id"), 0)); id = buf; }
+        c->id = (char *)malloc(strlen(id) + 1);
+        if (!c->id) return -1;
+        strcpy(c->id, id);
+    }
+    c->key = (int)md_json_num(md_json_get(j, "key"), 0);
+    c->bars = (int)md_json_num(md_json_get(j, "bars"), 1);
+    if (c->bars < 1) c->bars = 1;
+    total = c->bars * 16;   /* loopOf(c) */
+    c->len = (int)md_json_num(md_json_get(j, "loopLen"), 0);
+    if (!md_json_truthy(md_json_get(j, "loopLen"))) c->len = total;
+    if (c->len < 1) c->len = 1;
+    if (c->len > total) c->len = total;
+    c->st0 = (int)md_json_num(md_json_get(j, "loopStart"), 0);
+    if (c->st0 < 0) c->st0 = 0;
+    if (c->st0 > total - c->len) c->st0 = total - c->len;
+    for (l = layers ? layers->child : NULL; l; l = l->next) {
+        int lane = lane_index(l->key), i;
+        const MdJson *x;
+        if (lane < 0 || l->type != MDJ_ARR || c->has[lane]) continue;
+        c->has[lane] = 1; c->order[c->norder++] = lane;
+        if (md_json_truthy(md_json_get(keep, l->key))) c->keep |= 1u << lane;
+        c->lane[lane].ev = (Ev *)calloc(l->len ? l->len : 1, sizeof(Ev));
+        if (!c->lane[lane].ev) return -1;
+        for (x = l->child, i = 0; x; x = x->next, i++) load_event(x, lane, &c->lane[lane].ev[i]);
+        c->lane[lane].n = i;
+        sort_events(&c->lane[lane]);
+    }
+    make_turn(c);
+    return 0;
+}
+
+static void clip_free(Clip *c)
+{
+    int k;
+    free(c->id);
+    for (k = 0; k < NLANE; k++) { free(c->lane[k].ev); free(c->turn[k].ev); }
+}
+
+static int clip_find(const MdSong *s, int from, int n, const char *id)
+{
+    int i;
+    if (!id) return -1;
+    for (i = from; i < from + n; i++) if (!strcmp(s->clips[i].id, id)) return i;
+    return -1;
+}
+static const char *json_id(const MdJson *j, char *buf, size_t n)
+{
+    const char *id = md_json_str(j);
+    if (!id && md_json_is(j, MDJ_NUM)) { snprintf(buf, n, "%.0f", j->num); id = buf; }
+    return id;
+}
+
+static void load_fx(const MdJson *j, MdPadFx *f)
+{
+    md_pad_fx_default(f);   /* Object.assign(padFxDefault(), p.fx) */
+    f->vol = fnum(j, "vol", f->vol); f->low = fnum(j, "low", 0); f->mid = fnum(j, "mid", 0); f->high = fnum(j, "high", 0);
+    f->tone = fnum(j, "tone", 1); f->res = fnum(j, "res", 0); f->drive = fnum(j, "drive", 0);
+    f->reverb = fnum(j, "reverb", 0); f->delay = fnum(j, "delay", 0); f->pan = fnum(j, "pan", 0);
+}
+static void load_snd(const MdJson *j, Snd *d)
+{
+    d->kit = kit_of(md_json_str(md_json_get(j, "drums")));
+    d->pad = pad_of(md_json_str(md_json_get(j, "pad")));
+    d->bass = bass_of(md_json_str(md_json_get(j, "bass")));
+    d->mel = inst_of(md_json_str(md_json_get(j, "mel")));
+}
+
+static int part_index(const char *p)
+{
+    static const char *names[] = { "I", "A", "B", "FA", "FB", "E", "none" };
+    int i = find_name(names, 7, p);
+    return i;
+}
+
+/* the stored settings (st in js/00-core.js; only names st already has are read back, as the web app does) */
+static void load_settings(MdSong *s, const MdJson *st)
+{
+    static const char *mixk[NLANE] = { "drums", "bass", "pad", "arp", "guitar", "lead", "rise", "acoustic" };
+    const MdJson *fx = md_json_get(st, "fx"), *mix = md_json_get(st, "mix"), *feel = md_json_get(st, "feel"), *x;
+    static const char *grooves[] = { "straight", "laid", "push", "swung", "shuffle" };
+    int i;
+    md_default_settings(&s->set);
+    s->key = 8; s->bpm = 118; s->brain = 1; s->groove = 1; s->swing = 0.12f; s->human = 0.6f; s->launch = 0;
+    if (md_json_is(x = md_json_get(st, "key"), MDJ_NUM)) s->key = (int)x->num;
+    if (md_json_is(x = md_json_get(st, "bpm"), MDJ_NUM) && x->num > 20) s->bpm = (float)x->num;
+    if ((x = md_json_get(st, "brain")) && (x->type == MDJ_TRUE || x->type == MDJ_FALSE)) s->brain = x->type == MDJ_TRUE;
+    if ((x = md_json_get(st, "gate")) && (x->type == MDJ_TRUE || x->type == MDJ_FALSE)) s->set.gate = x->type == MDJ_TRUE;
+    if (md_json_is(fx, MDJ_OBJ)) {
+        s->set.reverb = fnum(fx, "reverb", s->set.reverb); s->set.delay = fnum(fx, "delay", s->set.delay);
+        s->set.feedback = fnum(fx, "feedback", s->set.feedback); s->set.drive = fnum(fx, "drive", s->set.drive);
+        s->set.sidechain = fnum(fx, "sidechain", s->set.sidechain); s->set.width = fnum(fx, "width", s->set.width);
+        s->set.warmth = fnum(fx, "warmth", s->set.warmth);
+    }
+    if (md_json_is(mix, MDJ_OBJ)) for (i = 0; i < NLANE; i++) s->set.mix[i] = fnum(mix, mixk[i], s->set.mix[i]);
+    if (md_json_is(feel, MDJ_OBJ)) {
+        int g = find_name(grooves, 5, md_json_str(md_json_get(feel, "groove")));
+        if (md_json_get(feel, "groove")) s->groove = g;   /* an unknown groove plays straight */
+        s->swing = fnum(feel, "swing", s->swing); s->human = fnum(feel, "human", s->human);
+    }
+    {
+        const char *q = md_json_str(md_json_get(st, "launchQ"));
+        if (q) s->launch = !strcmp(q, "bar") ? 1 : !strcmp(q, "now") ? 2 : 0;
+    }
+    if ((i = pad_of(md_json_str(md_json_get(st, "padInst")))) >= 0) s->set.pad_inst = (MdPadInst)i;
+    if ((i = bass_of(md_json_str(md_json_get(st, "bassInst")))) >= 0) s->set.bass_inst = (MdBassInst)i;
+    if ((i = kit_of(md_json_str(md_json_get(st, "drumKit")))) >= 0) s->set.kit = (MdKit)i;
+    s->set.bpm = s->bpm;
+    s->set.filter = 0.5f;   /* state.filter: the game moves it; it rests at 0.5 */
+}
+
+/* a value from data, which the backup holds as JSON text */
+static MdJson *inner(const MdJson *data, const char *key, char *err, size_t errlen)
+{
+    const char *t = md_json_str(md_json_get(data, key));
+    if (!t) return NULL;
+    return md_json_parse(t, strlen(t), err, errlen);
+}
+
+static int fx_equal(const Entry *a, const Entry *b)
+{
+    if (a->has_fx != b->has_fx || a->has_snd != b->has_snd) return 0;
+    if (a->has_fx && memcmp(&a->fx, &b->fx, sizeof a->fx)) return 0;
+    if (a->has_snd && memcmp(&a->snd, &b->snd, sizeof a->snd)) return 0;
+    return 1;
+}
+
+static int load_section(MdSong *s, Section *sec, const MdJson *j, int *nclips_total)
+{
+    const MdJson *bars = md_json_get(j, "bars"), *clips = md_json_get(j, "clips"), *b, *x, *c;
+    int bi;
+    char buf[32];
+    /* its own copies of the catches it uses */
+    sec->clip0 = *nclips_total; sec->nclips = 0;
+    for (c = clips ? clips->child : NULL; c; c = c->next) {
+        if (c->type != MDJ_OBJ) continue;
+        if (load_clip(c, &s->clips[*nclips_total])) return -1;
+        (*nclips_total)++; sec->nclips++;
+    }
+    sec->nbars = bars && bars->type == MDJ_ARR ? (int)bars->len : 0;
+    sec->bars = (Bar *)calloc((size_t)(sec->nbars ? sec->nbars : 1), sizeof(Bar));
+    if (!sec->bars) return -1;
+    for (b = bars ? bars->child : NULL, bi = 0; b; b = b->next, bi++) {
+        Bar *bar = &sec->bars[bi];
+        int xi;
+        bar->x = (Entry *)calloc(b->len ? b->len : 1, sizeof(Entry));
+        if (!bar->x) return -1;
+        for (x = b->child, xi = 0; x; x = x->next) {
+            Entry *e = &bar->x[xi];
+            const MdJson *fx = md_json_get(x, "fx"), *snd = md_json_get(x, "snd");
+            if (x->type != MDJ_OBJ) continue;
+            xi++;
+            if (md_json_truthy(md_json_get(x, "dm"))) {   /* the drum machine, as played */
+                const MdJson *ev = md_json_get(x, "ev"), *h;
+                int st = find_name(style_keys, NSTYLE, md_json_str(md_json_get(x, "style"))), i = 0;
+                e->dm = 1; e->clip = -1;
+                e->style_shuffle_x1000 = st >= 0 ? (int)(STYLES[st].shuffle * 1000 + 0.5f) : 0;
+                e->kit = kit_of(md_json_str(md_json_get(x, "kit")));
+                e->ev.ev = (Ev *)calloc(ev && ev->len ? ev->len : 1, sizeof(Ev));
+                if (!e->ev.ev) return -1;
+                for (h = ev ? ev->child : NULL; h; h = h->next) {
+                    Ev *d = &e->ev.ev[i++];
+                    load_event(h, MD_LAY_DRUMS, d);
+                    d->s = (int16_t)md_json_num(md_json_get(h, "s"), 0);
+                }
+                e->ev.n = i;
+                continue;
+            }
+            {
+                const char *id = json_id(md_json_get(x, "clipId"), buf, sizeof buf);
+                e->clip = clip_find(s, sec->clip0, sec->nclips, id);
+                e->clip_global = clip_find(s, 0, s->nglobal, id);
+                if (e->clip < 0) e->clip = e->clip_global;
+            }
+            e->lane = lane_index(md_json_str(md_json_get(x, "lane")));
+            e->off = (int)md_json_num(md_json_get(x, "off"), 0);
+            e->turn = md_json_truthy(md_json_get(x, "turn"));
+            e->pad = md_json_is(md_json_get(x, "pad"), MDJ_NUM) ? (int)md_json_get(x, "pad")->num : -1;
+            e->has_fx_key = fx != NULL;
+            e->owner = -1;
+            if (md_json_is(fx, MDJ_OBJ)) { e->has_fx = 1; load_fx(fx, &e->fx); }
+            if (md_json_is(snd, MDJ_OBJ)) { e->has_snd = 1; load_snd(snd, &e->snd); }
+        }
+        bar->n = xi;
+    }
+    return 0;
+}
+
+/* snapKey: entries with the same settings share one channel strip */
+static void assign_snaps(MdSong *s)
+{
+    int a, b, x, a2, b2, x2;
+    for (a = 0; a < s->nsec; a++) for (b = 0; b < s->sec[a].nbars; b++) for (x = 0; x < s->sec[a].bars[b].n; x++) {
+        Entry *e = &s->sec[a].bars[b].x[x];
+        if (e->dm || !e->has_fx_key || (!e->has_fx && !e->has_snd) || e->owner >= 0) continue;
+        e->owner = NPAD + s->nsnaps++;
+        for (a2 = a; a2 < s->nsec; a2++) for (b2 = 0; b2 < s->sec[a2].nbars; b2++) for (x2 = 0; x2 < s->sec[a2].bars[b2].n; x2++) {
+            Entry *f = &s->sec[a2].bars[b2].x[x2];
+            if (!f->dm && f->has_fx_key && f->owner < 0 && fx_equal(e, f)) f->owner = e->owner;
+        }
+    }
+}
+
+MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
+{
+    MdJson *root = NULL, *st = NULL, *clips = NULL, *pads = NULL, *song = NULL;
+    const MdJson *data, *x;
+    MdSong *s = NULL;
+    int total = 0, i;
+    char buf[32];
+    if (err && errlen) err[0] = 0;
+    root = md_json_parse(text, len, err, errlen);
+    if (!root) goto fail;
+    data = md_json_get(root, "data");
+    if (!md_json_str(md_json_get(root, "app")) || strcmp(md_json_str(md_json_get(root, "app")), "music-director") || !md_json_is(data, MDJ_OBJ)) {
+        if (err && errlen) snprintf(err, errlen, "That file isn't a Music Director backup");
+        goto fail;
+    }
+    if (md_json_num(md_json_get(root, "format"), 1) > 1) {
+        if (err && errlen) snprintf(err, errlen, "That backup was made by a newer version of the web app");
+        goto fail;
+    }
+    st = inner(data, "music-director", NULL, 0);
+    clips = inner(data, "music-director-clips", NULL, 0);
+    pads = inner(data, "music-director-pads", NULL, 0);
+    song = inner(data, "music-director-song2", NULL, 0);
+    s = (MdSong *)calloc(1, sizeof(MdSong));
+    if (!s) goto fail;
+    load_settings(s, st);
+
+    /* room for every catch: the shelf's and every section's own copies */
+    {
+        size_t n = clips && clips->type == MDJ_ARR ? clips->len : 0;
+        const MdJson *secs = md_json_get(song, "sections"), *k;
+        for (k = secs ? secs->child : NULL; k; k = k->next) { const MdJson *c = md_json_get(k, "clips"); if (c) n += c->len; }
+        s->clips = (Clip *)calloc(n ? n : 1, sizeof(Clip));
+        if (!s->clips) goto fail;
+    }
+    if (clips && clips->type == MDJ_ARR) for (x = clips->child; x; x = x->next) {
+        if (x->type != MDJ_OBJ) continue;
+        if (load_clip(x, &s->clips[total])) goto fail;
+        total++;
+    }
+    s->nglobal = total;
+
+    /* pads */
+    for (i = 0; i < NPAD; i++) s->pads[i].clip = -1;
+    if (pads && pads->type == MDJ_ARR) for (x = pads->child, i = 0; x && i < NPAD; x = x->next, i++) {
+        PadDef *p = &s->pads[i];
+        const MdJson *t = md_json_get(x, "turn");
+        if (x->type != MDJ_OBJ) continue;
+        p->clip = clip_find(s, 0, s->nglobal, json_id(md_json_get(x, "clipId"), buf, sizeof buf));
+        p->lane = lane_index(md_json_str(md_json_get(x, "lane")));
+        if (md_json_is(md_json_get(x, "fx"), MDJ_OBJ)) { p->has_fx = 1; load_fx(md_json_get(x, "fx"), &p->fx); }
+        if (md_json_is(md_json_get(x, "snd"), MDJ_OBJ)) { p->has_snd = 1; load_snd(md_json_get(x, "snd"), &p->snd); }
+        p->turn = t && t->type == MDJ_TRUE ? TURN_END : md_json_str(t) && !strcmp(md_json_str(t), "end") ? TURN_END :
+                  md_json_str(t) && !strcmp(md_json_str(t), "every") ? TURN_EVERY : TURN_OFF;
+    }
+
+    /* sections and the song line */
+    {
+        const MdJson *secs = md_json_get(song, "sections"), *order = md_json_get(song, "order"), *k;
+        char names[MAXSEC + 1] = { 0 };
+        int n = 0, a;
+        for (k = secs ? secs->child : NULL; k && n < MAXSEC; k = k->next) if (k->key && k->key[0] && !k->key[1] && k->type == MDJ_OBJ) names[n++] = k->key[0];
+        for (a = 0; a < n; a++) { int b; for (b = a + 1; b < n; b++) if (names[b] < names[a]) { char t = names[a]; names[a] = names[b]; names[b] = t; } }   /* secNames(): sorted */
+        for (a = 0; a < n; a++) {
+            char key[2] = { names[a], 0 };
+            s->sec[a].name = names[a];
+            if (load_section(s, &s->sec[a], md_json_get(secs, key), &total)) goto fail;
+        }
+        s->nsec = n;
+        s->nclips = total;
+        for (k = order ? order->child : NULL; k && s->norder < 64; k = k->next) {
+            const char *o = md_json_str(k);
+            if (o && o[0] && !o[1]) s->order[s->norder++] = o[0];
+        }
+        s->order[s->norder] = 0;
+    }
+    assign_snaps(s);
+
+    /* the drum arrangement (SONG.drums) */
+    {
+        const MdJson *dr = md_json_get(song, "drums"), *sp, *ed, *mine, *k;
+        const char *own;
+        int st_i;
+        s->dr_on = 1; s->dr_intro = 1; s->dr_fills = 1; s->dr_end = 1; s->dr_phrase = 0; s->dr_own = OWN_KEEP; s->dr_kit = -1;
+        for (i = 0; i < MAXSEC; i++) s->sec_part[i] = -1;
+        if (md_json_is(dr, MDJ_OBJ)) {
+            if (md_json_get(dr, "on")) s->dr_on = md_json_truthy(md_json_get(dr, "on"));
+            if (md_json_get(dr, "intro")) s->dr_intro = md_json_truthy(md_json_get(dr, "intro"));
+            if (md_json_get(dr, "fills")) s->dr_fills = md_json_truthy(md_json_get(dr, "fills"));
+            if (md_json_get(dr, "end")) s->dr_end = md_json_truthy(md_json_get(dr, "end"));
+            if (md_json_get(dr, "phrase")) s->dr_phrase = md_json_truthy(md_json_get(dr, "phrase"));
+            own = md_json_str(md_json_get(dr, "own"));
+            if (own) s->dr_own = !strcmp(own, "arr") ? OWN_ARR : !strcmp(own, "both") ? OWN_BOTH : OWN_KEEP;
+            st_i = find_name(style_keys, NSTYLE, md_json_str(md_json_get(dr, "style")));
+            s->dr_style = st_i >= 0 ? st_i : 0;
+            s->dr_kit = kit_of(md_json_str(md_json_get(dr, "kit")));
+            sp = md_json_get(dr, "secPart");
+            for (k = sp ? sp->child : NULL; k; k = k->next) {
+                int a, p = part_index(md_json_str(k));
+                for (a = 0; a < s->nsec; a++) if (k->key && s->sec[a].name == k->key[0] && !k->key[1] && p >= 0) s->sec_part[a] = p;
+            }
+            ed = md_json_get(dr, "edits");
+            if (ed && ed->len) {
+                s->edits = (Edit *)calloc(ed->len, sizeof(Edit));
+                if (!s->edits) goto fail;
+                for (k = ed->child; k; k = k->next) {
+                    int chip, bar, p = part_index(md_json_str(k));
+                    if (p < 0 || !k->key || sscanf(k->key, "%d:%d", &chip, &bar) != 2) continue;
+                    s->edits[s->nedits].chip = chip; s->edits[s->nedits].bar = bar; s->edits[s->nedits].part = p; s->nedits++;
+                }
+            }
+            mine = md_json_get(dr, "mine");
+            for (k = mine ? mine->child : NULL; k; k = k->next) {   /* mineBars: drums from a catch stand in for a part */
+                int p = part_index(k->key), len = (int)md_json_num(md_json_get(k, "len"), 16), nb, b;
+                const MdJson *ev = md_json_get(k, "ev"), *h;
+                Grow *g;
+                if (p < 0 || p >= NPART) continue;
+                nb = len > 0 ? (len + 15) / 16 : 1;
+                if (nb < 1) nb = 1;
+                if (part_alloc(&s->parts[p], nb)) goto fail;
+                g = (Grow *)calloc((size_t)nb, sizeof(Grow));
+                if (!g) goto fail;
+                for (h = ev ? ev->child : NULL; h; h = h->next) {
+                    Ev e;
+                    load_event(h, MD_LAY_DRUMS, &e);
+                    b = e.rel / 16;
+                    if (e.rel < 0 || b >= nb) continue;
+                    if (grow_add(&g[b], e.rel % 16, e.kind, e.v, e.flags & F_OPEN, e.m) == 0) g[b].ev[g[b].n - 1].flags = e.flags;
+                }
+                for (b = 0; b < nb; b++) s->parts[p].bars[b] = grow_done(&g[b]);
+                free(g);
+                s->mine[p] = 1;
+            }
+        }
+        build_parts(s);
+    }
+
+    md_json_free(root); md_json_free(st); md_json_free(clips); md_json_free(pads); md_json_free(song);
+    return s;
+fail:
+    if (err && errlen && !err[0]) snprintf(err, errlen, "Couldn't read the backup (out of memory?)");
+    md_json_free(root); md_json_free(st); md_json_free(clips); md_json_free(pads); md_json_free(song);
+    md_song_free(s);
+    return NULL;
+}
+
+void md_song_free(MdSong *s)
+{
+    int i, b, x;
+    if (!s) return;
+    for (i = 0; i < s->nclips; i++) clip_free(&s->clips[i]);
+    free(s->clips);
+    for (i = 0; i < s->nsec; i++) {
+        for (b = 0; b < s->sec[i].nbars; b++) {
+            for (x = 0; x < s->sec[i].bars[b].n; x++) free(s->sec[i].bars[b].x[x].ev.ev);
+            free(s->sec[i].bars[b].x);
+        }
+        free(s->sec[i].bars);
+    }
+    for (i = 0; i < NPART; i++) part_free(&s->parts[i]);
+    free(s->edits);
+    free(s);
+}
+
+void md_song_settings(const MdSong *s, MdSettings *out) { *out = s->set; }
+void md_song_set_human(MdSong *s, float human) { s->human = human; }
+
+static int sec_index(const MdSong *s, char name)
+{
+    int i;
+    for (i = 0; i < s->nsec; i++) if (s->sec[i].name == name) return i;
+    return -1;
+}
+
+/* ================================================================ the turnaround (makeTurn in js/30-turnaround.js) */
+
+static int near_pc(int pc, float around)
+{
+    int m = (int)floorf(around / 12.0f + 0.5f) * 12 + pc;   /* Math.round */
+    while (m - around > 6) m -= 12;
+    while (around - m > 6) m += 12;
+    return m;
+}
+
+static void make_turn(Clip *c)
+{
+    int t0 = c->st0 + c->len - 16, k, i, home_pc;
+#define IN_LOOP(e) ((e)->rel >= c->st0 && (e)->rel < c->st0 + c->len)
+    {   /* where "home" is: the bass's first note, or the key the loop was caught in */
+        const Ev *first = NULL;
+        const EvList *b = &c->lane[MD_LAY_BASS];
+        for (i = 0; i < b->n; i++) if (b->ev[i].kind == K_BASS && IN_LOOP(&b->ev[i])) { first = &b->ev[i]; break; }
+        home_pc = (((first ? first->m : c->key) % 12) + 12) % 12;
+    }
+    for (k = 0; k < c->norder; k++) {
+        int lane = c->order[k], n = 0, cnt[K_NONE + 1] = { 0 }, kind = -1, firsti = -1, kinds_seen[K_NONE + 1], nseen = 0;
+        const EvList *L = &c->lane[lane];
+        float v = 0, mid = 0;
+        Grow g = { 0, 0, 0 };
+        const Ev *first = NULL, *tpl = NULL;
+        for (i = 0; i < L->n; i++) if (IN_LOOP(&L->ev[i])) { n++; v += (L->ev[i].flags & F_HASV) ? L->ev[i].v : 0.8f; }
+        if (!n) continue;
+        v /= n; if (v > 1) v = 1; if (!(v != 0)) v = 0.8f;
+        if (lane == MD_LAY_DRUMS) {   /* the groove's first bar as the base, then a fill (toms if the loop uses toms) */
+            Grow f0 = { 0, 0, 0 };
+            int toms = 0, kit = -1;
+            EvList base, fill;
+            for (i = 0; i < L->n; i++) if (IN_LOOP(&L->ev[i])) {
+                if (L->ev[i].kind == K_TOM) toms = 1;
+                if (kit < 0 && L->ev[i].snd >= 0) kit = L->ev[i].snd;
+                if (L->ev[i].rel < c->st0 + 16) { Ev e = L->ev[i]; e.s = (int16_t)(e.rel - c->st0); grow_copy(&f0, &(EvList){ &e, 1 }); }
+            }
+            base = grow_done(&f0);
+            fill = fill_bar(&base, toms ? FL_TOMS : FL_ROLL);
+            for (i = 0; i < fill.n; i++) { fill.ev[i].rel = (int16_t)(t0 + fill.ev[i].s); if (kit >= 0 && fill.ev[i].snd < 0) fill.ev[i].snd = (int8_t)kit; fill.ev[i].lane = MD_LAY_DRUMS; }
+            free(base.ev);
+            c->turn[lane] = fill;
+            sort_events(&c->turn[lane]);
+            continue;
+        }
+        /* the kind of note it plays most (the first seen wins a tie, as Array.sort keeps order) */
+        for (i = 0; i < L->n; i++) if (IN_LOOP(&L->ev[i])) { int kk = L->ev[i].kind; if (!cnt[kk]++) kinds_seen[nseen++] = kk; }
+        (void)kinds_seen;
+        for (i = 0; i < nseen; i++) if (kind < 0 || cnt[kinds_seen[i]] > cnt[kind]) kind = kinds_seen[i];
+        {   /* its first note in time (the events are sorted by rel already) and its average pitch */
+            int m = 0;
+            for (i = 0; i < L->n; i++) if (IN_LOOP(&L->ev[i]) && L->ev[i].kind == kind) {
+                if (firsti < 0) firsti = i;
+                mid += L->ev[i].m; m++;
+            }
+            mid /= m > 0 ? m : 1;
+        }
+        first = tpl = &L->ev[firsti];
+#define PUT(S, M, D) do { Ev e_ = *tpl; e_.rel = (int16_t)(t0 + (S)); e_.v = v; e_.flags |= F_HASV; e_.m = (int16_t)(M); e_.d = (D); grow_copy(&g, &(EvList){ &e_, 1 }); } while (0)
+        if (kind == K_BASS) {
+            static const int w[4][2] = { { 0, -5 }, { 4, -3 }, { 8, -2 }, { 12, -1 } };
+            for (i = 0; i < 4; i++) PUT(w[i][0], first->m + w[i][1], 3.6f);
+        } else if (kind == K_PAD) {
+            int V = near_pc((home_pc + 7) % 12, mid);
+            PUT(0, V, 15.5f); PUT(0, V + 4, 15.5f); PUT(0, V + 7, 15.5f);
+        } else if (kind == K_STRUM) {
+            int V = near_pc((home_pc + 7) % 12, mid);
+            static const int8_t iv[4] = { 0, 4, 7, 12 };
+            PUT(0, V, 6.0f); memcpy(g.ev[g.n - 1].ivs, iv, 4); g.ev[g.n - 1].nivs = 4;
+            PUT(8, V, 6.0f); memcpy(g.ev[g.n - 1].ivs, iv, 4); g.ev[g.n - 1].nivs = 4; g.ev[g.n - 1].v = v * 0.85f;
+        } else if (kind == K_PC) {
+            int V = near_pc((home_pc + 7) % 12, mid);
+            static const int hits[6][3] = { { 0, 4, 0 }, { 4, 1, 1 }, { 6, 1, 1 }, { 8, 4, 0 }, { 12, 1, 1 }, { 14, 2, 0 } };
+            for (i = 0; i < 6; i++) {
+                PUT(hits[i][0], V, (float)hits[i][1]);
+                g.ev[g.n - 1].flags = (uint8_t)((g.ev[g.n - 1].flags & ~F_MUTE) | (hits[i][2] ? F_MUTE : 0));
+                g.ev[g.n - 1].v = v * (hits[i][2] ? 0.8f : 1.0f);
+            }
+        } else if (kind == K_ARP) {
+            int V = near_pc((home_pc + 7) % 12, mid), s;
+            static const int seq[8] = { 0, 4, 7, 10, 12, 10, 7, 4 };
+            for (s = 0; s < 16; s += 2) PUT(s, V + seq[(s / 2) % 8], 1.6f);
+        } else {   /* melody: fall through the V7 to a half-step under the loop's first note */
+            static const float w[4][3] = { { 0, 7, 3.6f }, { 4, 5, 3.6f }, { 8, 2, 3.6f }, { 12, -1, 3.8f } };
+            for (i = 0; i < 4; i++) PUT((int)w[i][0], first->m + (int)w[i][1], w[i][2]);
+        }
+#undef PUT
+        c->turn[lane] = grow_done(&g);
+        sort_events(&c->turn[lane]);
+    }
+#undef IN_LOOP
+}
+
+/* ================================================================ the player */
+
+typedef struct { int sec, bar, chip, dr, part, i, crash; } Item;   /* a bar of songList with its drum plan (drumPlan) */
+typedef struct { int playing, queued, at, start; } PadState;          /* queued: 0, 1 on, 2 off */
+
+struct MdPlayer {
+    MdEngine *e;
+    const MdSong *s;
+    uint32_t rng;
+    int running; double next_time; int step, bar;
+    /* SP */
+    int sp_on, sp_loop, sp_start, sp_idx, sp_what;   /* what: 0 song, 1 section */
+    Item *list; int nlist, cap;
+    PadState pads[NPAD];
+};
+
+static float prand(MdPlayer *p)
+{
+    uint32_t x = p->rng ? p->rng : 0x9E3779B9u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    p->rng = x;
+    return (x >> 8) * (1.0f / 16777216.0f);
+}
+
+static int abs_step(const MdPlayer *p) { return p->bar * 16 + (p->step % 16); }
+static double step_len(const MdPlayer *p) { return 60.0 / p->s->bpm / 4; }
+
+/* humanT: where a player sits against the beat (GROOVES and JITTER in js/03-brain.js) */
+enum { FL_KICK_, FL_SNARE_, FL_HAT_, FL_CRASH_, FL_TOM_, FL_BASS_, FL_PAD_, FL_ARP_, FL_GUITAR_, FL_LEAD_, FL_RISE_, FL_ACOUSTIC_, FL_N };
+static int feel_lane(int lane, int kind)
+{
+    static const int by_lane[NLANE] = { -1, FL_BASS_, FL_PAD_, FL_ARP_, FL_GUITAR_, FL_LEAD_, FL_RISE_, FL_ACOUSTIC_ };
+    if (lane == MD_LAY_DRUMS) return kind == K_KICK ? FL_KICK_ : kind == K_SNARE ? FL_SNARE_ : kind == K_HAT ? FL_HAT_ : kind == K_CRASH ? FL_CRASH_ : kind == K_TOM ? FL_TOM_ : -1;
+    return by_lane[lane];
+}
+static double human_t(MdPlayer *p, double t, int fl, int s)
+{
+    static const float bias[5][FL_N] = {
+        /* kick snare hat crash tom bass pad arp guitar lead rise acoustic */
+        { 0 },                                                   /* straight */
+        { 0, 9, 5, 0, 0, 3, 0, 4, 6, 14, 18, 8 },                /* laid */
+        { -2, 0, -6, 0, 0, 0, 0, -5, -3, -9, -6, 0 },            /* push */
+        { 0, 5, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0 },                  /* swung */
+        { 0, 4, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0 },                  /* shuffle */
+    };
+    static const float jitter[FL_N] = { 3, 5, 6, 4, 6, 4, 15, 5, 7, 12, 14, 9 };
+    const MdSong *S = p->s;
+    double off = 0, now = md_time(p->e) + 0.002;
+    int g = S->groove >= 0 ? S->groove : 0;
+    if (!S->brain) return t;
+    if (s % 2 == 1) off += step_len(p) * S->swing / 3;
+    if (fl >= 0) off += bias[g][fl] / 1000.0;
+    off += (prand(p) * 2 - 1) * (fl >= 0 ? jitter[fl] : 6) / 1000.0 * S->human * 1.5;
+    return t + off > now ? t + off : now;
+}
+
+/* playClipEvent: one note, with the pad's own sounds (padSound) if it has them */
+static void play_event(MdPlayer *p, const Ev *e, double t, int shift, const Snd *ov, int kit_override)
+{
+    MdEngine *E = p->e;
+    double d = e->d * step_len(p);
+    int m = e->m + shift;
+    MdSettings keep = E->st;
+    if (e->lane == MD_LAY_DRUMS || IS_DRUM(e->kind)) {
+        int k = ov && ov->kit >= 0 ? ov->kit : e->snd >= 0 ? e->snd : kit_override;
+        if (k >= 0) E->st.kit = (MdKit)k;
+    } else if (e->kind == K_PAD) {
+        int k = ov && ov->pad >= 0 ? ov->pad : e->snd;
+        if (k >= 0) E->st.pad_inst = (MdPadInst)k;
+    } else if (e->kind == K_BASS) {
+        int k = ov && ov->bass >= 0 ? ov->bass : e->snd;
+        if (k >= 0) E->st.bass_inst = (MdBassInst)k;
+    }
+    switch (e->kind) {
+    case K_KICK: md_kick(E, t, e->v); break;
+    case K_SNARE: md_snare(E, t, e->v); break;
+    case K_HAT: md_hat(E, t, e->v, e->flags & F_OPEN); break;
+    case K_CRASH: md_crash(E, t, e->v); break;
+    case K_TOM: md_tom(E, t, e->m, e->v); break;
+    case K_BASS: md_bass_note(E, t, m, d, e->v); break;
+    case K_PAD: md_pad_note(E, t, m, d, e->v); break;
+    case K_ARP: {   /* a gain of e.v into the arp layer; INST[ov || e.inst] (square if it isn't one) at 0.8 */
+        int in = ov && ov->mel != -1 ? ov->mel : e->snd;
+        md_note_dry(E, e->v, 0);
+        md_inst(E, (MdInst)(in >= 0 ? in : MD_INST_SQUARE), MD_LAY_ARP, t, m, d, 0.8f);
+        md_note_dry(E, 1, 0);
+        break;
+    }
+    case K_STRUM: {
+        int in = ov && ov->mel >= 0 ? ov->mel : e->snd >= 0 ? e->snd : MD_INST_NYLON, iv[MAXIVS], k;
+        for (k = 0; k < e->nivs; k++) iv[k] = e->ivs[k];
+        md_strum(E, t, m, iv, e->nivs, d, e->v, (MdInst)in, MD_LAY_GUITAR);
+        break;
+    }
+    case K_PC: md_power_chord(E, t, m, d, e->v, e->flags & F_MUTE); break;   /* a sampled guitar tone (e.tone) plays as the synth one */
+    case K_PLUCK: {
+        int in = ov && ov->mel != -1 ? ov->mel : e->snd;
+        md_inst(E, (MdInst)(in >= 0 ? in : MD_INST_PLUCK), MD_LAY_ACOUSTIC, t, m, d, e->v);
+        break;
+    }
+    case K_MEL: {   /* a gain of e.v (through a low-pass when played under) into lead or rise */
+        int in = ov && ov->mel >= 0 ? ov->mel : e->snd >= 0 ? e->snd : MD_INST_SYNTH;
+        md_note_dry(E, e->v, (e->flags & F_UNDER) ? 900.0f + 3000.0f * (e->lvl != 0 ? e->lvl : 0.3f) : 0.0f);
+        md_inst(E, (MdInst)in, e->lane == MD_LAY_LEAD ? MD_LAY_LEAD : MD_LAY_RISE, t, m, d, 0.9f);
+        md_note_dry(E, 1, 0);
+        break;
+    }
+    default: break;
+    }
+    E->st.kit = keep.kit; E->st.pad_inst = keep.pad_inst; E->st.bass_inst = keep.bass_inst;
+}
+
+/* withPad: the pads' sound path, through the pad's channel strip if its settings aren't all at their defaults */
+static void route_pad(MdPlayer *p, int owner, int has_fx, const MdPadFx *fx)
+{
+    if (owner >= 0 && has_fx && md_pad_fx_on(fx)) md_route_pads(p->e, owner, fx);
+    else md_route_pads(p->e, -1, NULL);
+}
+
+/* the events of one lane at step rel (sorted by rel) */
+static int first_at(const EvList *l, int rel)
+{
+    int lo = 0, hi = l->n;
+    while (lo < hi) { int m = (lo + hi) / 2; if (l->ev[m].rel < rel) lo = m + 1; else hi = m; }
+    return lo;
+}
+
+/* ---- pads (clipStep, playEntry and turnFor) ---- */
+static void play_pads(MdPlayer *p, double t)
+{
+    const MdSong *S = p->s;
+    int abs = abs_step(p), i;
+    for (i = 0; i < NPAD; i++) {
+        PadState *ps = &p->pads[i];
+        const PadDef *pd = &S->pads[i];
+        const Clip *c;
+        int rel, rr, shift, k, turn = 0;
+        if (pd->clip < 0) continue;
+        if (ps->queued == 1 && abs >= ps->at) { ps->playing = 1; ps->queued = 0; ps->start = ps->at; }
+        if (ps->queued == 2 && abs >= ps->at) { ps->playing = 0; ps->queued = 0; }
+        if (!ps->playing || abs < ps->start) continue;
+        c = &S->clips[pd->clip];
+        rel = c->st0 + (abs - ps->start) % c->len; rr = rel;
+        shift = S->key - c->key;
+        {   /* turnFor */
+            int t0 = c->st0 + c->len - 16;
+            if (pd->turn == TURN_END) {
+                if (ps->queued == 2 && c->len >= 16 && abs >= ps->at - 16 && abs < ps->at) { turn = 1; rr = t0 + (abs - (ps->at - 16)); }
+            } else if (pd->turn == TURN_EVERY) {
+                if (c->len >= 32 && rel >= t0) turn = 1;
+            }
+        }
+        route_pad(p, i, pd->has_fx, &pd->fx);
+        for (k = 0; k < c->norder; k++) {
+            int lane = c->order[k], j;
+            const EvList *L = turn ? &c->turn[lane] : &c->lane[lane];
+            if (pd->lane >= 0 ? pd->lane != lane : !(c->keep & (1u << lane))) continue;
+            for (j = first_at(L, rr); j < L->n && L->ev[j].rel == rr; j++) {
+                const Ev *e = &L->ev[j];
+                double tt = human_t(p, t, feel_lane(lane, e->kind), abs % 16);
+                play_event(p, e, tt, IS_DRUM(e->kind) ? 0 : shift, pd->has_snd ? &pd->snd : NULL, -1);
+            }
+        }
+    }
+    md_route_band(p->e);
+}
+
+/* ---- the song (songPlayStep, drumStep, muteOwnDrums, barHasDrums) ---- */
+static int sec_part_of(const MdSong *S, int sec)
+{
+    int i, k = 0;
+    char seen[65];
+    if (S->sec_part[sec] >= 0) return S->sec_part[sec];
+    for (i = 0; i < S->norder; i++) if (!memchr(seen, S->order[i], (size_t)k)) seen[k++] = S->order[i];
+    for (i = 0; i < k; i++) if (seen[i] == S->sec[sec].name) return i % 2 == 1 ? P_B : P_A;
+    return P_A;   /* not in the song: indexOf gives -1, which is even */
+}
+
+static int bar_has_drums(const MdSong *S, const Item *it)
+{
+    const Bar *b;
+    int x;
+    if (it->sec < 0 || it->bar >= S->sec[it->sec].nbars) return 0;
+    b = &S->sec[it->sec].bars[it->bar];
+    for (x = 0; x < b->n; x++) {
+        const Entry *e = &b->x[x];
+        const Clip *c;
+        if (e->dm) return 1;
+        if (e->clip < 0) continue;
+        c = &S->clips[e->clip];
+        if (e->lane >= 0 ? e->lane == MD_LAY_DRUMS : (c->keep & 1u) && c->has[MD_LAY_DRUMS] && c->lane[MD_LAY_DRUMS].n) return 1;
+    }
+    return 0;
+}
+
+static int mute_own_drums(const MdSong *S, const Item *it)
+{
+    if (it->part < 0 || !S->dr_on || (it->part == P_NONE && S->dr_own != OWN_ARR)) return 0;
+    return S->dr_own == OWN_ARR || (S->dr_own == OWN_KEEP && (it->part == P_FA || it->part == P_FB));
+}
+
+static void drum_step(MdPlayer *p, const Item *it, double t, int s)
+{
+    const MdSong *S = p->s;
+    const Part *P;
+    const EvList *bar;
+    const Style *st = &STYLES[S->dr_style];
+    int kit = S->dr_kit >= 0 ? S->dr_kit : st->kit, j, has_crash = 0, has_kick = 0;
+    if (it->part < 0 || it->part == P_NONE) return;
+    if (!(it->dr || S->dr_on)) return;
+    /* a section that has its own drums keeps them in its verses, unless told otherwise */
+    if (!it->dr && (it->part == P_A || it->part == P_B) && S->dr_own == OWN_KEEP && bar_has_drums(S, it)) return;
+    P = &S->parts[it->part];
+    if (!P->n) return;
+    bar = &P->bars[it->i % P->n];
+    for (j = 0; j < bar->n; j++) if (bar->ev[j].s == s) { has_crash |= bar->ev[j].kind == K_CRASH; has_kick |= bar->ev[j].kind == K_KICK; }
+    for (j = 0; j <= bar->n + 1; j++) {   /* the bar's hits on this step, then the landing crash and kick after a change */
+        Ev extra;
+        const Ev *e;
+        double tt;
+        if (j < bar->n) { e = &bar->ev[j]; if (e->s != s) continue; }
+        else {
+            if (!(it->crash && s == 0)) break;
+            if (j == bar->n ? has_crash : has_kick) continue;
+            memset(&extra, 0, sizeof extra);
+            extra.kind = j == bar->n ? K_CRASH : K_KICK; extra.v = j == bar->n ? 0.9f : 0.95f; extra.lane = MD_LAY_DRUMS; extra.snd = -1;
+            e = &extra;
+        }
+        tt = human_t(p, t, feel_lane(MD_LAY_DRUMS, e->kind), s);
+        if (st->shuffle > 0 && s % 4 == 2 && !S->mine[it->part]) tt += step_len(p) * st->shuffle;
+        play_event(p, e, tt, 0, NULL, kit);
+    }
+}
+
+static void song_step(MdPlayer *p, double t)
+{
+    const MdSong *S = p->s;
+    int abs = abs_step(p), i, s, x, mute;
+    const Item *it;
+    const Bar *bar;
+    if (!p->sp_on || abs < p->sp_start) return;
+    i = (abs - p->sp_start) / 16; s = (abs - p->sp_start) % 16;
+    if (i >= p->nlist) {
+        if (p->sp_loop && p->nlist) { p->sp_start += p->nlist * 16; i = 0; }
+        else { p->sp_on = 0; p->sp_idx = -1; return; }
+    }
+    p->sp_idx = i;
+    it = &p->list[i];
+    md_route_band(p->e);   /* the drum arrangement and recorded drum machine bars play through the band's path (as the web app does) */
+    drum_step(p, it, t, s);
+    if (it->sec < 0 || it->bar >= S->sec[it->sec].nbars) return;
+    bar = &S->sec[it->sec].bars[it->bar];
+    mute = mute_own_drums(S, it);
+    for (x = 0; x < bar->n; x++) {
+        const Entry *e = &bar->x[x];
+        const Clip *c;
+        int rel, shift, k, owner, has_fx, j;
+        const MdPadFx *fx;
+        const Snd *snd;
+        if (e->dm) {   /* the drum machine, recorded with the section */
+            if (mute) continue;
+            md_route_band(p->e);
+            for (j = 0; j < e->ev.n; j++) if (e->ev.ev[j].s == s) {
+                const Ev *h = &e->ev.ev[j];
+                double tt = human_t(p, t, feel_lane(MD_LAY_DRUMS, h->kind), s);
+                if (e->style_shuffle_x1000 && s % 4 == 2) tt += step_len(p) * e->style_shuffle_x1000 / 1000.0;
+                play_event(p, h, tt, 0, NULL, e->kit);
+            }
+            continue;
+        }
+        if (e->clip < 0) continue;
+        c = &S->clips[e->clip];
+        shift = S->key - c->key;
+        rel = c->st0 + (((e->off + s) % c->len) + c->len) % c->len;
+        if (e->turn) rel = c->st0 + c->len - 16 + s;   /* this bar is a turnaround (31-song-edit.js) */
+        /* the pad's settings: its own snapshot, or (older sections) the pad's, if it still holds this catch */
+        owner = -1; has_fx = 0; fx = NULL; snd = NULL;
+        if (e->has_fx_key) { owner = e->owner; has_fx = e->has_fx; fx = &e->fx; snd = e->has_snd ? &e->snd : NULL; }
+        else if (e->pad >= 0 && e->pad < NPAD && S->pads[e->pad].clip >= 0 && S->pads[e->pad].clip == e->clip_global && S->pads[e->pad].lane == e->lane) {
+            const PadDef *pd = &S->pads[e->pad];
+            owner = e->pad; has_fx = pd->has_fx; fx = &pd->fx; snd = pd->has_snd ? &pd->snd : NULL;
+        }
+        route_pad(p, owner, has_fx, fx);
+        for (k = 0; k < c->norder; k++) {
+            int lane = c->order[k];
+            const EvList *L = e->turn ? &c->turn[lane] : &c->lane[lane];
+            if (e->lane >= 0 ? e->lane != lane : !(c->keep & (1u << lane))) continue;
+            if (mute && lane == MD_LAY_DRUMS) continue;
+            for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
+                const Ev *h = &L->ev[j];
+                double tt = human_t(p, t, feel_lane(lane, h->kind), s);
+                play_event(p, h, tt, IS_DRUM(h->kind) ? 0 : shift, snd, -1);
+            }
+        }
+    }
+    md_route_band(p->e);
+}
+
+/* one step of the clock (clipStep) */
+static void clip_step(MdPlayer *p, double t)
+{
+    play_pads(p, t);
+    song_step(p, t);
+}
+
+void md_player_run(MdPlayer *p, double until)
+{
+    while (p->running && p->next_time < until) {
+        clip_step(p, p->next_time);
+        p->next_time += step_len(p);
+        p->step++;
+        if (p->step % 16 == 0) p->bar++;
+    }
+}
+
+/* startMusic */
+static void start_clock(MdPlayer *p)
+{
+    p->step = 0; p->bar = 0;
+    p->next_time = md_time(p->e) + 0.12;
+    p->running = 1;
+}
+/* rephaseClock(true): put the clock on a fresh bar so whatever starts now sits on the bar */
+static void rephase(MdPlayer *p) { p->bar += 1; p->step = p->bar * 16; }
+
+static int nothing_running(const MdPlayer *p)
+{
+    int i;
+    if (p->sp_on) return 0;
+    for (i = 0; i < NPAD; i++) if (p->pads[i].playing || p->pads[i].queued) return 0;
+    return 1;
+}
+
+/* drumPlan(list, what) */
+static void drum_plan(MdPlayer *p, int song)
+{
+    const MdSong *S = p->s;
+    int n = p->nlist, i, first_chip, last_chip, whole_end, ending, intro, prev, b0;
+    Item *out = p->list;
+    for (i = 0; i < n; i++) { out[i].part = -1; out[i].i = 0; out[i].crash = 0; out[i].dr = 0; }
+    if (!S->dr_on || !n) return;
+    first_chip = out[0].chip; last_chip = out[n - 1].chip;
+    whole_end = !song || last_chip == S->norder - 1;
+    ending = song && S->dr_end && whole_end;
+    intro = song && S->dr_intro && first_chip == 0;
+    prev = intro ? P_I : -1;
+    for (b0 = 0; b0 < n;) {   /* blocks: runs of bars from one chip of the song line (one block for a section) */
+        int b1 = b0, verse, into, has_next, b;
+        while (b1 < n && (!song || out[b1].chip == out[b0].chip)) b1++;
+        has_next = song ? b1 < n : 1;
+        verse = sec_part_of(S, out[b0].sec);
+        into = has_next ? sec_part_of(S, song ? out[b1].sec : out[b0].sec) : ending ? P_E : -1;
+        for (b = b0; b < b1; b++) {
+            int last = b == b1 - 1, part = verse, k;
+            if (S->dr_fills && last && into >= 0 && verse != P_NONE && (!song || has_next || ending)) part = into == P_B ? P_FB : P_FA;
+            else if (S->dr_phrase && (b - b0 + 1) % 8 == 0 && !last && verse != P_NONE) part = P_FA;
+            if (song) for (k = 0; k < S->nedits; k++) if (S->edits[k].chip == out[b].chip && S->edits[k].bar == out[b].bar) part = S->edits[k].part;
+            out[b].part = part; out[b].i = b - b0;
+            out[b].crash = (prev == P_FA || prev == P_FB || prev == P_I) && (part == P_A || part == P_B);
+            prev = part;
+        }
+        b0 = b1;
+    }
+    if (intro) {
+        int ni = S->parts[P_I].n;
+        memmove(out + ni, out, sizeof(Item) * (size_t)n);
+        for (i = 0; i < ni; i++) { Item it = { -1, 0, -1, 1, P_I, 0, 0 }; it.i = i; out[i] = it; }
+        n += ni;
+    }
+    if (ending) {
+        int ne = S->parts[P_E].n;
+        for (i = 0; i < ne; i++) { Item it = { -1, 0, -1, 1, P_E, 0, 0 }; it.i = i; out[n + i] = it; }
+        n += ne;
+    }
+    p->nlist = n;
+}
+
+/* playList */
+static void play_list(MdPlayer *p, int loop, int what)
+{
+    int i;
+    if (!p->nlist) return;
+    for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
+    if (!p->running) start_clock(p); else rephase(p);
+    drum_plan(p, what == 0);
+    p->sp_on = 1; p->sp_loop = loop; p->sp_what = what; p->sp_start = abs_step(p); p->sp_idx = -1;
+}
+
+void md_player_song(MdPlayer *p, int from_block)
+{
+    const MdSong *S = p->s;
+    int ci, b, n = 0;
+    for (ci = from_block < 0 ? 0 : from_block; ci < S->norder; ci++) {   /* songList */
+        int si = sec_index(S, S->order[ci]);
+        if (si < 0) continue;
+        for (b = 0; b < S->sec[si].nbars && n < p->cap; b++) { Item it = { si, b, ci, 0, -1, 0, 0 }; it.bar = b; p->list[n++] = it; }
+    }
+    p->nlist = n;
+    play_list(p, 0, 0);
+}
+
+void md_player_section(MdPlayer *p, char section, int loop)
+{
+    const MdSong *S = p->s;
+    int si = sec_index(S, section), b, n = 0;
+    if (si < 0) return;
+    for (b = 0; b < S->sec[si].nbars && n < p->cap; b++) { Item it = { si, b, 0, 0, -1, 0, 0 }; it.bar = b; p->list[n++] = it; }
+    p->nlist = n;
+    play_list(p, loop, 1);
+}
+
+/* togglePad and launchPoint */
+static int next_boundary(int abs, int s0, int len) { return abs <= s0 ? s0 : s0 + (abs - s0 + len - 1) / len * len; }
+static int launch_point(MdPlayer *p, int exclude)
+{
+    const MdSong *S = p->s;
+    int abs = abs_step(p), i, best_len = 0, best_s = 0;
+    if (S->launch == 2) return abs;
+    if (S->launch == 1) return (p->bar + 1) * 16;
+    for (i = 0; i < NPAD; i++) {   /* masterCycle: the longest loop playing */
+        int len;
+        if (i == exclude || !p->pads[i].playing || S->pads[i].clip < 0) continue;
+        len = S->clips[S->pads[i].clip].len;
+        if (len > best_len) { best_len = len; best_s = p->pads[i].start; }
+    }
+    if (best_len) return next_boundary(abs, best_s, best_len);
+    for (i = 0; i < NPAD; i++) if (i != exclude && p->pads[i].queued == 1) return p->pads[i].at;
+    return (p->bar + 1) * 16;
+}
+
+void md_player_pad(MdPlayer *p, int i)
+{
+    const MdSong *S = p->s;
+    PadState *ps;
+    int abs0;
+    if (i < 0 || i >= NPAD || S->pads[i].clip < 0) return;
+    ps = &p->pads[i];
+    abs0 = p->running ? abs_step(p) : 0;
+    if (ps->playing) {
+        int len = S->clips[S->pads[i].clip].len;
+        if (ps->queued == 2) { ps->queued = 0; return; }
+        /* stopping: let its own loop finish (or the bar, or right now) */
+        ps->at = S->launch == 2 ? abs0 : S->launch == 1 ? (p->bar + 1) * 16 : next_boundary(abs0, ps->start, len);
+        ps->queued = 2;
+        /* a turnaround at the end needs a whole bar */
+        if (S->launch != 2 && S->pads[i].turn == TURN_END && ps->at - abs0 < 19) ps->at += 16;
+    } else {
+        if (ps->queued == 1) { ps->queued = 0; return; }
+        if (!p->running) { start_clock(p); ps->at = 0; }
+        else if (nothing_running(p)) { rephase(p); ps->at = abs_step(p); }
+        else ps->at = launch_point(p, i);
+        ps->queued = 1;
+    }
+}
+
+void md_player_stop(MdPlayer *p)
+{
+    int i;
+    p->sp_on = 0; p->sp_idx = -1;
+    for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
+    p->running = 0;
+}
+
+MdPlayer *md_player_new(MdEngine *e, const MdSong *s, uint32_t seed)
+{
+    MdPlayer *p = (MdPlayer *)calloc(1, sizeof(MdPlayer));
+    int i, most = 0;
+    if (!p) return NULL;
+    p->e = e; p->s = s; p->rng = seed ? seed : 1;
+    for (i = 0; i < 8; i++) prand(p);
+    /* room for the longest list: the whole song line, or the longest section, with intro and ending */
+    for (i = 0; i < s->norder; i++) { int si = sec_index(s, s->order[i]); if (si >= 0) p->cap += s->sec[si].nbars; }
+    for (i = 0; i < s->nsec; i++) if (s->sec[i].nbars > most) most = s->sec[i].nbars;
+    if (most > p->cap) p->cap = most;
+    p->cap += s->parts[P_I].n + s->parts[P_E].n + 1;
+    p->list = (Item *)calloc((size_t)p->cap, sizeof(Item));
+    if (!p->list) { free(p); return NULL; }
+    md_set_settings(e, &s->set);
+    md_set_pad_volume(e, 1.0f);   /* st.padVol isn't read back by the web app after a reload, so it's 1 */
+    md_route_band(e);
+    return p;
+}
+
+void md_player_free(MdPlayer *p)
+{
+    if (!p) return;
+    free(p->list);
+    free(p);
+}
+
+void md_player_state(const MdPlayer *p, MdPlayerState *o)
+{
+    int i;
+    memset(o, 0, sizeof *o);
+    o->running = p->running; o->song_on = p->sp_on; o->step = abs_step(p);
+    o->item = p->sp_idx; o->items = p->nlist;
+    for (i = 0; i < NPAD; i++) {
+        if (p->pads[i].playing) o->pads_playing |= 1u << i;
+        if (p->pads[i].queued) o->pads_queued |= 1u << i;
+    }
+}
+
+void md_song_info(const MdSong *s, MdSongInfo *o)
+{
+    int i;
+    memset(o, 0, sizeof *o);
+    o->bpm = s->bpm; o->key = s->key; o->clips = s->nglobal;
+    for (i = 0; i < NPAD; i++) if (s->pads[i].clip >= 0) o->pads++;
+    for (i = 0; i < s->nsec; i++) { o->sections[i] = s->sec[i].name; o->section_bars[i] = s->sec[i].nbars; }
+    memcpy(o->order, s->order, sizeof o->order);
+    for (i = 0; i < s->norder; i++) { int si = sec_index(s, s->order[i]); if (si >= 0) o->song_bars += s->sec[si].nbars; }
+    if (o->song_bars && s->dr_on) {
+        if (s->dr_intro) o->song_bars += s->parts[P_I].n;
+        if (s->dr_end) o->song_bars += s->parts[P_E].n;
+    }
+}

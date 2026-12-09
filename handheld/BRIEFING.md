@@ -137,7 +137,7 @@ sequencer. Measure early and adjust.
   - *Screen 320 x 480 at 60 Hz, CPU 996 MHz, second card at `/media/<card name>` (see section 10).*
   - *Next: `handheld/bench/` (MD Engine Test) times md-core itself on the device. Its first run found md-core too
     heavy (the band at 64%, crackling), so md-core was reworked for speed. Second run: the band at 32%, no crackles
-    with a 1024-frame buffer (23 ms). Plan: 44.1 kHz, 1024 frames, about half the chip for sound, about 32 voices
+    with a 1024-frame buffer (23 ms). Plan: 44.1 kHz, 1024 frames, about half the chip for sound, about 32 voices (later raised: see Phase 1)
     with stealing. Details in `handheld/bench/README.md`.*
 
 **Phase 1: md-core on the desktop (several sessions).**
@@ -147,6 +147,26 @@ sequencer. Measure early and adjust.
 - Port the clock, the scheduler, pads (launch at loop/bar), the turnaround (`js/30-turnaround.js`) and song playback.
 - Load the web app's backup JSON.
 - A render-to-WAV tool. Done when: a backup made on the phone renders to a WAV that sounds like the web version.
+  *Done for a demo backup (2026-12-09): `core/md_song.c` loads a backup and plays its pads, sections and song with
+  the drum arrangement; `build/md_play` writes the WAV. `make test-song` plays the song, each section and each pad
+  both ways (md-core, and the whole web app in Chromium) and compares them: all 13 cases match, the whole song
+  within 0.1 dB. Details in `core/README.md`. Still to do: try it on one of Terry's own backups from the phone, and
+  time the song on the RG280V itself.*
+  - *Voices: the demo song needs up to 45 at once, so plan on 48 to 64, not 32.*
+  - *Not yet ported: the live drum machine (its bars recorded into sections do play), the band layers' own sound
+    settings, and the band brain (Phase 3).*
+  - *Things found in the web app on the way (for Terry to decide; md-core copies the app as it is):*
+    - *The song's drum arrangement, and drum machine bars recorded into sections, play through the band's sound path,
+      not the pads' path that the comment at the top of `js/29-padbus.js` describes (`songPlayStep` doesn't wrap them
+      in `withPad`). So the band's mixer and effects change them.*
+    - *The Pads volume, auto mix and the "new turnaround" setting aren't restored when the app reloads: `00-core.js`
+      only loads settings that are already in its list, and these three aren't. After a reload the Pads volume is
+      back to 100% whatever it was set to, and auto mix to its default (on).*
+    - *Each band layer's channel strip has a StereoPanner even when it is flat. With Lighter sound or not, a layer
+      with only unpanned notes (a synth lead, the bass, the kick) comes out 3 dB quieter than without the strip, and
+      the shared reverb's input is always stereo, which makes the reverb about 6 dB louder than a mono input would.
+      That is how the app sounds now (and md-core copies it), but it probably wasn't meant: the strips were added as
+      "no change until you change something".*
 
 **Phase 2: the handheld interface (a few sessions).**
 - **Start with a planning session, no code.** Terry wants to plan the screen layout and button mapping together:
