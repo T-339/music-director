@@ -20,11 +20,11 @@ Rows still marked "check" need the real device.
 
 | | RG280V |
 |---|---|
-| Chip | Ingenic JZ4770 (MIPS32r2 "XBurst", hardware FPU, Ingenic MXU SIMD). Speed steps 444 MHz to **1.2 GHz** |
+| Chip | Ingenic JZ4770 (MIPS32r2 "XBurst", hardware FPU, Ingenic MXU SIMD), one core. Speed steps 444 MHz to **1.2 GHz**; the stock firmware runs it at **996 MHz** (Phase 0) |
 | GPU | Vivante GC860. The firmware has a working open driver (etnaviv, OpenGL ES), but plan to draw in software anyway |
 | Video decoder | A hardware video unit (VPU); the kernel has a driver for it, but nothing ready-made plays video with it. A possible bonus, not the plan |
 | Memory | 512 MB DDR2 |
-| Screen | 2.8" IPS, 4:3, panel ABT Y030XX067A. I believe it is 320 x 480 with tall pixels: apps draw at 320 x 240 and each line is doubled. Check in Phase 0 |
+| Screen | 2.8" IPS, 4:3, panel ABT Y030XX067A. **320 x 480 at 60 Hz with tall pixels** (confirmed in Phase 0): apps draw at 320 x 240 and SDL doubles each line (KMSDRM, OpenGL ES renderer) |
 | Storage | microSD (two slots): card 1 = system (boots from it, fixed), card 2 = storage (has a card-detect switch, so removal is seen). Assume both are ours (section 10) |
 | Controls | D-pad, A/B/X/Y, L1/R1/L2/R2, Start/Select, Volume +/-, Power. No touchscreen. **No analogue sticks** (support exists but is switched off). The buttons arrive as keyboard keys: see the table below |
 | Sound | Speaker and 3.5 mm headphone jack, each with its own amplifier; headphones plugged in are detected (JZ4770 codec) |
@@ -127,6 +127,15 @@ sequencer. Measure early and adjust.
   (with SDL's dummy drivers), then as an `.opk` app on the stock firmware.
 - Also: read and write a test file on the second card, and try whether the USB port works in device mode.
 - Done when: it plays clean sound on the RG280V and shows its load.
+  *Done (2026-12-09). Results from `md-phase0.log`:*
+  - *Sound: ALSA at 44.1 kHz with a 512-frame buffer (11.6 ms), as asked. No crackles (gaps) up to about a third of the
+    chip at 44.1 kHz; the first came at about half (48 test voices). At 32 kHz there were none at half.*
+  - *One test voice (a saw, a filter and an envelope) costs about 390 CPU cycles a sample at 996 MHz. About 27 fit
+    in half the chip at 44.1 kHz, about 42 at 32 kHz.*
+  - *The load has occasional brief spikes (up to 80 to 120% for one buffer) even with few voices, from other work on
+    the one core. They didn't cause crackles at low load, but they are why the target is half the chip, not all.*
+  - *Screen 320 x 480 at 60 Hz, CPU 996 MHz, second card at `/media/<card name>` (see section 10).*
+  - *Next: `handheld/bench/` (MD Engine Test) times md-core itself on the device.*
 
 **Phase 1: md-core on the desktop (several sessions).**
 - Port the sounds: the synth voices, drum kits and effects from `js/01-audio.js`, using the light reverb from the start.
@@ -231,7 +240,9 @@ storage card. Video is MPEG-1 converted on the PC, so the handheld only ever dec
   (slow, and wears them out).
 - Safe saving: write a new file, flush it, then rename it over the old one, so a power cut or a pulled card can't
   leave a half-written save. Notice when card 2 is removed and stop writing to it.
-- On the stock firmware (phases 0 to 4) the second card is mounted by the firmware; find where in Phase 0.
+- On the stock firmware (phases 0 to 4) the firmware mounts the second card at `/media/<the card's name>`, not
+  `/media/sdcard` (Phase 0 found Terry's exFAT card at `/media/Basic data partition`). Find it by its device,
+  `/dev/mmcblk1`, in `/proc/mounts`.
 
 **A USB cable link to the PC instead of swapping cards.** Plug the RG280V's USB-C port into the PC and see card 2 in
 Windows Explorer, to copy, rename, delete or edit files.
@@ -259,11 +270,11 @@ These files stay off this repo (it's public).
 - **Shortcut for phases 0 to 4:** pointing `~/.autostart` at the Music Director's `.opk` makes the handheld start
   straight into it on the current firmware. Keep a copy of the original file so it's a one-file change back.
 - **Places:** home is `/media/data/local/home` (also `/usr/local/home`), apps go in `/media/data/apps`, the second card is
-  `/media/sdcard`. Apps are `.opk` files run with `opkrun` (the `gcw0` target).
+  `/media/<the card's name>` (look for `/dev/mmcblk1` in `/proc/mounts`). Apps are `.opk` files run with `opkrun` (the `gcw0` target).
 - **Libraries:** SDL2 2.0.16 with SDL2_mixer, SDL2_ttf, SDL2_image, SDL2_gfx and SDL2_net; SDL 1.2; ALSA; FLAC;
   OpenGL ES; Python 3.9. No ffmpeg and no video player.
 - **USB link (works today):** when the cable goes in, the `usb` script sets up the port. In MTP mode (the default)
-  Windows sees a device with "Home", "Apps" and each card under `/media` (so `sdcard`, the second card), with
+  Windows sees a device with "Home", "Apps" and each card under `/media` (the second card by its own name), with
   read and write. The other modes are USB network (ECM for Windows 10 and later, RNDIS for older Windows) at
   10.1.1.2 with an SSH server (dropbear). The mode is chosen with `usb-chooser` and saved in `/usr/local/etc/usb.conf`.
   So Phase 0 can install test builds over the cable instead of moving cards.

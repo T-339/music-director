@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=MD Engine Test
+Comment=Music Director: times the sound engine, then plays a band
+Exec=md-bench
+Terminal=false
+Type=Application
+StartupNotify=true
+Icon=icon
+Categories=applications;
