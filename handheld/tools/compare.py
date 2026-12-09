@@ -44,6 +44,27 @@ CASES['crash'] = DRY + 'length 2.5\ncrash 0 1\n'
 CASES['tom'] = DRY + 'length 1\ntom 0 45 1\n'
 CASES['kick-duck-bass'] = DRY + 'length 2\nbass 0 36 1.5 1\nkick 0.5 1\n'
 
+
+def band_demo():
+    """Four bars of a full band at 118 bpm: notes fall between samples and voices overlap, which single-note
+    cases miss (it caught a click at note starts and the softer noise of Chromium's in-between starts)."""
+    b = 60 / 118
+    s = b / 4
+    lines = [f'length {16 * b + 2.5:.2f}', 'crash 0 0.8']
+    for bar in range(4):
+        t0, root = bar * 4 * b, [45, 41, 48, 43][bar]
+        lines += [f'kick {t0 + k * b:.3f} 1' for k in range(4)]
+        lines += [f'snare {t0 + k * b:.3f} 1' for k in (1, 3)]
+        lines += [f'hat {t0 + k * s:.3f} {0.7 if k % 2 else 0.4} {1 if k == 14 else 0}' for k in range(16)]
+        lines += [f'bass {t0 + k * 2 * s:.3f} {root - 12 + (12 if k % 4 == 3 else 0)} {s * 1.6:.3f} 0.9' for k in range(8)]
+        lines += [f'pad {t0:.3f} {root + 12 + iv - (1 if iv == 4 and bar in (0, 3) else 0)} {4 * b:.3f} 0.7' for iv in (0, 4, 7)]
+        lines += [f'inst synth lead {t0 + k * 2 * s:.3f} {m - (12 if bar % 2 else 0)} {s * 1.5:.3f} 0.8'
+                  for k, m in enumerate([69, 72, 76, 74, 72, 69, 67, 69])]
+    return '\n'.join(lines) + '\n'
+
+
+CASES['band-demo'] = band_demo()
+
 # The plucked strings start from random noise, so one take of each is a coin toss: these cases are
 # rendered several times with different seeds on both sides, and the takes are averaged.
 RANDOM = ('inst-pluck', 'inst-nylon', 'inst-twang', 'strum-', 'bass-upright')

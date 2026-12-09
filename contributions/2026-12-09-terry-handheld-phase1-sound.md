@@ -26,18 +26,20 @@ Playwright and Chromium).
 
 ## Technical notes (for people and AIs)
 - C99, no memory allocated after `md_create`, one thread, fixed voice pool with stealing. Builds unchanged for the
-  RG280V (`make rg280v CROSS=...`), and the RG280V build gives the same output, bit for bit, under QEMU.
-- All 54 test cases match the web version (level within 1.5 dB, loudness over time within 2.5 dB, each octave of
+  RG280V (`make rg280v CROSS=...`), and the RG280V build gives the same sound under QEMU (at most
+  the smallest step of 16-bit audio apart, in a handful of samples).
+- All 55 test cases match the web version (level within 1.5 dB, loudness over time within 2.5 dB, each octave of
   tone within 4 dB); most are within a few tenths of a dB.
 - Chromium details that had to be copied (more in `handheld/core/README.md`): saw and square waves scaled by about
-  0.848; feedback loops one 128-sample block late; fractional echo time; plucked strings fixed per note.
+  0.848; feedback loops one 128-sample block late; fractional echo time; notes start on the next whole sample;
+  noise and strings read between samples when a note starts between two; plucked strings fixed per note.
 - The test harness snaps the web app's settings instead of letting them fade in over 0.1 s. It starts with half a
   second of silence (Chromium's compressor clamps at the very start of a context) and schedules each note when the
   render reaches it, as the app's scheduler does.
 
 ## Checked
-- [x] `make test`: 54 of 54 cases match
-- [x] Cross-compiled for the RG280V and run under QEMU: identical output
+- [x] `make test`: 55 of 55 cases match
+- [x] Cross-compiled for the RG280V and run under QEMU: same sound (141 of ~940,000 samples off by one step)
 - [ ] Timed on the real RG280V (waiting for the Phase 0 log)
 - [x] Web app files not touched
 

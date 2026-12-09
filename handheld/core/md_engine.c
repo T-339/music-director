@@ -184,7 +184,14 @@ static inline float osc_next(MdSrc *s, float inc, uint32_t *rng)
         break;
     }
     case SRC_TRI: y = ph < 0.25f ? 4.0f * ph : (ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f); break;
-    case SRC_NOISE: return (xs32(rng) >> 8) * (2.0f / 16777216.0f) - 1.0f;
+    case SRC_NOISE: {
+        /* Web Audio plays a buffer that starts between two samples by reading between them, which
+           softens noise a little: frac is that position, phase holds the next sample */
+        float nx = (xs32(rng) >> 8) * (2.0f / 16777216.0f) - 1.0f;
+        y = ph + (nx - ph) * s->frac;
+        s->phase = nx;
+        return y;
+    }
     default: return 0.0f;
     }
     ph += inc;
@@ -237,7 +244,7 @@ void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant)
     if (p < 2) p = 2;
     if (p > MD_KS_MAX) p = MD_KS_MAX;
     v->ks_variant = variant; v->ks_p = p; v->ks_idx = 0; v->ks_i = 0;
-    v->ks_last = 0; v->ks_lp = 0; v->ks_pos = 0; v->ks_gen = 0; v->ks_prev_out = v->ks_cur_out = 0;
+    v->ks_last = 0; v->ks_lp = 0; v->ks_pos = v->sub;   /* read between samples, as for noise */ v->ks_gen = 0; v->ks_prev_out = v->ks_cur_out = 0;
     for (i = 0; i < p; i++) {
         float rn = (xs32(&r) >> 8) * (2.0f / 16777216.0f) - 1.0f;
         v->ks_ring[i] = variant == KS_SOFT ? rn * 0.6f + (i < p / 2 ? 0.4f : -0.4f) : rn;
@@ -277,9 +284,13 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
         v->ks_ring = ring;
     }
     v->active = 1;
-    v->start = (int64_t)floor(t * e->sr + 0.5);
-    if (v->start < e->now) v->start = e->now;
-    v->stop = (int64_t)floor(stop * e->sr + 0.5);
+    /* Like Web Audio, a sound starts on the first sample at or after its time. Rounding to the nearest
+       sample could start it just before its own gain events, at the GainNode's default of 1: a loud click. */
+    v->start = (int64_t)ceil(t * e->sr - 1e-6);
+    v->sub = (float)((double)v->start - t * e->sr);
+    if (v->sub < 0.0f || v->sub >= 1.0f) v->sub = 0.0f;
+    if (v->start < e->now) { v->start = e->now; v->sub = 0.0f; }
+    v->stop = (int64_t)ceil(stop * e->sr - 1e-6);
     if (v->stop <= v->start) v->stop = v->start + 1;
     v->dest = dest;
     md_param_init(&v->pitch, 440.0f);
@@ -306,6 +317,8 @@ void md_voice_add_src(MdVoice *v, int type, float ratio, float cents, float gain
     s->type = type; s->ratio = ratio; s->cents = cents; s->gain = gain; s->route = route; s->vib = vib;
     /* Web Audio's waves start at zero, rising: match their starting phase. */
     s->phase = type == SRC_SAW ? 0.5f : 0.0f;
+    s->frac = v->sub;
+    if (type == SRC_NOISE) s->phase = (xs32(&v->rng) >> 8) * (2.0f / 16777216.0f) - 1.0f;
 }
 
 MdFilter *md_voice_add_filter(MdVoice *v, int type, float freq, float q)

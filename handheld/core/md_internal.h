@@ -71,7 +71,8 @@ typedef struct {
     float cents;
     float gain;
     int vib;                 /* follows the voice's vibrato */
-    float phase;
+    float phase;             /* noise: the next noise sample */
+    float frac;              /* noise: how far between two samples it started (see md_voice_new) */
 } MdSrc;
 
 /* Destinations a voice can play into. */
@@ -101,6 +102,7 @@ typedef struct MdVoice {
     float *ks_ring;
     uint32_t rng;
     float last_env, last_trem;
+    float sub;               /* start sample minus the exact start time, in samples (0 to 1) */
 } MdVoice;
 
 #define MD_NBUF (DEST_COUNT)

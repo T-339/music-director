@@ -59,8 +59,8 @@ tom 0 45 1                    # time, note, velocity
 
 ## How close is it?
 
-`make test` checks 54 cases: all 12 lead instruments, strums, all 6 pads, all 5 basses, power chords, every drum
-in all 5 kits, the reverb, the gated reverb and the echo. All 54 match the web version to within 1.5 dB of
+`make test` checks 55 cases: all 12 lead instruments, strums, all 6 pads, all 5 basses, power chords, every drum
+in all 5 kits, the reverb, the gated reverb, the echo, and four bars of a full band. All 55 match the web version to within 1.5 dB of
 loudness, 2.5 dB of loudness over time and 4 dB in any octave of the tone. Most are within a few tenths of a dB.
 
 Details that had to match Chromium exactly, for anyone porting more:
@@ -71,6 +71,10 @@ Details that had to match Chromium exactly, for anyone porting more:
   delay time, because Chromium runs a loop one block late. Without this the echo repeats and the reverb drift
   by several dB.
 - **The echo time** is a fraction of a sample, read between two samples, as the web's DelayNode does.
+- **Notes start on the first sample at or after their time**, as in Web Audio. Rounding to the nearest sample
+  could start a voice one sample before its own volume settings, at full volume: a click.
+- **Noise and plucked strings read between samples** when a note starts between two samples, as Chromium does for
+  buffers. This softens the top of each hi-hat by up to about 4 dB, depending on exactly when it starts.
 - **The plucked strings** start from random noise. Like the web app, md-core keeps one string per note (the same
   note sounds the same each time); the seed picks which. The test averages six seeds on each side.
 - **Settings in the test** are applied at once. The app fades them in over about 0.1 s, so the harness snaps them,
@@ -80,7 +84,9 @@ Details that had to match Chromium exactly, for anyone porting more:
 
 ## Speed
 
-About 300 times real time for one voice on a PC. The RG280V build gives the same output, bit for bit, under QEMU.
+About 300 times real time for one voice, and about 100 times for four bars of a full band (25 voices at once), on a
+PC. The RG280V build, run under QEMU, gives the same sound: on the full band, 141 of nearly a million samples differ,
+each by the smallest step of 16-bit audio (the two maths libraries round differently).
 Real timings on the device come from the Phase 0 benchmark (`md-phase0.log`).
 
 ## Rules the engine keeps

@@ -130,8 +130,8 @@ sequencer. Measure early and adjust.
 
 **Phase 1: md-core on the desktop (several sessions).**
 - Port the sounds: the synth voices, drum kits and effects from `js/01-audio.js`, using the light reverb from the start.
-  *Done (2026-12-09): `handheld/core/`, with a render-to-WAV tool and a test that compares 54 cases against the web
-  app's own code in Chromium. All 54 match; see `handheld/core/README.md`.*
+  *Done (2026-12-09): `handheld/core/`, with a render-to-WAV tool and a test that compares 55 cases against the web
+  app's own code in Chromium. All 55 match; see `handheld/core/README.md`.*
 - Port the clock, the scheduler, pads (launch at loop/bar), the turnaround (`js/30-turnaround.js`) and song playback.
 - Load the web app's backup JSON.
 - A render-to-WAV tool. Done when: a backup made on the phone renders to a WAV that sounds like the web version.
