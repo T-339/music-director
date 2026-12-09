@@ -4,7 +4,8 @@
 // In a blues the last bar swaps the home chord for the V (five) chord, usually with a walking line, and that pull is
 // what carries you back to the top. Here a pad with its turnaround on plays its loop's last bar as a turnaround
 // instead: a 4-bar loop is 3 bars of the recording plus 1 bar of turnaround, 8 bars is 7 + 1. Loops of 1 bar have
-// none. It's worked out from the loop itself (nothing in the recording changes) and switched per pad (p.turn).
+// none. It's worked out from the loop itself (nothing in the recording changes) and set per pad (p.turn): 'end' plays
+// it only as the pad's final bar when you stop it (the default), 'every' at the end of every loop, false never.
 // Each part does what a band would:
 //   bass      walks up from the V into its first note (V, VI, flat VII, VII, then home)
 //   chords    the V chord (pad chords, strums, power chords), arpeggio a V7 arpeggio
@@ -14,13 +15,25 @@
 
 const TURN_CACHE = new Map();
 function turnPad() { return typeof CUR_PAD === 'number' ? padOf(CUR_PAD) : null; }
-// the turnaround events for a pad's last bar, or null when this step isn't in one
-function turnFor(c, rel, L) {
-  const p = turnPad(); if (!p || !p.turn || p.clipId !== c.id || L.len < 32) return null;
-  const t0 = L.st0 + L.len - 16; if (rel < t0) return null;
+// p.turn: false (off), 'end' (only the pad's final bar when you stop it) or 'every' (the last bar of every loop)
+function turnMode(p) { return p.turn === true ? 'end' : p.turn || false; }
+function turnEvents(c, L, t0) {
   const sig = c.id + '|' + L.st0 + '|' + L.len + '|' + Object.keys(c.layers).map((k) => k + c.layers[k].length + ':' + (c.layers[k][0] ? c.layers[k][0].m + '/' + c.layers[k][0].rel : '')).join(',');
   let T = TURN_CACHE.get(sig); if (!T) { T = makeTurn(c, L, t0); TURN_CACHE.set(sig, T); if (TURN_CACHE.size > 64) TURN_CACHE.delete(TURN_CACHE.keys().next().value); }
   return T;
+}
+// the turnaround for this step, as { T: events by lane, rel: which of its steps } or null when this step isn't one
+function turnFor(c, rel, L, abs) {
+  const p = turnPad(); if (!p || p.clipId !== c.id) return null;
+  const mode = turnMode(p); if (!mode) return null;
+  const t0 = L.st0 + L.len - 16;
+  if (mode === 'end') {
+    // the bar just before the pad drops out (togglePad makes sure there's a whole bar for it)
+    if (p.queued !== 'off' || abs == null || L.len < 16 || abs < p.at - 16 || abs >= p.at) return null;
+    return { T: turnEvents(c, L, t0), rel: t0 + (abs - (p.at - 16)) };
+  }
+  if (L.len < 32 || rel < t0) return null;
+  return { T: turnEvents(c, L, t0), rel };
 }
 function makeTurn(c, L, t0) {
   const inLoop = (e) => e.rel >= L.st0 && e.rel < L.st0 + L.len;
@@ -71,11 +84,13 @@ function makeTurn(c, L, t0) {
 }
 // the switch in the pad's options sheet (09-pads.js calls this)
 function turnButton(i, c, mk) {
-  const p = PADS[i], L = loopOf(c), ok = L.len >= 32;
-  const b = mk(p.turn ? '↩ Turnaround: on' : '↩ Turnaround: off', () => {
-    if (!ok) { flash('This loop is only one bar, so there\'s no room for a turnaround'); return; }
-    p.turn = !p.turn; savePads(); padsDirty = true; b.textContent = p.turn ? '↩ Turnaround: on' : '↩ Turnaround: off'; b.classList.toggle('primary', p.turn);
-    flash(p.turn ? 'Turnaround on: the last bar of each loop walks back to the top' : 'Turnaround off: the loop plays as recorded');
-  }, p.turn ? 'primary' : '');
-  b.title = ok ? 'The last bar of the loop becomes a blues-style turnaround (to the V chord and back), so it leads smoothly into the next loop or pad' : 'Needs a loop of 2 bars or more';
+  const p = PADS[i], L = loopOf(c), long = L.len >= 32;
+  const label = { end: '↩ Turnaround: when it ends', every: '↻ Turnaround: every loop' }, say = () => label[turnMode(p)] || '↩ Turnaround: off';
+  const b = mk(say(), () => {
+    const m = turnMode(p), next = m === 'end' ? (long ? 'every' : false) : m === 'every' ? false : 'end';
+    p.turn = next; savePads(); padsDirty = true; b.textContent = say(); b.classList.toggle('primary', !!next);
+    flash(next === 'end' ? 'Turnaround when it ends: the pad loops as recorded, and its last bar walks home when you stop it'
+      : next === 'every' ? 'Turnaround every loop: the last bar of each loop walks back to the top' : 'Turnaround off: the loop plays as recorded');
+  }, turnMode(p) ? 'primary' : '');
+  b.title = 'Tap to change: a blues-style turnaround (to the V chord and back) when the pad ends, at the end of every loop, or off';
 }

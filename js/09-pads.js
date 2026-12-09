@@ -4,9 +4,9 @@
 // ---------------------------------------------------------------- stage 2: the pad grid
 let bandWanted = true, padsDirty = true, padClear = false, padSure = -1;
 const PADS = Array.from({ length: 16 }, () => ({ clipId: null, lane: null, playing: false, queued: null, at: 0, start: 0 }));
-try { const sp = JSON.parse(localStorage.getItem('music-director-pads') || 'null'); if (Array.isArray(sp)) sp.forEach((x, i) => { if (PADS[i] && x) { PADS[i].clipId = x.clipId || null; PADS[i].lane = x.lane || null; PADS[i].fx = x.fx || null; PADS[i].snd = x.snd || null; PADS[i].turn = !!x.turn; } }); } catch (e) {}
+try { const sp = JSON.parse(localStorage.getItem('music-director-pads') || 'null'); if (Array.isArray(sp)) sp.forEach((x, i) => { if (PADS[i] && x) { PADS[i].clipId = x.clipId || null; PADS[i].lane = x.lane || null; PADS[i].fx = x.fx || null; PADS[i].snd = x.snd || null; PADS[i].turn = x.turn === true ? 'end' : x.turn || false; } }); } catch (e) {}
 // while a pad is trying out a fitted version (21-fit.js), its saved settings stay the original's
-const savePads = () => { try { localStorage.setItem('music-director-pads', JSON.stringify(PADS.map((p) => { const q = p.fitPreview || p; return { clipId: q.clipId, lane: p.lane, fx: q.fx || null, snd: q.snd || null, turn: !!p.turn }; }))); } catch (e) {} };
+const savePads = () => { try { localStorage.setItem('music-director-pads', JSON.stringify(PADS.map((p) => { const q = p.fitPreview || p; return { clipId: q.clipId, lane: p.lane, fx: q.fx || null, snd: q.snd || null, turn: p.turn || false }; }))); } catch (e) {} };
 // ---------- launch timing: when a pad (or your edit loop) comes in
 // "loop": wait for the start of the next cycle of the longest loop already playing, so things recorded together start together
 // "bar": the next bar line. "now": straight away, from the start of its loop.
@@ -40,6 +40,8 @@ function togglePad(i) {
     const len = loopOf(clipById(p.clipId)).len, q = st.launchQ;
     // stopping: let its own loop finish (or the bar, or right now)
     p.at = q === 'now' ? abs0 : q === 'bar' ? (state.bar + 1) * 16 : nextBoundary(abs0, p.start, len); p.queued = 'off';
+    // a turnaround at the end needs a whole bar: if we're already in the last bar, play one more bar for it (30-turnaround.js)
+    if (q !== 'now' && p.turn === 'end' && p.at - abs0 < 19) p.at += 16;
   } else {
     if (p.queued === 'on') { p.queued = null; padsDirty = true; return; }
     // pads never wake the band: if nothing is running, start the clock with the band out
@@ -54,7 +56,7 @@ function assignPad(c, lane) {
   if (!c.saved) { c.saved = true; saveClips(); }
   const i = PADS.findIndex((p) => !p.clipId || !clipById(p.clipId));
   if (i < 0) { flash('The pad grid is full: clear a pad first'); return; }
-  Object.assign(PADS[i], { clipId: c.id, lane: lane || null, playing: false, queued: null, fx: null, snd: null, turn: st.turnNew !== false });   // new pads get a turnaround (30-turnaround.js)
+  Object.assign(PADS[i], { clipId: c.id, lane: lane || null, playing: false, queued: null, fx: null, snd: null, turn: st.turnNew === false ? false : 'end' });   // new pads get a turnaround (30-turnaround.js)
   savePads(); padsDirty = true; renderShelf(); flash('Added to pad ' + (i + 1));
 }
 // ---------------------------------------------------------------- per-pad sound: volume, EQ, tone, reverb, echo, pan
