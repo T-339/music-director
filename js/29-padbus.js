@@ -14,7 +14,7 @@ function buildPadGraph() {
   const f = PAD_FX_DEFAULT;
   const bus = ac.createGain(); bus.gain.value = st.padVol == null ? 1 : st.padVol;
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
-  bus.connect(comp); comp.connect(G.master);
+  if (st.lite) bus.connect(G.master); else { bus.connect(comp); comp.connect(G.master); }   // the limiter still catches peaks on phones
   // the reverbs are shared with the band (a convolution reverb is the heaviest thing on a phone); the pads' own send
   // levels keep them independent of the band's reverb setting
   const pv = st.padVol == null ? 1 : st.padVol, wetV = ac.createGain(), wetG = ac.createGain(); wetV.gain.value = wetG.gain.value = pv;   // the Pads volume reaches their reverb too
@@ -26,7 +26,7 @@ function buildPadGraph() {
   const lay = {};
   for (const k of Object.keys(G.lay)) { const g = ac.createGain(); g.gain.value = (typeof MIX_DEFAULT !== 'undefined' && MIX_DEFAULT[k]) || (k === 'fxhit' ? 0.8 : 0.7); g.connect(bus); lay[k] = g; }
   const duck = ac.createGain(); duck.connect(lay.bass); const duckPad = ac.createGain(); duckPad.connect(lay.pad);
-  const drive = ac.createWaveShaper(); drive.curve = driveCurve(f.drive); drive.oversample = '2x';
+  const drive = ac.createWaveShaper(); drive.curve = driveCurve(f.drive); drive.oversample = st.lite ? 'none' : '2x';
   const cab = ac.createBiquadFilter(); cab.type = 'lowpass'; cab.frequency.value = 3800; cab.Q.value = 0.9;
   const cab2 = ac.createBiquadFilter(); cab2.type = 'peaking'; cab2.frequency.value = 1500; cab2.gain.value = 4;
   const guitarIn = ac.createGain(); guitarIn.connect(drive); drive.connect(cab); cab.connect(cab2); cab2.connect(lay.guitar);

@@ -8,6 +8,18 @@ function makeImpulse(sec, decay) {
   for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay); }
   return b;
 }
+// a light reverb for phones: four feedback delays with darkening in the loop, spread left and right. A tiny fraction
+// of the work of a convolution reverb (which on a phone is the heaviest thing in the whole sound). Returns its input.
+function cheapVerb(sec, dest, bright) {
+  const input = ac.createGain(), out = ac.createGain(); out.gain.value = 0.55; out.connect(dest);
+  const pre = ac.createBiquadFilter(); pre.type = 'lowpass'; pre.frequency.value = bright ? 7000 : 5200; input.connect(pre);
+  [[0.0297, -0.7], [0.0371, 0.7], [0.0411, -0.35], [0.0437, 0.35]].forEach(([d, p]) => {
+    const dl = ac.createDelay(0.1), lp = ac.createBiquadFilter(), fb = ac.createGain(), pn = ac.createStereoPanner();
+    dl.delayTime.value = d; lp.type = 'lowpass'; lp.frequency.value = bright ? 6000 : 3800; fb.gain.value = Math.pow(10, -3 * d / sec);
+    pre.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(pn); pn.pan.value = p; pn.connect(out);
+  });
+  return input;
+}
 function driveCurve(k) { const n = 2048, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(x * (1 + k * 30)) / Math.tanh(1 + k * 30); } return c; }
 let G0 = null;
 let NODES_MADE = 0;   // audio nodes created so far (27-soundcheck.js logs the rate per second)
@@ -26,14 +38,16 @@ function buildGraph() {
   const bus = ac.createGain();
   const lim = ac.createDynamicsCompressor(); lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
   bus.connect(tone); tone.connect(warm); warm.connect(comp); comp.connect(master); master.connect(lim); lim.connect(ac.destination);
-  const verb = ac.createConvolver(); verb.buffer = makeImpulse(st.lite ? 1.7 : 2.6, 3); const verbIn = ac.createGain(); verbIn.connect(verb); verb.connect(bus);
-  const gateVerb = ac.createConvolver(); gateVerb.buffer = makeImpulse(0.45, 0.6); const gateIn = ac.createGain(); gateIn.connect(gateVerb); gateVerb.connect(bus);
+  // reverbs: convolution for full sound, the light kind on Lighter sound (phones)
+  const conv = (sec, dec) => { const c = ac.createConvolver(); c.buffer = makeImpulse(sec, dec); c.connect(bus); return c; };
+  const verb = st.lite ? cheapVerb(2.2, bus) : conv(2.6, 3); const verbIn = ac.createGain(); verbIn.connect(verb);
+  const gateVerb = st.lite ? cheapVerb(0.4, bus, true) : conv(0.45, 0.6); const gateIn = ac.createGain(); gateIn.connect(gateVerb);
   const dly = ac.createDelay(2), fb = ac.createGain(), dlf = ac.createBiquadFilter(), dlyIn = ac.createGain();
   dlf.type = 'lowpass'; dlf.frequency.value = 3200; dlyIn.connect(dly); dly.connect(dlf); dlf.connect(fb); fb.connect(dly); dlf.connect(bus);
   const lay = {};
   for (const k of ['drums', 'bass', 'pad', 'arp', 'guitar', 'lead', 'rise', 'acoustic', 'fxhit', 'track']) { const g = ac.createGain(); g.connect(bus); lay[k] = g; }
   const duck = ac.createGain(); duck.connect(lay.bass); const duckPad = ac.createGain(); duckPad.connect(lay.pad);
-  const drive = ac.createWaveShaper(); drive.curve = driveCurve(st.fx.drive); drive.oversample = '2x';
+  const drive = ac.createWaveShaper(); drive.curve = driveCurve(st.fx.drive); drive.oversample = st.lite ? 'none' : '2x';
   const cab = ac.createBiquadFilter(); cab.type = 'lowpass'; cab.frequency.value = 3800; cab.Q.value = 0.9;
   const cab2 = ac.createBiquadFilter(); cab2.type = 'peaking'; cab2.frequency.value = 1500; cab2.gain.value = 4;
   const guitarIn = ac.createGain(); guitarIn.connect(drive); drive.connect(cab); cab.connect(cab2); cab2.connect(lay.guitar);
@@ -76,7 +90,7 @@ function osc(type, f, t, end, det) { const o = ac.createOscillator(); o.type = t
 const VOICE_ENDS = [];
 let voiceWarned = 0, VOICE_SKIPS = 0;
 function voicesAlive() { if (!ac) return 0; const now = ac.currentTime; let w = 0; for (let i = 0; i < VOICE_ENDS.length; i++) if (VOICE_ENDS[i] > now) VOICE_ENDS[w++] = VOICE_ENDS[i]; VOICE_ENDS.length = w; return w; }
-function voiceCap() { return st.lite ? 140 : 220; }
+function voiceCap() { return st.lite ? 100 : 220; }
 function voiceRoom(e) {
   const n = voicesAlive(), cap = voiceCap(); if (n < cap * 0.75) return true;
   const key = e.kind === 'kick' || e.kind === 'snare' || e.kind === 'bass' || (e.kind === 'mel' && e.lane === 'lead');
