@@ -7,7 +7,7 @@
  *  2. Listening: the same four bars of a full band play live, round and round, with the load meter.
  * Everything goes to md-bench.log in the home folder (Home over the USB cable).
  *
- * Buttons: A  start the band again   START  switch 44.1 / 32 kHz   R2  reset peak   SELECT  quit
+ * Buttons: A  start the band again   START  switch 44.1 / 32 kHz   L1/R1  buffer size   R2  reset peak   SELECT  quit
  * MD_TEST_SECONDS=n quits after n seconds (for testing under QEMU).
  * Plain C99 with SDL2 (2.0.16 on the device). See README.md in this folder. */
 
@@ -24,7 +24,9 @@
 #define SCREEN_W 320
 #define SCREEN_H 240
 #define POOL 64            /* voice pool for the live band */
-#define FRAMES 512         /* audio buffer, as in Phase 0 */
+#define FRAMES 512         /* md-core is given at most this many frames at a time */
+static const int g_bufsizes[3] = { 512, 1024, 2048 };
+static int g_bufi;
 
 /* ------------------------------------------------------------------ log */
 
@@ -116,6 +118,69 @@ static void sched_run(Sched *sc, MdEngine *e, double upto)
     }
 }
 
+/* ------------------------------------------------------------------ the chip itself */
+/* How many clock cycles simple operations take, to decide how md-core should do its arithmetic. */
+
+static volatile float g_sinkf, g_onef = 1e-7f, g_kf = 0.999f;
+static volatile int32_t g_sinki, g_onei = 3;
+
+static void micro_line(const char *what, double secs, double ops, int mhz)
+{
+    logf_("chip: %-44s %6.1f cycles", what, secs * (mhz > 0 ? mhz : 996) * 1e6 / ops);
+}
+
+static void micro(int mhz)
+{
+    const long N = 1000000;
+    float buf[64], x = 0, y = g_onef, k = g_kf, x0 = 0, x1 = 0, x2 = 0, x3 = 0;
+    int32_t ib[64], ix = 0, iy = g_onei;
+    double t;
+    long i;
+    int j, r;
+
+    t = now_s(); for (i = 0; i < N; i++) { x += y; x += y; x += y; x += y; } t = now_s() - t;
+    g_sinkf = x; micro_line("float add, each waiting for the last", t, 4.0 * N, mhz);
+    t = now_s(); for (i = 0; i < N; i++) { x0 = x0 * k + y; x1 = x1 * k + y; x2 = x2 * k + y; x3 = x3 * k + y; } t = now_s() - t;
+    g_sinkf = x0 + x1 + x2 + x3; micro_line("float multiply-add, 4 side by side (each)", t, 4.0 * N, mhz);
+#define KEEP(v) __asm__ volatile ("" : "+r"(v))   /* stops the compiler working the loop out in advance */
+    t = now_s(); for (i = 0; i < N; i++) { ix += iy; KEEP(ix); ix ^= iy; KEEP(ix); ix += iy; KEEP(ix); ix ^= iy; KEEP(ix); } t = now_s() - t;
+    g_sinki = ix; micro_line("whole-number add, each waiting for the last", t, 4.0 * N, mhz);
+
+    /* a biquad filter, as in md-core, over a 64-sample block: float, then 32-bit fixed point */
+    for (j = 0; j < 64; j++) { buf[j] = (float)((j * 37) % 64) / 32.0f - 1.0f; ib[j] = (int32_t)(buf[j] * 1073741824.0f); }
+    {
+        float b0 = 0.02f, b1 = 0.04f, b2 = 0.02f, a1 = -1.6f, a2 = 0.68f, z1 = 0, z2 = 0;
+        t = now_s();
+        for (r = 0; r < N / 64; r++) for (j = 0; j < 64; j++) {
+            float in = buf[j], o = b0 * in + z1;
+            z1 = b1 * in - a1 * o + z2; z2 = b2 * in - a2 * o; buf[j] = o * 0.5f + in * 0.5f;
+        }
+        t = now_s() - t; g_sinkf = z1 + buf[3];
+        micro_line("float biquad filter, per sample", t, (double)(N / 64) * 64, mhz);
+    }
+    {
+        int32_t c0 = 21474836, c1 = 42949672, c2 = 21474836, d1 = -1717986918, d2 = 730144440;   /* Q2.30 */
+        int32_t xa = 0, xb = 0, ya = 0, yb = 0;
+        t = now_s();
+        for (r = 0; r < N / 64; r++) for (j = 0; j < 64; j++) {
+            int32_t in = ib[j], o;
+            int64_t acc = (int64_t)c0 * in + (int64_t)c1 * xa + (int64_t)c2 * xb - (int64_t)d1 * ya - (int64_t)d2 * yb;
+            o = (int32_t)(acc >> 30);
+            xb = xa; xa = in; yb = ya; ya = o; ib[j] = (o >> 1) + (in >> 1);
+        }
+        t = now_s() - t; g_sinki = ya + ib[5];
+        micro_line("fixed-point biquad filter, per sample", t, (double)(N / 64) * 64, mhz);
+    }
+    t = now_s(); for (i = 0; i < N / 20; i++) x += powf(1.0001f, (float)(i & 255)); t = now_s() - t;
+    g_sinkf = x; micro_line("powf", t, N / 20.0, mhz);
+    t = now_s(); for (i = 0; i < N / 20; i++) x += sinf((float)(i & 255) * 0.01f); t = now_s() - t;
+    g_sinkf = x; micro_line("sinf", t, N / 20.0, mhz);
+    t = now_s(); for (i = 0; i < N / 20; i++) x += expf((float)(i & 255) * -0.01f); t = now_s() - t;
+    g_sinkf = x; micro_line("expf", t, N / 20.0, mhz);
+    t = now_s(); for (i = 0; i < N / 20; i++) x += 1.0f / ((float)(i & 255) + 1.5f); t = now_s() - t;
+    g_sinkf = x; micro_line("float divide", t, N / 20.0, mhz);
+}
+
 /* ------------------------------------------------------------------ timing (silent) */
 
 typedef struct { char name[32]; int notes, voices; double usps; double per_note; double fit; } Result;
@@ -165,8 +230,10 @@ static void bench_one(const char *name, NoteFn fn, int which, const MdSettings *
     Result *r = &g_res[g_nres];
     double us;
     int k;
+    MdSettings dry = *st;
     if (!e || g_nres >= 48) return;
-    md_set_settings(e, st);
+    dry.reverb = 0; dry.delay = 0;   /* the notes alone; the effects are timed with the band */
+    md_set_settings(e, &dry);
     for (k = 0; k < nnotes; k++) fn(e, which, k);
     us = time_render(e, secs, NULL, NULL);
     md_stats(e, &ms);
@@ -180,6 +247,21 @@ static void bench_one(const char *name, NoteFn fn, int which, const MdSettings *
           r->name, nnotes, r->voices, us, us * sr / 1e4, r->per_note, r->per_note * read_cpu_mhz(), r->fit);
     g_nres++;
     md_destroy(e);
+}
+
+static double band_time(int sr, const MdSettings *st, double *worst, int *peak)
+{
+    MdEngine *e = md_create(sr, POOL, 12345u);
+    Sched sc = { 0, 0 };
+    MdStats ms;
+    double us;
+    if (!e) return 0;
+    md_set_settings(e, st);
+    us = time_render(e, g_loop_len * 2, worst, &sc);
+    md_stats(e, &ms);
+    if (peak) *peak = ms.voices_peak;
+    md_destroy(e);
+    return us;
 }
 
 /* ------------------------------------------------------------------ screen */
@@ -258,7 +340,7 @@ static void progress(const char *step, int i, int n)
 typedef struct {
     MdEngine *e;
     Sched sc;
-    int freq;
+    int freq, frames;
     float buf[2 * FRAMES];
     volatile double load_avg, load_peak;
     volatile int gaps, callbacks, voices;
@@ -273,7 +355,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
     Uint64 t0 = SDL_GetPerformanceCounter();
     Sint16 *out = (Sint16 *)stream;
     int frames = len / 4, done = 0, i;
-    if (a->last && a->callbacks > a->freq / FRAMES) {
+    if (a->last && a->callbacks > a->freq / frames) {
         double gap = (double)(t0 - a->last) / g_pf;
         if (gap > 1.8 * frames / a->freq) a->gaps++;
     }
@@ -294,7 +376,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         md_stats(a->e, &ms);
         a->voices = ms.voices_active;
         a->load_avg = a->load_avg * 0.9 + load * 0.1;
-        if (load > a->load_peak && a->callbacks > a->freq / FRAMES) a->load_peak = load;
+        if (load > a->load_peak && a->callbacks > a->freq / frames) a->load_peak = load;
         a->callbacks++;
     }
 }
@@ -308,11 +390,12 @@ static int live_open(int freq)
     if (g_live.e) md_destroy(g_live.e);
     memset(&g_live, 0, sizeof g_live);
     SDL_zero(want);
-    want.freq = freq; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = FRAMES;
+    want.freq = freq; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = (Uint16)g_bufsizes[g_bufi];
     want.callback = audio_cb; want.userdata = &g_live;
-    g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+    g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
     if (!g_dev) { logf_("audio: could not open: %s", SDL_GetError()); return -1; }
     g_live.freq = have.freq;
+    g_live.frames = have.samples;
     g_live.e = md_create(have.freq, POOL, 12345u);
     if (!g_live.e) { logf_("md_create failed"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return -1; }
     md_default_settings(&st);
@@ -370,9 +453,8 @@ int main(int argc, char **argv)
     char logpath[512], name[40];
     const char *home = getenv("HOME"), *test_secs = getenv("MD_TEST_SECONDS");
     int running = 1, i, steps, step = 0, mhz, rate_hi = 1;
-    double fx_worst, band_us, band_worst, band32_us, band32_worst, lo = 1e9, hi = 0;
-    MdStats ms;
-    Uint32 started, last_log = 0;
+    double fx_worst, band_us, band_dry_us, band_worst, band32_us, band32_worst, lo = 1e9, hi = 0;
+    Uint32 started, last_log = 0, last_draw = 0;
     (void)argc; (void)argv;
 
     snprintf(logpath, sizeof logpath, "%s/md-bench.log", home ? home : ".");
@@ -405,14 +487,16 @@ int main(int argc, char **argv)
     /* ---- 1. timing, silent ---- */
     md_default_settings(&st);
     steps = 1 + MD_INST_COUNT + MD_PAD_COUNT + MD_BASS_COUNT + MD_KIT_COUNT + 2;
-    progress("EFFECTS ON THEIR OWN", step++, steps);
+    progress("THE CHIP ITSELF", step, steps);
+    micro(mhz);
+    progress("SILENCE", step++, steps);
     {
         MdEngine *e = md_create(44100, POOL, 1u);
         if (!e) { logf_("md_create failed"); return 1; }
         md_set_settings(e, &st);
         g_fx_usps = time_render(e, 2.0, &fx_worst, NULL);
         md_destroy(e);
-        logf_("timing: effects on their own (reverb, echo, gated reverb, compressor, limiter): %.2f us/sample, load %.1f%%",
+        logf_("timing: silence (effects with nothing to do): %.2f us/sample, load %.1f%%",
               g_fx_usps, g_fx_usps * 4.41);
     }
     for (i = 0; i < MD_INST_COUNT; i++) {
@@ -441,27 +525,23 @@ int main(int argc, char **argv)
     }
     progress("THE BAND, 44.1 KHZ", step++, steps);
     {
-        MdEngine *e = md_create(44100, POOL, 12345u);
-        Sched sc = { 0, 0 };
-        md_set_settings(e, &st);
-        band_us = time_render(e, g_loop_len * 2, &band_worst, &sc);
-        md_stats(e, &ms);
-        md_destroy(e);
+        MdSettings dryst = st;
+        double w2;
+        int pk;
+        band_us = band_time(44100, &st, &band_worst, &pk);
         logf_("timing: the band (4 bars, played twice) at 44100 Hz: %.2f us/sample, load %.1f%%, worst block %.1f%%, peak voices %d",
-              band_us, band_us * 4.41, band_worst * 100, ms.voices_peak);
+              band_us, band_us * 4.41, band_worst * 100, pk);
+        dryst.reverb = 0; dryst.delay = 0; dryst.gate = 0;
+        band_dry_us = band_time(44100, &dryst, &w2, NULL);
+        logf_("timing: the band with no reverb, echo or gated reverb: %.2f us/sample, load %.1f%%, so the effects cost %.1f%%",
+              band_dry_us, band_dry_us * 4.41, (band_us - band_dry_us) * 4.41);
     }
     progress("THE BAND, 32 KHZ", step++, steps);
-    {
-        MdEngine *e = md_create(32000, POOL, 12345u);
-        Sched sc = { 0, 0 };
-        md_set_settings(e, &st);
-        band32_us = time_render(e, g_loop_len * 2, &band32_worst, &sc);
-        md_destroy(e);
-        logf_("timing: the band at 32000 Hz: %.2f us/sample, load %.1f%%, worst block %.1f%%",
-              band32_us, band32_us * 3.2, band32_worst * 100);
-    }
-    logf_("summary: effects %.1f%% of the chip; one note %.2f to %.2f us/sample; at 44.1 kHz between %.0f and %.0f notes at once fit in half the chip",
-          g_fx_usps * 4.41, lo, hi, (0.5e6 / 44100 - g_fx_usps) / hi, (0.5e6 / 44100 - g_fx_usps) / lo);
+    band32_us = band_time(32000, &st, &band32_worst, NULL);
+    logf_("timing: the band at 32000 Hz: %.2f us/sample, load %.1f%%, worst block %.1f%%",
+          band32_us, band32_us * 3.2, band32_worst * 100);
+    logf_("summary: effects while the band plays %.1f%% of the chip; one note %.2f to %.2f us/sample; at 44.1 kHz between %.0f and %.0f notes at once fit in half the chip beside them",
+          (band_us - band_dry_us) * 4.41, lo, hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / lo);
 
     /* ---- 2. listening ---- */
     live_open(44100);
@@ -476,20 +556,24 @@ int main(int argc, char **argv)
                 case SDLK_LCTRL: SDL_LockAudioDevice(g_dev); g_live.sc.next = 0; g_live.sc.base = md_time(g_live.e) + 0.1; SDL_UnlockAudioDevice(g_dev); break;
                 case SDLK_RETURN: rate_hi = !rate_hi; live_open(rate_hi ? 44100 : 32000); break;
                 case SDLK_PAGEDOWN: g_live.load_peak = 0; g_live.gaps = 0; break;
+                case SDLK_TAB: if (g_bufi > 0) { g_bufi--; live_open(rate_hi ? 44100 : 32000); } break;
+                case SDLK_BACKSPACE: if (g_bufi < 2) { g_bufi++; live_open(rate_hi ? 44100 : 32000); } break;
                 default: break;
             }
         }
         if (test_secs && now - started > (Uint32)(atoi(test_secs) * 1000)) running = 0;
         if (now - last_log > 10000) {
-            logf_("live: %d Hz, load avg %.1f%% peak %.1f%%, gaps %d, voices now %d, CPU %d MHz",
-                  g_live.freq, 100 * g_live.load_avg, 100 * g_live.load_peak, g_live.gaps, g_live.voices, read_cpu_mhz());
+            logf_("live: %d Hz, buffer %d, load avg %.1f%% peak %.1f%%, gaps %d, voices now %d, CPU %d MHz",
+                  g_live.freq, g_live.frames, 100 * g_live.load_avg, 100 * g_live.load_peak, g_live.gaps, g_live.voices, read_cpu_mhz());
             last_log = now;
         }
+        if (now - last_draw < 100) { SDL_Delay(10); continue; }   /* the screen 10 times a second: more of the chip for the sound */
+        last_draw = now;
         {
             double ld = g_live.load_avg, pk = g_live.load_peak;
             int barw = (int)(ld * 300), px = (int)(pk * 300), r = 12;
             header("PLAYING THE BAND (4 BARS, ROUND AND ROUND)");
-            text(1, 4, DIM, "SOUND"); text(9, 4, FG, "%d HZ, BUFFER %d", g_live.freq, FRAMES);
+            text(1, 4, DIM, "SOUND"); text(9, 4, FG, "%d HZ, BUFFER %d (%.0f MS)", g_live.freq, g_live.frames, 1000.0 * g_live.frames / g_live.freq);
             text(1, 5, DIM, "LOAD"); text(9, 5, FG, "NOW %3.0f%%  PEAK %3.0f%%  GAPS %d", 100 * ld, 100 * pk, g_live.gaps);
             fill(10, 50, 300, 8, 0xFF2A333C);
             fill(10, 50, barw > 300 ? 300 : barw, 8, ld < 0.5 ? 0xFF4CC36A : ld < 0.8 ? 0xFFF0B030 : 0xFFE04848);
@@ -498,16 +582,16 @@ int main(int argc, char **argv)
             text(1, 8, DIM, "VOICES"); text(9, 8, FG, "%d SOUNDING", g_live.voices);
             text(1, 9, DIM, "CARD 2"); text(9, 9, FG, "%s", g_card);
             text(1, 11, HI, "TIMING RESULTS (44.1 KHZ)");
-            text(1, r++, FG, "EFFECTS ALONE   %4.1f%% OF THE CHIP", g_fx_usps * 4.41);
+            text(1, r++, FG, "EFFECTS (BUSY)  %4.1f%% OF THE CHIP", (band_us - band_dry_us) * 4.41);
             text(1, r++, FG, "THE BAND        %4.1f%% (WORST MOMENT %3.0f%%)", band_us * 4.41, band_worst * 100);
             text(1, r++, FG, "THE BAND 32KHZ  %4.1f%%", band32_us * 3.2);
-            text(1, r++, FG, "NOTES AT ONCE IN HALF THE CHIP: %.0f TO %.0f", (0.5e6 / 44100 - g_fx_usps) / hi, (0.5e6 / 44100 - g_fx_usps) / lo);
+            text(1, r++, FG, "NOTES AT ONCE IN HALF THE CHIP: %.0f TO %.0f", (0.5e6 / 44100 - (band_us - band_dry_us)) / hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / lo);
             text(1, r++, DIM, "(DEPENDS ON THE SOUND; DETAILS IN THE LOG)");
-            text(1, 22, DIM, "A  START THE BAND AGAIN   START  44/32 KHZ");
-            text(1, 23, DIM, "R2  RESET PEAK            SELECT  QUIT");
+            text(1, 21, DIM, "A  START THE BAND AGAIN   START  44/32 KHZ");
+            text(1, 22, DIM, "L1/R1  BUFFER SIZE        R2  RESET PEAK");
+            text(1, 23, DIM, "SELECT  QUIT");
             text(1, 26, DIM, "LOG: %s", logpath);
             present();
-            if (!(ri.flags & SDL_RENDERER_PRESENTVSYNC)) SDL_Delay(30);
         }
     }
     logf_("quit: %d Hz, load avg %.1f%% peak %.1f%%, gaps %d", g_live.freq, 100 * g_live.load_avg, 100 * g_live.load_peak, g_live.gaps);

@@ -4,7 +4,7 @@
 
 #include "md_core.h"
 
-#define MD_BLOCK 32          /* parameters are worked out once per block of this many frames */
+#define MD_BLOCK 64          /* parameters are worked out once per block of this many frames */
 #define MD_MAX_SRC 7         /* oscillators (or noise, or a string) in one voice */
 #define MD_MAX_FILT 3
 #define MD_MAX_PEV 6         /* automation events per parameter */
@@ -40,6 +40,7 @@ typedef struct {
     float q, gain_db;
     MdParam freq;
     float last_f;            /* coefficients are recalculated only when the frequency moves */
+    float cq, cgain, ql, A;  /* q and gain_db as last seen, and what they work out to (saves pow) */
     float b0, b1, b2, a1, a2, z1, z2;
 } MdFilter;
 
@@ -121,6 +122,10 @@ struct MdEngine {
     /* per-block mix buffers: each destination is stereo */
     float bufL[MD_NBUF][MD_BLOCK], bufR[MD_NBUF][MD_BLOCK];
     float verb_in[MD_BLOCK], gate_in[MD_BLOCK], dly_in[MD_BLOCK];
+    /* which of those have anything in them this block (the rest are left at zero and skipped) */
+    unsigned char touched[MD_NBUF]; int verb_touched, gate_touched, dly_touched;
+    int dly_quiet;           /* samples since the echo last had anything audible in it */
+    int guitar_hold;         /* samples the guitar's drive and cabinet keep running after the last input */
 
     /* the graph (buildGraph) */
     float lay_gain[MD_LAY_COUNT];
@@ -136,6 +141,7 @@ struct MdEngine {
         MdFilter lp[4];
         float fb[4], pl[4], pr[4];
         float out;
+        int idle;                                     /* silent with nothing coming in: skipped */
     } verb, gate_verb;
     float verb_in_gain;
 
@@ -147,6 +153,7 @@ struct MdEngine {
         float lin_thr, slope, k, knee_thr, knee_thr_db, yknee_thr_db, makeup;
         float att, rel, gain;
         float *dl, *dr; int dlen, dpos;
+        float gtab[1025], gx0, gstep_inv, gxmax;      /* target gain against level, lin_thr to gxmax */
     } comp, lim;
     float master;
 };

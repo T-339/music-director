@@ -38,5 +38,13 @@ wait about half a minute while it times the engine (no sound yet), listen to the
 - [ ] Run on the real RG280V (waiting for Terry)
 - [x] Web app files not touched
 
+## Second round (same day)
+The first engine test showed md-core too heavy (the band at 64% of the chip, crackling; effects 19% with nothing
+playing). md-core was reworked for speed without changing its sound (all 55 comparison cases still match; under QEMU
+the band takes about half the time): block-by-block stages, 64-sample blocks, cheaper filter set-up, a lookup table
+in the compressor, idle effects skipped, denormals flushed. The test app now also times the chip's basic operations
+(floating point against fixed point), times the effects while the band plays, offers bigger buffers (L1/R1) and
+redraws the screen 10 times a second.
+
 ## Open questions
 - How many notes at once to allow, and whether to run at 44.1 or 32 kHz, wait for `md-bench.log`.

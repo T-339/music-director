@@ -88,6 +88,19 @@ float md_rand(MdEngine *e) { return (xs32(&e->rng) >> 8) * (1.0f / 16777216.0f);
 float md_rnd(MdEngine *e, float a, float b) { return a + md_rand(e) * (b - a); }
 float md_mtof(float m) { return 440.0f * powf(2.0f, (m - 69.0f) / 12.0f); }
 
+/* ================================================================ sine table */
+
+#define SIN_N 4096
+static float g_sin[SIN_N + 1];
+static inline float sin_tab(float ph)   /* ph in cycles, 0..1 */
+{
+    float x = ph * SIN_N;
+    int i = (int)x;
+    float f = x - (float)i;
+    i &= SIN_N - 1;
+    return g_sin[i] + (g_sin[i + 1] - g_sin[i]) * f;
+}
+
 /* ================================================================ filters (Web Audio's BiquadFilterNode) */
 
 void md_filter_init(MdFilter *f, int type, float freq, float q)
@@ -98,36 +111,46 @@ void md_filter_init(MdFilter *f, int type, float freq, float q)
     f->last_f = -1;
 }
 
+/* Web Audio's formulas, worked out in single precision from the sine table: called every block while a
+   filter sweeps, and double-precision sin, cos and pow cost thousands of cycles each on the RG280V. */
 void md_filter_coefs(MdFilter *f, float freq, int sr)
 {
-    double nyq = sr * 0.5, fr = freq, w0, c, s, alpha, A, b0, b1, b2, a0, a1, a2, ql;
-    if (fr < 1) fr = 1;
-    if (fr > nyq * 0.999) fr = nyq * 0.999;
-    w0 = 2 * M_PI * fr / sr; c = cos(w0); s = sin(w0);
-    A = pow(10.0, f->gain_db / 40.0);
+    float fr = freq, nyq = sr * 0.5f, ph, s, sh, omc, c, alpha, A, b0, b1, b2, a0, a1, a2, inv;
+    if (fr < 1.0f) fr = 1.0f;
+    if (fr > nyq * 0.999f) fr = nyq * 0.999f;
+    if (f->q != f->cq || f->gain_db != f->cgain || f->ql == 0.0f) {
+        f->cq = f->q; f->cgain = f->gain_db;
+        f->ql = powf(10.0f, f->q / 20.0f);      /* Web Audio: Q in dB for lowpass and highpass */
+        f->A = powf(10.0f, f->gain_db / 40.0f);
+    }
+    A = f->A;
+    ph = fr / (float)sr;                         /* w0 / 2 pi */
+    s = sin_tab(ph);
+    sh = sin_tab(ph * 0.5f);
+    omc = 2.0f * sh * sh;                        /* 1 - cos w0, accurate for low frequencies too */
+    c = 1.0f - omc;
     switch (f->type) {
     case FT_LOWPASS:
     case FT_HIGHPASS:
-        ql = pow(10.0, f->q / 20.0);           /* Web Audio: Q in dB for these two */
-        alpha = s / (2 * ql);
-        if (f->type == FT_LOWPASS) { b0 = (1 - c) / 2; b1 = 1 - c; b2 = (1 - c) / 2; }
-        else { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = (1 + c) / 2; }
-        a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha;
+        alpha = s / (2.0f * f->ql);
+        if (f->type == FT_LOWPASS) { b0 = omc * 0.5f; b1 = omc; b2 = omc * 0.5f; }
+        else { b0 = (2.0f - omc) * 0.5f; b1 = -(2.0f - omc); b2 = (2.0f - omc) * 0.5f; }
+        a0 = 1.0f + alpha; a1 = -2.0f * c; a2 = 1.0f - alpha;
         break;
     case FT_BANDPASS:
-        alpha = s / (2 * (f->q > 1e-4 ? f->q : 1e-4));
-        b0 = alpha; b1 = 0; b2 = -alpha; a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha;
+        alpha = s / (2.0f * (f->q > 1e-4f ? f->q : 1e-4f));
+        b0 = alpha; b1 = 0; b2 = -alpha; a0 = 1.0f + alpha; a1 = -2.0f * c; a2 = 1.0f - alpha;
         break;
     case FT_PEAKING:
-        alpha = s / (2 * (f->q > 1e-4 ? f->q : 1e-4));
-        b0 = 1 + alpha * A; b1 = -2 * c; b2 = 1 - alpha * A;
-        a0 = 1 + alpha / A; a1 = -2 * c; a2 = 1 - alpha / A;
+        alpha = s / (2.0f * (f->q > 1e-4f ? f->q : 1e-4f));
+        b0 = 1.0f + alpha * A; b1 = -2.0f * c; b2 = 1.0f - alpha * A;
+        a0 = 1.0f + alpha / A; a1 = -2.0f * c; a2 = 1.0f - alpha / A;
         break;
     case FT_HIGHSHELF:
     case FT_LOWSHELF: {
-        double sa;
-        alpha = s / 2 * sqrt(2.0);              /* shelf slope S = 1 */
-        sa = 2 * sqrt(A) * alpha;
+        float sa;
+        alpha = s * 0.70710678f;                 /* s / 2 * sqrt(2): shelf slope S = 1 */
+        sa = 2.0f * sqrtf(A) * alpha;
         if (f->type == FT_HIGHSHELF) {
             b0 = A * ((A + 1) + (A - 1) * c + sa); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - sa);
             a0 = (A + 1) - (A - 1) * c + sa; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - sa;
@@ -140,8 +163,8 @@ void md_filter_coefs(MdFilter *f, float freq, int sr)
     default:
         b0 = 1; b1 = b2 = 0; a0 = 1; a1 = a2 = 0;
     }
-    f->b0 = (float)(b0 / a0); f->b1 = (float)(b1 / a0); f->b2 = (float)(b2 / a0);
-    f->a1 = (float)(a1 / a0); f->a2 = (float)(a2 / a0);
+    inv = 1.0f / a0;
+    f->b0 = b0 * inv; f->b1 = b1 * inv; f->b2 = b2 * inv; f->a1 = a1 * inv; f->a2 = a2 * inv;
     f->last_f = freq;
 }
 
@@ -153,51 +176,12 @@ static void filter_update(MdFilter *f, double t, int sr)
 
 /* ================================================================ oscillators */
 
-#define SIN_N 4096
-static float g_sin[SIN_N + 1];
-
-static inline float sin_tab(float ph)   /* ph in cycles, 0..1 */
-{
-    float x = ph * SIN_N;
-    int i = (int)x;
-    float f = x - (float)i;
-    i &= SIN_N - 1;
-    return g_sin[i] + (g_sin[i + 1] - g_sin[i]) * f;
-}
 
 static inline float poly_blep(float t, float dt)
 {
     if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
     if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }
     return 0.0f;
-}
-
-static inline float osc_next(MdSrc *s, float inc, uint32_t *rng)
-{
-    float ph = s->phase, y;
-    switch (s->type) {
-    case SRC_SINE: y = sin_tab(ph); break;
-    case SRC_SAW: y = 2.0f * ph - 1.0f - poly_blep(ph, inc); break;
-    case SRC_SQUARE: {
-        float p2 = ph + 0.5f; if (p2 >= 1.0f) p2 -= 1.0f;
-        y = (ph < 0.5f ? 1.0f : -1.0f) + poly_blep(ph, inc) - poly_blep(p2, inc);
-        break;
-    }
-    case SRC_TRI: y = ph < 0.25f ? 4.0f * ph : (ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f); break;
-    case SRC_NOISE: {
-        /* Web Audio plays a buffer that starts between two samples by reading between them, which
-           softens noise a little: frac is that position, phase holds the next sample */
-        float nx = (xs32(rng) >> 8) * (2.0f / 16777216.0f) - 1.0f;
-        y = ph + (nx - ph) * s->frac;
-        s->phase = nx;
-        return y;
-    }
-    default: return 0.0f;
-    }
-    ph += inc;
-    if (ph >= 1.0f) ph -= (float)(int)ph;
-    s->phase = ph;
-    return y;
 }
 
 /* ================================================================ plucked strings (ksBuffer / ksBufferV, run live) */
@@ -364,23 +348,110 @@ void md_duck(MdEngine *e, double t)
     }
 }
 
+/* Each stage of a voice works through the whole block in its own loop, with what it needs held in local
+   variables. Writing into a float buffer one sample at a time would make the compiler reload every filter
+   setting and state from the voice after each write (it can't rule out that they share memory), which is
+   slow on the RG280V's chip. */
+
+static void src_block(MdVoice *v, MdSrc *s, float inc, float rate, float *restrict dst, int m, int first)
+{
+    float ph = s->phase, g = s->gain, y;
+    int i;
+    switch (s->type) {
+    case SRC_SINE:
+        for (i = 0; i < m; i++) {
+            float x = ph * SIN_N; int j = (int)x; float f = x - (float)j;
+            j &= SIN_N - 1;
+            y = (g_sin[j] + (g_sin[j + 1] - g_sin[j]) * f) * g;
+            dst[i] = first ? y : dst[i] + y;
+            ph += inc; if (ph >= 1.0f) ph -= 1.0f;
+        }
+        break;
+    case SRC_SAW:
+        for (i = 0; i < m; i++) {
+            y = (2.0f * ph - 1.0f - poly_blep(ph, inc)) * g;
+            dst[i] = first ? y : dst[i] + y;
+            ph += inc; if (ph >= 1.0f) ph -= 1.0f;
+        }
+        break;
+    case SRC_SQUARE:
+        for (i = 0; i < m; i++) {
+            float p2 = ph + 0.5f; if (p2 >= 1.0f) p2 -= 1.0f;
+            y = ((ph < 0.5f ? 1.0f : -1.0f) + poly_blep(ph, inc) - poly_blep(p2, inc)) * g;
+            dst[i] = first ? y : dst[i] + y;
+            ph += inc; if (ph >= 1.0f) ph -= 1.0f;
+        }
+        break;
+    case SRC_TRI:
+        for (i = 0; i < m; i++) {
+            y = (ph < 0.25f ? 4.0f * ph : (ph < 0.75f ? 2.0f - 4.0f * ph : 4.0f * ph - 4.0f)) * g;
+            dst[i] = first ? y : dst[i] + y;
+            ph += inc; if (ph >= 1.0f) ph -= 1.0f;
+        }
+        break;
+    case SRC_NOISE: {
+        uint32_t r = v->rng; float fr = s->frac;
+        for (i = 0; i < m; i++) {
+            float nx;
+            r ^= r << 13; r ^= r >> 17; r ^= r << 5;
+            nx = (r >> 8) * (2.0f / 16777216.0f) - 1.0f;
+            y = (ph + (nx - ph) * fr) * g;      /* read between samples: see md_voice_new */
+            dst[i] = first ? y : dst[i] + y;
+            ph = nx;
+        }
+        v->rng = r ? r : 0x9E3779B9u;
+        s->phase = ph;
+        return;
+    }
+    case SRC_KS:
+        for (i = 0; i < m; i++) { y = ks_next(v, rate) * g; dst[i] = first ? y : dst[i] + y; }
+        return;
+    default:
+        if (first) for (i = 0; i < m; i++) dst[i] = 0.0f;
+        return;
+    }
+    if (ph >= 1.0f || ph < 0.0f) ph -= floorf(ph);
+    s->phase = ph;
+}
+
+static void filter_block(MdFilter *f, const float *in, float *out, int m)
+{
+    float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2;
+    int i;
+    for (i = 0; i < m; i++) {
+        float x = in[i], y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        out[i] = y;
+    }
+    f->z1 = z1; f->z2 = z2;
+}
+
+static void shape_block(MdCurve cv, float *buf, int m, float post)
+{
+    int i;
+    for (i = 0; i < m; i++) buf[i] = md_shape(cv, buf[i]) * post;
+}
+
 static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
 {
-    int s0 = (int)(v->start - bstart), s1 = (int)(v->stop - bstart), i, k;
+    int s0 = (int)(v->start - bstart), s1 = (int)(v->stop - bstart), i, k, m, hasA = 0, hasB = 0;
     double t0, t1;
-    float pitch, vibc = 0.0f, inc[MD_MAX_SRC], e0, e1, tr0 = 1, tr1 = 1, sv, sd, sg, rate = 1.0f, de, dt;
-    float *L = e->bufL[v->dest], *R = e->bufR[v->dest];
+    float pitch, vibc = 0.0f, inc[MD_MAX_SRC], e0, e1, tr0 = 1, tr1 = 1, sv, sd, sg, rate = 1.0f, de, g;
+    float A[MD_BLOCK], B[MD_BLOCK], P[MD_BLOCK];
+    float *L, *R;
     if (v->stop <= bstart) { v->active = 0; return; }
     if (s0 < 0) s0 = 0;
     if (s1 > n) s1 = n;
     if (s0 >= s1) return;
+    m = s1 - s0;
     t0 = (double)(bstart + s0) / e->sr;
     t1 = (double)(bstart + s1) / e->sr;
 
     pitch = md_param_get(&v->pitch, t0);
     if (v->vib_rate > 0) {
         vibc = md_param_get(&v->vib_depth, t0) * sin_tab(v->vib_phase);
-        v->vib_phase += v->vib_rate * (s1 - s0) / e->sr;
+        v->vib_phase += v->vib_rate * m / e->sr;
         v->vib_phase -= (float)(int)v->vib_phase;
     }
     for (k = 0; k < v->nsrc; k++) {
@@ -395,7 +466,7 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
     e1 = md_param_get(&v->env, t1);
     if (v->trem_rate > 0) {
         tr0 = 1.0f + v->trem_depth * sin_tab(v->trem_phase);
-        v->trem_phase += v->trem_rate * (s1 - s0) / e->sr;
+        v->trem_phase += v->trem_rate * m / e->sr;
         v->trem_phase -= (float)(int)v->trem_phase;
         tr1 = 1.0f + v->trem_depth * sin_tab(v->trem_phase);
     }
@@ -403,35 +474,53 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
     sd = md_param_get(&v->send_dly, t0);
     sg = md_param_get(&v->send_gate, t0);
     e0 *= tr0; e1 *= tr1;
-    de = (e1 - e0) / (float)(s1 - s0);
-    dt = 0;
+    de = (e1 - e0) / (float)m;
 
-    for (i = s0; i < s1; i++) {
-        float a = 0.0f, b = 0.0f, x, y, g = e0 + de * dt;
-        dt += 1.0f;
-        for (k = 0; k < v->nsrc; k++) {
-            MdSrc *s = &v->src[k];
-            float o = s->type == SRC_KS ? ks_next(v, rate) : osc_next(s, inc[k], &v->rng);
-            if (s->route) b += o * s->gain; else a += o * s->gain;
-        }
-        a *= v->pre;
-        if (v->shape.c && !v->shape_after_env) a = md_shape(v->shape, a);
-        if (v->fpar) {
-            float acc = 0.0f;
-            for (k = 0; k < v->nf; k++) acc += v->fgain[k] * md_filter_run(&v->f[k], a);
-            a = acc;
-        } else {
-            for (k = 0; k < v->nf; k++) a = md_filter_run(&v->f[k], a);
-        }
-        x = a * v->postA + b * v->postB;
-        y = x * g;
-        if (v->shape_after_env && v->shape.c) y = md_shape(v->shape, y) * v->post;
-        if (v->panned) { L[i] += y * v->dry * v->pan_l; R[i] += y * v->dry * v->pan_r; }
-        else { L[i] += y * v->dry; R[i] += y * v->dry; }
-        if (sv != 0.0f) e->verb_in[i] += y * sv;
-        if (sd != 0.0f) e->dly_in[i] += y * sd;
-        if (sg != 0.0f) e->gate_in[i] += y * sg;
+    /* sources, into route A (through the shaper and filters) and route B (straight to the envelope) */
+    for (k = 0; k < v->nsrc; k++) {
+        MdSrc *s = &v->src[k];
+        if (s->route) { src_block(v, s, inc[k], rate, B, m, !hasB); hasB = 1; }
+        else { src_block(v, s, inc[k], rate, A, m, !hasA); hasA = 1; }
     }
+    if (!hasA) for (i = 0; i < m; i++) A[i] = 0.0f;
+    if (v->pre != 1.0f) for (i = 0; i < m; i++) A[i] *= v->pre;
+    if (v->shape.c && !v->shape_after_env) shape_block(v->shape, A, m, 1.0f);
+    if (v->nf) {
+        if (v->fpar) {
+            for (i = 0; i < m; i++) P[i] = 0.0f;
+            for (k = 0; k < v->nf; k++) {
+                float fg = v->fgain[k];
+                {
+                    float tmp[MD_BLOCK];
+                    filter_block(&v->f[k], A, tmp, m);
+                    for (i = 0; i < m; i++) P[i] += fg * tmp[i];
+                }
+            }
+            for (i = 0; i < m; i++) A[i] = P[i];
+        } else {
+            for (k = 0; k < v->nf; k++) filter_block(&v->f[k], A, A, m);
+        }
+    }
+    /* the two routes, the envelope, the shaper after it */
+    {
+        float pa = v->postA, pb = v->postB;
+        if (hasB) for (i = 0; i < m; i++) A[i] = A[i] * pa + B[i] * pb;
+        else if (pa != 1.0f) for (i = 0; i < m; i++) A[i] *= pa;
+    }
+    g = e0;
+    for (i = 0; i < m; i++) { A[i] *= g; g += de; }
+    if (v->shape_after_env && v->shape.c) shape_block(v->shape, A, m, v->post);
+
+    /* into the destination, and the sends */
+    L = e->bufL[v->dest] + s0; R = e->bufR[v->dest] + s0;
+    e->touched[v->dest] = 1;
+    {
+        float gl = v->dry * (v->panned ? v->pan_l : 1.0f), gr = v->dry * (v->panned ? v->pan_r : 1.0f);
+        for (i = 0; i < m; i++) { L[i] += A[i] * gl; R[i] += A[i] * gr; }
+    }
+    if (sv != 0.0f) { float *o = e->verb_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sv; e->verb_touched = 1; }
+    if (sd != 0.0f) { float *o = e->dly_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sd; e->dly_touched = 1; }
+    if (sg != 0.0f) { float *o = e->gate_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sg; e->gate_touched = 1; }
     if (v->stop <= bstart + n) v->active = 0;
 }
 
@@ -464,24 +553,41 @@ static int verb_init(struct MdVerb *r, int sr, float sec, int bright)
     return 0;
 }
 
-static inline void verb_run(struct MdVerb *r, float in, float *l, float *rr)
+static void verb_block(struct MdVerb *r, const float *in, float gain, int has_in, float *L, float *R, int n)
 {
-    float x = md_filter_run(&r->pre, in), ol = 0, or_ = 0;
-    int k;
-    for (k = 0; k < 4; k++) {
-        /* Chromium runs a feedback loop one 128-sample block late: the input comes out after len samples,
-           each trip round the loop takes len + 128. The line is len + 128 long; the input is written len
-           ahead of the read point, the feedback at it. */
-        int p = r->pos[k], ahead = p + r->len[k];
-        float d = r->line[k][p];
-        float y = md_filter_run(&r->lp[k], d);
-        r->line[k][p] = y * r->fb[k];
-        if (ahead >= r->size[k]) ahead -= r->size[k];
-        r->line[k][ahead] += x;
-        if (++r->pos[k] >= r->size[k]) r->pos[k] = 0;
-        ol += y * r->pl[k]; or_ += y * r->pr[k];
+    float x[MD_BLOCK], peak = 0.0f;
+    int i, k;
+    if (!has_in) {
+        if (r->idle) return;                  /* silent and nothing coming in: nothing to do */
+        for (i = 0; i < n; i++) x[i] = 0.0f;
+    } else {
+        r->idle = 0;
+        for (i = 0; i < n; i++) x[i] = in[i] * gain;
     }
-    *l += ol * r->out; *rr += or_ * r->out;
+    filter_block(&r->pre, x, x, n);
+    /* Chromium runs a feedback loop one 128-sample block late: the input comes out after len samples,
+       each trip round the loop takes len + 128. The line is len + 128 long; the input is written len
+       ahead of the read point, the feedback at it. */
+    for (k = 0; k < 4; k++) {
+        MdFilter *f = &r->lp[k];
+        float *line = r->line[k], fb = r->fb[k], gl = r->pl[k] * r->out, gr = r->pr[k] * r->out;
+        float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2;
+        int p = r->pos[k], len = r->len[k], size = r->size[k];
+        for (i = 0; i < n; i++) {
+            int ah = p + len;
+            float d = line[p], y = b0 * d + z1;
+            z1 = b1 * d - a1 * y + z2;
+            z2 = b2 * d - a2 * y;
+            if (ah >= size) ah -= size;
+            line[p] = y * fb;
+            line[ah] += x[i];
+            L[i] += y * gl; R[i] += y * gr;
+            if (fabsf(y) > peak) peak = fabsf(y);
+            if (++p >= size) p = 0;
+        }
+        f->z1 = z1; f->z2 = z2; r->pos[k] = p;
+    }
+    if (!has_in && peak < 1e-5f) r->idle = 1;   /* below -100 dB: stop until something comes in */
 }
 
 /* ---- DynamicsCompressorNode: Chromium's static curve and make-up gain, simpler timing ---- */
@@ -523,22 +629,43 @@ static int comp_init(struct MdComp *c, int sr, float thr, float knee, float rati
     c->att = 1.0f - expf(-1.0f / (att * sr));
     c->rel = 1.0f - expf(-1.0f / (rel * sr));
     c->gain = 1.0f;
+    /* The target gain for a level x is comp_sat(x) / x: 1 below the threshold, then a smooth curve. Tabulated
+       from the threshold to 4 (12 dB over full scale), so the per-sample work needs no log or pow. */
+    c->gx0 = c->lin_thr; c->gxmax = 4.0f;
+    c->gstep_inv = 1024.0f / (c->gxmax - c->gx0);
+    for (i = 0; i <= 1024; i++) {
+        float xx = c->gx0 + (c->gxmax - c->gx0) * i / 1024.0f, g = xx > 1e-6f ? comp_sat(c, xx) / xx : 1.0f;
+        c->gtab[i] = g > 1.0f ? 1.0f : g;
+    }
     c->dlen = (int)(0.006f * sr);              /* Chromium looks 6 ms ahead */
     c->dpos = 0;
     c->dl = (float *)calloc((size_t)c->dlen, sizeof(float));
     c->dr = (float *)calloc((size_t)c->dlen, sizeof(float));
     return (c->dl && c->dr) ? 0 : -1;
 }
-static inline void comp_run(struct MdComp *c, float *l, float *r)
+/* One block through the compressor (or limiter), then times `post` (the master level after the compressor). */
+static void comp_block(struct MdComp *c, float *L, float *R, int n, float post)
 {
-    float in = fabsf(*l) > fabsf(*r) ? fabsf(*l) : fabsf(*r);
-    float tg = in > 1e-6f ? comp_sat(c, in) / in : 1.0f, dl, dr;
-    if (tg > 1.0f) tg = 1.0f;
-    c->gain += (tg - c->gain) * (tg < c->gain ? c->att : c->rel);
-    dl = c->dl[c->dpos]; dr = c->dr[c->dpos];
-    c->dl[c->dpos] = *l; c->dr[c->dpos] = *r;
-    if (++c->dpos >= c->dlen) c->dpos = 0;
-    *l = dl * c->gain * c->makeup; *r = dr * c->gain * c->makeup;
+    float gain = c->gain, att = c->att, rel = c->rel, mk = c->makeup * post, x0 = c->gx0, xm = c->gxmax, si = c->gstep_inv;
+    float *dl = c->dl, *dr = c->dr;
+    int pos = c->dpos, dlen = c->dlen, i;
+    for (i = 0; i < n; i++) {
+        float al = fabsf(L[i]), ar = fabsf(R[i]), in = al > ar ? al : ar, tg, ol, or_;
+        if (in <= x0) tg = 1.0f;
+        else if (in < xm) {
+            float u = (in - x0) * si; int j = (int)u;
+            tg = c->gtab[j] + (c->gtab[j + 1] - c->gtab[j]) * (u - (float)j);
+        } else {
+            tg = comp_sat(c, in) / in;
+            if (tg > 1.0f) tg = 1.0f;
+        }
+        gain += (tg - gain) * (tg < gain ? att : rel);
+        ol = dl[pos]; or_ = dr[pos];
+        dl[pos] = L[i]; dr[pos] = R[i];
+        if (++pos >= dlen) pos = 0;
+        L[i] = ol * gain * mk; R[i] = or_ * gain * mk;
+    }
+    c->gain = gain; c->dpos = pos;
 }
 
 /* ================================================================ engine */
@@ -639,66 +766,102 @@ void md_destroy(MdEngine *e)
 
 static void render_block(MdEngine *e, float *out, int n)
 {
-    int i, k, d;
+    int i, k, d, nl = 0, lays[MD_LAY_COUNT];
     double t0 = (double)e->now / e->sr, t1 = (double)(e->now + n) / e->sr;
-    float du0, du1, dp0, dp1;
-
-    for (d = 0; d < MD_NBUF; d++) { memset(e->bufL[d], 0, sizeof(float) * n); memset(e->bufR[d], 0, sizeof(float) * n); }
-    memset(e->verb_in, 0, sizeof(float) * n);
-    memset(e->gate_in, 0, sizeof(float) * n);
-    memset(e->dly_in, 0, sizeof(float) * n);
+    float L[MD_BLOCK], R[MD_BLOCK];
 
     for (k = 0; k < e->nvoices; k++) if (e->voices[k].active) voice_render(e, &e->voices[k], e->now, n);
 
     /* sidechain ducks into the bass and pad layers */
-    du0 = md_param_get(&e->duck, t0); du1 = md_param_get(&e->duck, t1);
-    dp0 = md_param_get(&e->duck_pad, t0); dp1 = md_param_get(&e->duck_pad, t1);
-    for (i = 0; i < n; i++) {
-        float f = (float)i / n, gd = du0 + (du1 - du0) * f, gp = dp0 + (dp1 - dp0) * f;
-        e->bufL[MD_LAY_BASS][i] += e->bufL[DEST_DUCK][i] * gd; e->bufR[MD_LAY_BASS][i] += e->bufR[DEST_DUCK][i] * gd;
-        e->bufL[MD_LAY_PAD][i] += e->bufL[DEST_DUCKPAD][i] * gp; e->bufR[MD_LAY_PAD][i] += e->bufR[DEST_DUCKPAD][i] * gp;
-        /* guitar: drive, cabinet, presence (mono) */
-        {
-            float g = (e->bufL[DEST_GUITARIN][i] + e->bufR[DEST_GUITARIN][i]) * 0.5f;
-            if (g != 0.0f || e->cab.z1 != 0.0f || e->cab2.z1 != 0.0f) {
-                g = md_shape(e->drive_curve, g);
-                g = md_filter_run(&e->cab2, md_filter_run(&e->cab, g));
-                e->bufL[MD_LAY_GUITAR][i] += g; e->bufR[MD_LAY_GUITAR][i] += g;
-            }
-        }
+    for (d = 0; d < 2; d++) {
+        int src = d ? DEST_DUCKPAD : DEST_DUCK, dst = d ? MD_LAY_PAD : MD_LAY_BASS;
+        MdParam *p = d ? &e->duck_pad : &e->duck;
+        float g0 = md_param_get(p, t0), g1 = md_param_get(p, t1), dg = (g1 - g0) / n, g = g0;
+        const float *sl = e->bufL[src], *sr = e->bufR[src];
+        float *ol = e->bufL[dst], *or_ = e->bufR[dst];
+        if (!e->touched[src]) continue;
+        for (i = 0; i < n; i++) { ol[i] += sl[i] * g; or_[i] += sr[i] * g; g += dg; }
+        e->touched[dst] = 1;
+    }
+    /* guitar: drive, cabinet, presence (mono); keeps running a little after the last note for the tail */
+    if (e->touched[DEST_GUITARIN]) e->guitar_hold = 4096;
+    if (e->guitar_hold > 0) {
+        float g[MD_BLOCK];
+        const float *sl = e->bufL[DEST_GUITARIN], *sr = e->bufR[DEST_GUITARIN];
+        float *ol = e->bufL[MD_LAY_GUITAR], *or_ = e->bufR[MD_LAY_GUITAR];
+        for (i = 0; i < n; i++) g[i] = md_shape(e->drive_curve, (sl[i] + sr[i]) * 0.5f);
+        filter_block(&e->cab, g, g, n);
+        filter_block(&e->cab2, g, g, n);
+        for (i = 0; i < n; i++) { ol[i] += g[i]; or_[i] += g[i]; }
+        e->touched[MD_LAY_GUITAR] = 1;
+        e->guitar_hold -= n;
     }
 
-    for (i = 0; i < n; i++) {
-        float l = 0.0f, r = 0.0f;
-        for (k = 0; k < MD_LAY_COUNT; k++) { l += e->bufL[k][i] * e->lay_gain[k]; r += e->bufR[k][i] * e->lay_gain[k]; }
-        /* reverb, gated reverb and echo all return to the bus */
-        verb_run(&e->verb, e->verb_in[i] * e->verb_in_gain, &l, &r);
-        verb_run(&e->gate_verb, e->gate_in[i], &l, &r);
-        {
-            float din = e->dly_in[i] * e->dly_in_gain;
-            int size = e->sr * 2 + 1, rp = e->dly_pos - e->dly_len, rp2; float dout, y;
+    /* the layers, at their levels, into the bus */
+    for (k = 0; k < MD_LAY_COUNT; k++) if (e->touched[k] && e->lay_gain[k] != 0.0f) lays[nl++] = k;
+    if (nl == 0) for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
+    for (k = 0; k < nl; k++) {
+        const float *sl = e->bufL[lays[k]], *sr = e->bufR[lays[k]];
+        float g = e->lay_gain[lays[k]];
+        if (k == 0) for (i = 0; i < n; i++) { L[i] = sl[i] * g; R[i] = sr[i] * g; }
+        else for (i = 0; i < n; i++) { L[i] += sl[i] * g; R[i] += sr[i] * g; }
+    }
+
+    /* reverb, gated reverb and echo all return to the bus */
+    verb_block(&e->verb, e->verb_in, e->verb_in_gain, e->verb_touched && e->verb_in_gain != 0.0f, L, R, n);
+    verb_block(&e->gate_verb, e->gate_in, 1.0f, e->gate_touched, L, R, n);
+    if (e->dly_touched || e->dly_quiet < e->dly_len + 256) {
+        float *line = e->dly_line, gin = e->dly_touched ? e->dly_in_gain : 0.0f, fr = e->dly_frac, fbk = e->dly_fb;
+        int size = e->sr * 2 + 1, pos = e->dly_pos, len = e->dly_len, q = e->dly_q, quiet = e->dly_quiet;
+        MdFilter *f = &e->dly_lp;
+        float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2;
+        for (i = 0; i < n; i++) {
+            int rp = pos - len, rp2;
+            float din = e->dly_in[i] * gin, dout, y;
             if (rp < 0) rp += size;
             rp2 = rp - 1; if (rp2 < 0) rp2 += size;   /* the fraction of a sample, like the web's DelayNode */
-            dout = e->dly_line[rp] + (e->dly_line[rp2] - e->dly_line[rp]) * e->dly_frac;
-            y = md_filter_run(&e->dly_lp, dout);
-            e->dly_line[e->dly_pos] = din + e->dly_fbq[e->dly_q];
-            e->dly_fbq[e->dly_q] = y * e->dly_fb;
-            if (++e->dly_q >= 128) e->dly_q = 0;
-            if (++e->dly_pos >= e->sr * 2 + 1) e->dly_pos = 0;
-            l += y; r += y;
+            dout = line[rp] + (line[rp2] - line[rp]) * fr;
+            y = b0 * dout + z1;
+            z1 = b1 * dout - a1 * y + z2;
+            z2 = b2 * dout - a2 * y;
+            /* the feedback arrives one 128-sample block late, as in Chromium's loop */
+            line[pos] = din + e->dly_fbq[q];
+            e->dly_fbq[q] = y * fbk;
+            if (++q >= 128) q = 0;
+            if (++pos >= size) pos = 0;
+            L[i] += y; R[i] += y;
+            if (din != 0.0f || fabsf(y) > 1e-5f) quiet = 0; else quiet++;
         }
-        /* bus -> warmth shelf -> compressor -> master -> limiter */
-        l = md_filter_run(&e->warmL, l); r = md_filter_run(&e->warmR, r);
-        comp_run(&e->comp, &l, &r);
-        l *= e->master; r *= e->master;
-        comp_run(&e->lim, &l, &r);
-        out[2 * i] = l; out[2 * i + 1] = r;
+        f->z1 = z1; f->z2 = z2;
+        e->dly_pos = pos; e->dly_q = q; e->dly_quiet = quiet;
     }
+
+    /* bus -> warmth shelf (skipped when flat) -> compressor -> master -> limiter */
+    if (e->warmL.gain_db != 0.0f) { filter_block(&e->warmL, L, L, n); filter_block(&e->warmR, R, R, n); }
+    comp_block(&e->comp, L, R, n, e->master);
+    comp_block(&e->lim, L, R, n, 1.0f);
+    for (i = 0; i < n; i++) { out[2 * i] = L[i]; out[2 * i + 1] = R[i]; }
+
+    /* leave every buffer that was used empty for the next block */
+    for (d = 0; d < MD_NBUF; d++) if (e->touched[d]) {
+        memset(e->bufL[d], 0, sizeof(float) * n); memset(e->bufR[d], 0, sizeof(float) * n); e->touched[d] = 0;
+    }
+    if (e->verb_touched) { memset(e->verb_in, 0, sizeof(float) * n); e->verb_touched = 0; }
+    if (e->gate_touched) { memset(e->gate_in, 0, sizeof(float) * n); e->gate_touched = 0; }
+    if (e->dly_touched) { memset(e->dly_in, 0, sizeof(float) * n); e->dly_touched = 0; }
     e->now += n;
 }
 
 void md_render(MdEngine *e, float *out, int frames)
 {
+#if defined(__mips__) && !defined(__mips_soft_float)
+    {   /* Flush tiny numbers (denormals) to zero: on MIPS each one would otherwise trap to the kernel, which
+           is very slow. The setting belongs to the thread, so it's made here, where the audio is rendered. */
+        unsigned int fcsr;
+        __asm__ volatile ("cfc1 %0, $31" : "=r"(fcsr));
+        if (!(fcsr & (1u << 24))) { fcsr |= 1u << 24; __asm__ volatile ("ctc1 %0, $31" : : "r"(fcsr)); }
+    }
+#endif
     while (frames > 0) {
         int n = frames < MD_BLOCK ? frames : MD_BLOCK;
         render_block(e, out, n);

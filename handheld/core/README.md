@@ -84,6 +84,20 @@ Details that had to match Chromium exactly, for anyone porting more:
 
 ## Speed
 
+The RG280V's chip is slow at floating-point maths: about 12 to 15 clock cycles per operation in this kind of code
+(Phase 0 and the first engine test). The first version took 64% of the chip for four bars of a full band. So:
+
+- **Each stage works through a block** (64 samples) in its own loop with its values in local variables. One sample
+  at a time, writing into float buffers, made the compiler reload every filter setting and state after each write.
+- **Settings are worked out once per 64 samples** (Web Audio itself does many once per 128).
+- **Filter set-up uses the sine table**, in single precision, and remembers its `pow` results. Double-precision
+  `sin`, `cos` and `pow` cost thousands of cycles each, and a sweeping filter is set up every block.
+- **The compressor and limiter look up their gain** in a table instead of calling `log10` and `pow` every sample.
+- **Nothing runs that has nothing to do:** reverbs and the echo stop once they fall below -100 dB with no input,
+  only layers with sound in them are mixed, and the tone shelf is skipped when it's flat (the default).
+- **Tiny numbers are flushed to zero** on MIPS (each would otherwise trap to the kernel).
+
+
 About 300 times real time for one voice, and about 100 times for four bars of a full band (25 voices at once), on a
 PC. The RG280V build, run under QEMU, gives the same sound: on the full band, 141 of nearly a million samples differ,
 each by the smallest step of 16-bit audio (the two maths libraries round differently).
