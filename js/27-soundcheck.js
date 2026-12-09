@@ -36,7 +36,7 @@ function diagSample() {
   if (!playing || !ac) return;
   const now = performance.now(), dt = DIAG.lastT ? (now - DIAG.lastT) / 1000 : 1; DIAG.lastT = now;
   const nps = Math.round((NODES_MADE - DIAG.lastNodes) / dt); DIAG.lastNodes = NODES_MADE;
-  DIAG.log.push([new Date().toTimeString().slice(0, 8), HEALTH.speed, LATE_STEPS, voicesAlive(), nps, PADS.filter((p) => p.playing).length, RIGS.size, VOICE_SKIPS, +(ac.currentTime).toFixed(1)]);
+  DIAG.log.push([new Date().toTimeString().slice(0, 8), HEALTH.speed, LATE_STEPS, voicesAlive(), nps, PADS.filter((p) => p.playing).length, RIGS.size, VOICE_SKIPS, +(ac.currentTime).toFixed(1), underruns()]);
   if (DIAG.log.length > 60) DIAG.log.shift();
   if (DIAG.log.length % 3 === 0) try { localStorage.setItem('md-diag-live', JSON.stringify({ when: new Date().toLocaleString(), log: DIAG.log.slice(-20) })); } catch (e) {}
 }
@@ -46,7 +46,7 @@ function diagCrash(why) {
 }
 setInterval(diagSample, 1000);
 function diagText() {
-  const fmt = (r) => r.map((x) => x[0] + ' spd' + x[1] + ' late' + x[2] + ' v' + x[3] + ' n/s' + x[4] + ' pads' + x[5] + ' rig' + x[6] + ' skip' + x[7]).join('\n');
+  const fmt = (r) => r.map((x) => x[0] + ' spd' + x[1] + ' late' + x[2] + ' v' + x[3] + ' n/s' + x[4] + ' pads' + x[5] + ' rig' + x[6] + ' skip' + x[7] + (x[9] != null ? ' crk' + x[9] : '')).join('\n');
   let s = '\nlast 10 s:\n' + fmt(DIAG.log.slice(-10));
   if (DIAG.saved) { const r = DIAG.saved; s += '\nLAST CRASH ' + r.when + ' (' + r.why + ') lite ' + r.lite + ' steady ' + r.steady + ' base ' + r.base + ' pads ' + JSON.stringify(r.padsOn) + ' fxPads ' + r.fxPads + ' dm ' + r.dm + ' band ' + r.band + '\n' + fmt(r.log); }
   if (DIAG.prev) s += '\nBEFORE THE LAST RELOAD (' + DIAG.prev.when + '):\n' + fmt(DIAG.prev.log);
