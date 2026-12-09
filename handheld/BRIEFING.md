@@ -2,6 +2,8 @@
 
 For: Claude Code (or anyone picking this up). Owner: Terry (T-339). Written 9 December 2026.
 Read `HANDOVER.md` at the repo root first: it describes the web version this is based on.
+Section 10 lists requirements Terry added after the first draft (media player with video, USB link to the PC,
+two SD cards, planning the screens before building them). They are worked into the plan below.
 
 ## 1. The goal
 
@@ -19,7 +21,7 @@ later (other handhelds, a Raspberry Pi box, a VR headset plug-in), so build it w
 | GPU | Vivante GC860 (assume no usable GPU; draw in software) |
 | Memory | 512 MB DDR2 |
 | Screen | 2.8" IPS, 4:3. Sources disagree on resolution: probably 320 x 240, check on the device |
-| Storage | microSD (two slots); boots from the first |
+| Storage | microSD (two slots): card 1 = system (boots from it), card 2 = storage. Assume both are ours (section 10) |
 | Controls | D-pad, A/B/X/Y, L1/R1/L2/R2, Start/Select, volume keys, power. No touchscreen. No analogue sticks (check) |
 | Sound | Speaker and 3.5 mm headphone jack (built-in JZ4770 codec) |
 | Wireless | None: no Wi-Fi, no Bluetooth |
@@ -58,8 +60,12 @@ handheld/
   platform/
     sdl2/        desktop + handheld front end: SDL2 audio callback, input, 320x240 software framebuffer
   ui/            screens: Band, Pads (4x4 grid), Song, Settings; D-pad navigation, A = play/select, B = back
-  tools/         render-to-WAV test harness, golden-file comparisons with the web version
-  os/            Buildroot external tree for the bespoke system (phase 4)
+  media/         the media player, kept out of md-core's audio thread (section 10)
+    audio.c        music files: dr_mp3, dr_flac, dr_wav, stb_vorbis, decoded ahead on their own thread
+    video.c        video: pl_mpeg (MPEG-1 video + MP2 sound), frames drawn into the 320x240 framebuffer
+  tools/         render-to-WAV test harness, golden-file comparisons with the web version,
+                 convert-video script for the PC (ffmpeg -> 320x240 MPEG-1)
+  os/            Buildroot external tree for the bespoke system (phase 5), USB gadget set-up (MTP, network)
 ```
 
 Key choices, and why:
@@ -96,9 +102,14 @@ sequencer. Measure early and adjust.
 ## 6. The plan, in phases (each ends with something Terry can hold)
 
 **Phase 0: prove the tools (one session).**
+- Look at Terry's current firmware without changing it: copy `rootfs.squashfs` and the `.dtb` file from the card's
+  FAT partition (Windows can see that one) and read them on the PC. Note the kernel and SDL2 versions, the screen
+  resolution, where the second card is mounted, and whether USB gadget support (configfs, MTP or network) is built in.
+  Don't put these files in this repo: it's public, and they are Anbernic's firmware (section 8).
 - Get the OpenDingux toolchain for JZ4770 (mipsel) into a container.
 - Build a tiny SDL2 program: a sine wave you can change with the D-pad, plus the load meter. Test it in `qemu-mipsel`
   (with SDL's dummy drivers), then as an `.opk` app on the stock firmware.
+- Also: read and write a test file on the second card, and try whether the USB port works in device mode.
 - Done when: it plays clean sound on the RG280V and shows its load.
 
 **Phase 1: md-core on the desktop (several sessions).**
@@ -108,6 +119,10 @@ sequencer. Measure early and adjust.
 - A render-to-WAV tool. Done when: a backup made on the phone renders to a WAV that sounds like the web version.
 
 **Phase 2: the handheld interface (a few sessions).**
+- **Start with a planning session, no code.** Terry wants to plan the screen layout and button mapping together:
+  draw every screen at the real 320 x 240 size, make a table of what each button does on each screen, and build a
+  clickable mock-up he can try on a PC or phone and change. Build only once he is happy with it. The list below is a
+  starting point for that session, not a decision.
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - Save to the SD card. Load meter in a corner.
@@ -116,17 +131,28 @@ sequencer. Measure early and adjust.
 **Phase 3: the band brain (a few sessions).** Port the composer and brain (`js/02-composer.js`, `js/03-brain.js`),
 then the drum programmer (`js/24-drums.js`). Done when: "Start the band" works on the handheld.
 
-**Phase 4: the bespoke system (two or three sessions).**
+**Phase 4: the media player (two or three sessions).**
+- Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
+  ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a
+  track) and costs the band almost nothing. The load meter shows its cost.
+- Then video: MPEG-1 at 320 x 240 with pl_mpeg, which is light enough for this chip. A PC script converts any
+  video with ffmpeg first, so the handheld never has to decode anything heavier. The video's sound goes through the
+  same mixer. Video takes the screen; the band may keep playing if the load meter allows.
+- Plan the player's screens and buttons in the Phase 2 planning session.
+- Done when: music plays alongside the band with no crackles, and a converted video plays smoothly with its sound.
+
+**Phase 5: the bespoke system (two or three sessions).**
 - A Buildroot external tree based on the OpenDingux kernel and device tree for the RG280V.
 - No launcher: init starts the Music Director straight away. Read-only system partition, saves on a separate
   partition. Clean power-off (save first). Aim for under 5 seconds from power-on to sound.
 - A "safe mode" (hold a button while switching on) that opens a USB file share or a recovery shell.
 - Test the boot flow in `qemu-system-mipsel -M malta` first, then on a spare microSD card.
-- Done when: switching it on goes straight into the Music Director. Never overwrite the card that has Terry's
-  current firmware on it: use a spare card.
+- The two cards and the USB link to the PC, as in section 10.
+- Done when: switching it on goes straight into the Music Director, and plugging the USB cable into the PC shows the
+  storage card in Windows Explorer. Never overwrite the card that has Terry's current firmware on it: use a spare card.
 
-**Phase 5 (optional): extras.** A few sampled instruments (pre-decoded 16-bit, chosen and trimmed to fit), MIDI over
-USB if the hardware allows, and recording to WAV on the SD card.
+**Phase 6 (optional): extras.** A few sampled instruments (pre-decoded 16-bit, chosen and trimmed to fit), the
+handheld as a USB MIDI device on the same cable, and recording to WAV on the storage card.
 
 ## 7. Rules for this work
 
@@ -143,13 +169,17 @@ USB if the hardware allows, and recording to WAV on the SD card.
 - The Linux kernel, OpenDingux and Buildroot packages are GPL: if a bespoke system image is ever given out, its source
   (and changes) must be offered too. Our own Music Director code can stay ours: it's a separate program.
 - SDL2 is zlib-licensed (fine to bundle). Check each other library's licence when it's added.
+- Media player libraries: dr_libs (public domain or MIT-0), stb_vorbis (public domain or MIT), pl_mpeg (MIT): all fine
+  to bundle. Avoid ffmpeg and libmad on the handheld (heavy, and LGPL/GPL). ffmpeg on Terry's PC for converting is fine.
+- uMTP-Responder (for the USB file link) is GPL-3: fine as a separate program, but its source must be offered if a
+  system image is given out.
 - Don't redistribute Anbernic's stock firmware or any part of it.
 - Sampled instruments: the GeneralUser GS licence allows use in software; the earlier caveat stands (its author can't
   trace every sample's origin). Swap in fully traceable samples before selling anything that contains them.
 
 ## 9. Why it's worth it (and the honest effort)
 
-- **Effort:** this is a real project: roughly 10 to 15 Claude Code sessions to a usable instrument, done in evenings
+- **Effort:** this is a real project: roughly 10 to 15 Claude Code sessions to a usable instrument (plus 2 or 3 for the media player), done in evenings
   over weeks. Phase 0 is a single evening and tells us early whether the chip copes.
 - **What it opens up:** a portable C engine is the key piece. The same core could run on the RG40XX V (much stronger,
   millions of H700 handhelds sold), a Raspberry Pi music box, a VR plug-in for the music room idea, or a small
@@ -157,6 +187,46 @@ USB if the hardware allows, and recording to WAV on the SD card.
 - **Money angle (to test later, not a market rate):** a "Music Director for retro handhelds" image or app, offered
   pay-what-you-want on itch.io, aimed at the handheld chip-music crowd. The RG280V itself is a small market now it's
   discontinued; the H700 family is where the audience is. Decide this after phase 2, when there's something to show.
+
+## 10. Requirements Terry added (9 December 2026)
+
+**Plan the screens and buttons first.** Before any UI code, a session to plan the screen layout and button mapping
+with Terry (see Phase 2). Phases 0 and 1 use only a basic test screen, so nothing is fixed early.
+
+**A media player, music and video, at low cost to the rest.** See Phase 4. The rule: decoding happens on its own
+thread into a buffer, never in the audio callback, and nothing is loaded whole into memory: it streams from the
+storage card. Video is MPEG-1 converted on the PC, so the handheld only ever decodes the cheap format.
+
+**Two SD cards, both ours.** The finished system owns both slots:
+
+| | Card 1: system | Card 2: storage |
+|---|---|---|
+| Holds | boot files, kernel, read-only system, the Music Director, a small settings partition | saves, backups, pads and songs, samples, music, videos, recordings |
+| Format | Linux (squashfs + a small ext4 or FAT settings partition) | FAT32 or exFAT, so Windows reads it directly |
+| Written to | almost never (settings only) | all the time |
+| Shown on the PC over USB | never (protects the system) | yes |
+
+- The Music Director must still start if card 2 is missing or unreadable (settings on card 1, a message on screen,
+  saving disabled until a card is in).
+- Memory: with 512 MB, anything large (long samples, music, video) streams from card 2 through small buffers
+  instead of being loaded. The sample library can then be bigger than the memory. No swap file on the SD cards
+  (slow, and wears them out).
+- Safe saving: write a new file, flush it, then rename it over the old one, so a power cut or a pulled card can't
+  leave a half-written save. Notice when card 2 is removed and stop writing to it.
+- On the stock firmware (phases 0 to 4) the second card is mounted by the firmware; find where in Phase 0.
+
+**A USB cable link to the PC instead of swapping cards.** Plug the RG280V's USB-C port into the PC and see card 2 in
+Windows Explorer, to copy, rename, delete or edit files.
+
+| Option | On Windows | Catch | Use |
+|---|---|---|---|
+| MTP (like an Android phone), with uMTP-Responder | appears in Explorer, drag and drop, no drivers | a small program runs on the handheld; the Music Director must reload a file changed from the PC | everyday |
+| USB mass storage | appears as a USB stick | the Music Director must let go of card 2 while it's plugged in | fallback if MTP is troublesome |
+| USB network (RNDIS/ECM) + file share and SSH | a network drive, plus a shell for development | Windows drivers can be fiddly | safe mode and development |
+
+Recommendation: MTP in normal use, USB network in safe mode. Both need the USB port in "device mode" (the JZ4770's
+USB controller supports it and OpenDingux uses it, but check on the RG280V in Phase 0). The same cable could later
+add a USB MIDI device (Phase 6) as part of one combined USB gadget.
 
 ## Sources
 
@@ -166,3 +236,7 @@ USB if the hardware allows, and recording to WAV on the SD card.
 - picoloop on OpenDingux: https://github.com/yoyz/audio
 - LittleGPTracker GCW-Zero port discussion: https://chipmusic.org/forums/post/244883
 - A bespoke single-purpose system on an Anbernic handheld (RG40XX V, Nerves): https://github.com/kek/nerves_system_rg40xxv
+- pl_mpeg (MPEG-1 video and MP2 audio decoder, one file, MIT): https://github.com/phoboslab/pl_mpeg
+- dr_libs (MP3, FLAC, WAV decoders, one file each): https://github.com/mackron/dr_libs
+- stb_vorbis (Ogg Vorbis decoder): https://github.com/nothings/stb
+- uMTP-Responder (MTP on Linux USB gadget): https://github.com/viveris/uMTP-Responder
