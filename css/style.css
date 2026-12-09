@@ -220,3 +220,5 @@ main.wrapx{padding-bottom:96px}
 /* ---- drum machine (25-drum-machine.js) ---- */
 .dmbig .btn{flex:1 1 calc(50% - 8px);min-height:58px;font-size:17px;font-weight:700}
 @media(min-width:700px){.dmbig .btn{flex:1 1 0}}
+.songkey span.pick{cursor:pointer;border-radius:4px;padding:2px 4px}.songkey span.pick:hover,.songkey span.pick:focus-visible{background:#1a2246;outline:none}
+.cellswap{min-height:40px;max-width:100%;background:#10142b;color:var(--ink,#e6e9f5);border:1px solid #2a3466;border-radius:6px;padding:4px 8px;font:inherit}

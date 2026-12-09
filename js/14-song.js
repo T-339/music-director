@@ -64,9 +64,10 @@ function songPlayStep(t) {
   for (const x of bar) {
     if (x.dm) { if (!muteDrums) { const sx = 60 / st.bpm / 4, S = DRUM_STYLES[x.style] || {}; for (const e of x.ev) if (e.s === s) { let tt = brainOn() ? humanT(t, e.kind, s) : t; if (S.shuffle && s % 4 === 2) tt += sx * S.shuffle; playClipEvent(Object.assign({ lane: 'drums', kit: x.kit }, e, { rel: s }), tt, 0); } } continue; }   // drum machine recorded with the section
     const c = secClip(SONG.sections[it.sec], x.clipId); if (!c) continue;
-    const L = loopOf(c), rel = L.st0 + (x.off + s) % L.len, shift = st.key - c.key;
+    const L = loopOf(c), shift = st.key - c.key; let rel = L.st0 + (x.off + s) % L.len, TR = null;
+    if (x.turn && typeof turnEvents === 'function') { TR = turnEvents(c, L, L.st0 + L.len - 16); rel = L.st0 + L.len - 16 + s; }   // this bar is a turnaround (31-song-edit.js)
     const pi = x.fx !== undefined ? snapKey(x) : (x.pad != null && PADS[x.pad] && PADS[x.pad].clipId === x.clipId && (PADS[x.pad].lane || null) === (x.lane || null) ? x.pad : null);
-    withPad(pi, () => { for (const lane in c.layers) { if (x.lane ? x.lane !== lane : !c.keep[lane]) continue; if (muteDrums && lane === 'drums') continue; for (const e of c.layers[lane]) if (e.rel === rel) playClipEvent(e, brainOn() ? humanT(t, lane === 'drums' ? e.kind : lane, s) : t, isDrum(e) ? 0 : shift); } });
+    withPad(pi, () => { for (const lane in c.layers) { if (x.lane ? x.lane !== lane : !c.keep[lane]) continue; if (muteDrums && lane === 'drums') continue; for (const e of (TR ? TR[lane] || [] : c.layers[lane])) if (e.rel === rel) playClipEvent(e, brainOn() ? humanT(t, lane === 'drums' ? e.kind : lane, s) : t, isDrum(e) ? 0 : shift); } });
   }
 }
 function quietForSong() { bandWanted = false; state.bandOn = false; if (live.clip) stopClip(); }
@@ -127,8 +128,10 @@ function drawSong() {
     if (b === playingBar) { g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.strokeRect(x + 1.5, 1.5, CW - 3, H - 3); }
   }
   if (REC.on && REC.sec === SONG.cur) { g.fillStyle = '#ff4d73'; g.fillRect(bars.length * CW + 2, 0, 4, H); }
+  if (typeof songEditDraw === 'function') songEditDraw(g, rows, bars, CW, RH, TOP);
   const key = $('#songKey'); key.textContent = '';
   rows.forEach(([k, r], i) => { if (r.dm) { const s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL.drums + '"></i>'; s.append((i + 1) + '. Drum machine · ' + ((DRUM_STYLES[r.style] || {}).name || 'drums')); key.appendChild(s); return; } const c = secClip(curSec(), r.clipId), s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL[padLane(c, r.lane)] + '"></i>'; s.append((i + 1) + '. ' + (c ? c.name : 'deleted catch') + ' · ' + (r.lane ? LAYER_NAMES[r.lane] : 'all kept layers')); key.appendChild(s); });
+  if (typeof songEditKey === 'function') [...key.children].forEach((s, i) => songEditKey(s, rows[i][0]));
   renderSongCtl(); renderStruct();
 }
 function renderSongCtl() {
@@ -143,7 +146,8 @@ function renderSongCtl() {
   mk('Undo last take', () => { const t = sec.takes.pop(); if (t != null) sec.bars.length = t; songSel = -1; saveSong(); songDirty = true; flash('Last take removed from ' + SONG.cur); }, { disabled: !sec.takes.length || REC.on });
   const clr = mk('Clear section ' + SONG.cur, () => { if (clr.dataset.sure) { sec.bars = []; sec.takes = []; songSel = -1; stopSong(); saveSong(); songDirty = true; } else { clr.dataset.sure = '1'; clr.textContent = 'Sure? Tap again'; setTimeout(() => { clr.dataset.sure = ''; clr.textContent = 'Clear section ' + SONG.cur; }, 2500); } }, { disabled: !n || REC.on, cls: 'danger' });
   const secsTot = n * 16 * 60 / st.bpm / 4;
-  const info = document.createElement('span'); info.className = 'note'; info.textContent = n ? 'Section ' + SONG.cur + ': ' + n + ' bar' + (n > 1 ? 's' : '') + ', about ' + Math.floor(secsTot / 60) + ':' + String(Math.round(secsTot % 60)).padStart(2, '0') + (songSel >= 0 ? ' · bar ' + (songSel + 1) + ' picked' : ' · tap a bar to pick it') : ''; ctl.appendChild(info);
+  const info = document.createElement('span'); info.className = 'note'; info.textContent = n ? 'Section ' + SONG.cur + ': ' + n + ' bar' + (n > 1 ? 's' : '') + ', about ' + Math.floor(secsTot / 60) + ':' + String(Math.round(secsTot % 60)).padStart(2, '0') + (songSel >= 0 ? ' · bar ' + (songSel + 1) + ' picked' : ' · tap a bar number to pick the bar, or a block to pick that pad') : ''; ctl.appendChild(info);
+  if (typeof songEditCtl === 'function') songEditCtl();
 }
 function renderStruct() {
   const add = $('#structAdd'), line = $('#structLine'), ctl = $('#structCtl'); add.textContent = ''; line.textContent = ''; ctl.textContent = '';
@@ -160,5 +164,7 @@ function renderStruct() {
   mk(ctl, 'Clear the line', () => { SONG.order = []; structSel = -1; saveSong(); songDirty = true; }, { disabled: !SONG.order.length });
   const info = document.createElement('span'); info.className = 'note'; info.textContent = total ? total + ' bars, about ' + Math.floor(secsTot / 60) + ':' + String(Math.round(secsTot % 60)).padStart(2, '0') : ''; ctl.appendChild(info);
 }
-$('#songCv').addEventListener('click', (ev) => { const r = $('#songCv').getBoundingClientRect(), b = Math.floor((ev.clientX - r.left) / 34); songSel = b >= 0 && b < curSec().bars.length && b !== songSel ? b : -1; songDirty = true; });
+$('#songCv').addEventListener('click', (ev) => { const r = $('#songCv').getBoundingClientRect(), b = Math.floor((ev.clientX - r.left) / 34), y = ev.clientY - r.top;
+  if (y >= 22 && typeof songCellTap === 'function' && b >= 0 && b < curSec().bars.length) { songCellTap(b, Math.floor((y - 22) / 26)); return; }   // a cell: one pad in one bar (31-song-edit.js)
+  songSel = b >= 0 && b < curSec().bars.length && b !== songSel ? b : -1; songDirty = true; });
 
