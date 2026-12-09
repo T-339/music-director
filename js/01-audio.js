@@ -15,7 +15,8 @@ function cheapVerb(sec, dest, bright) {
   const pre = ac.createBiquadFilter(); pre.type = 'lowpass'; pre.frequency.value = bright ? 7000 : 5200; input.connect(pre);
   [[0.0297, -0.7], [0.0371, 0.7], [0.0411, -0.35], [0.0437, 0.35]].forEach(([d, p]) => {
     const dl = ac.createDelay(0.1), lp = ac.createBiquadFilter(), fb = ac.createGain(), pn = ac.createStereoPanner();
-    dl.delayTime.value = d; lp.type = 'lowpass'; lp.frequency.value = bright ? 6000 : 3800; fb.gain.value = Math.pow(10, -3 * d / sec);
+    dl.delayTime.value = d; lp.type = 'lowpass'; lp.frequency.value = bright ? 6000 : 3800; lp.Q.value = -6;   // no resonant bump, or the loop gain tops 1 and it rings forever
+    fb.gain.value = Math.min(0.85, Math.pow(10, -3 * d / sec));
     pre.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(pn); pn.pan.value = p; pn.connect(out);
   });
   return input;
