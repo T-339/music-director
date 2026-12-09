@@ -1,0 +1,103 @@
+/* md_core.h: md-core, the portable Music Director sound engine (plain C99, no OS calls).
+ *
+ * A port of the web app's sound (js/01-audio.js). It renders stereo float audio in blocks and
+ * never allocates memory after md_create(), so it is safe to run inside an audio callback.
+ * Everything runs on one thread: schedule notes (md_inst etc.) between md_render() calls, with
+ * times in seconds on the engine's own clock (md_time()). Notes scheduled ahead of time start
+ * exactly on their sample.
+ *
+ * The sounds follow the web app's "Lighter sound" setting (st.lite), the version designed for
+ * phones: fewer oscillators per note and the light reverb (cheapVerb) instead of convolution. */
+#ifndef MD_CORE_H
+#define MD_CORE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Layers, as in the web app (G.lay). Each has its own level (st.mix) into the main bus. */
+typedef enum {
+    MD_LAY_DRUMS, MD_LAY_BASS, MD_LAY_PAD, MD_LAY_ARP, MD_LAY_GUITAR, MD_LAY_LEAD,
+    MD_LAY_RISE, MD_LAY_ACOUSTIC, MD_LAY_FXHIT, MD_LAY_TRACK, MD_LAY_COUNT
+} MdLayer;
+
+/* Melodic instruments (INST in the web app): each plays one note. */
+typedef enum {
+    MD_INST_SYNTH, MD_INST_GUITAR, MD_INST_SQUARE, MD_INST_BRASS, MD_INST_BELL, MD_INST_PLUCK,
+    MD_INST_SUPERSAW, MD_INST_ORGAN, MD_INST_NYLON, MD_INST_TWANG, MD_INST_LOFI, MD_INST_CHOIR,
+    MD_INST_COUNT
+} MdInst;
+
+/* Pad sounds (st.padInst), bass sounds (st.bassInst) and drum kits (st.drumKit). */
+typedef enum { MD_PAD_SAW, MD_PAD_CHOIR, MD_PAD_SUPERSAW, MD_PAD_DRAWBAR, MD_PAD_ORGAN, MD_PAD_STRINGS, MD_PAD_COUNT } MdPadInst;
+typedef enum { MD_BASS_PULSE, MD_BASS_SUB, MD_BASS_PICK, MD_BASS_UPRIGHT, MD_BASS_GRIT, MD_BASS_COUNT } MdBassInst;
+typedef enum { MD_KIT_GATED, MD_KIT_TIGHT, MD_KIT_HEAVY, MD_KIT_BRUSHES, MD_KIT_INDUSTRIAL, MD_KIT_COUNT } MdKit;
+
+/* Settings that shape the sound (the parts of the web app's st and state that 01-audio.js reads). */
+typedef struct {
+    float mix[MD_LAY_COUNT];   /* layer levels, 0..1 (st.mix; fxhit 0.8, track 0.85) */
+    float reverb, delay, feedback, drive, sidechain, width, warmth;  /* st.fx, 0..1 */
+    float bpm;                 /* sets the echo time (dotted eighth) */
+    float filter;              /* state.filter, 0..1: opens the pad and bass filters */
+    int gate;                  /* st.gate: gated reverb on the snare */
+    MdPadInst pad_inst;
+    MdBassInst bass_inst;
+    MdKit kit;
+} MdSettings;
+
+/* Live counters for the load meter and the note budget. */
+typedef struct {
+    int voices_active;         /* voices sounding now */
+    int voices_peak;
+    int sources_active;        /* oscillators, noise and string sources sounding now */
+    uint32_t voices_stolen;    /* notes that took the place of an older one because the pool was full */
+    uint32_t notes_dropped;    /* notes not played at all (no voice free and none worth stealing) */
+} MdStats;
+
+typedef struct MdEngine MdEngine;
+
+/* Create an engine. max_voices: size of the voice pool (each note uses one voice; a pad chord
+ * of 4 notes uses 4). seed: start of the random numbers (detune wobble, noise, pan spread). */
+MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed);
+void md_destroy(MdEngine *e);
+
+void md_default_settings(MdSettings *s);
+void md_set_settings(MdEngine *e, const MdSettings *s);  /* applies levels and effects (applyFx/applyMix) */
+const MdSettings *md_settings(const MdEngine *e);
+
+double md_time(const MdEngine *e);   /* seconds of audio rendered so far */
+int md_sample_rate(const MdEngine *e);
+
+/* Render frames of interleaved stereo float audio (L, R, L, R...), about -1..1. */
+void md_render(MdEngine *e, float *out, int frames);
+
+/* ---- Notes. t is the start time in seconds (md_time() or later), m a MIDI note,
+ *      d the length in seconds, v the velocity 0..1. ---- */
+void md_inst(MdEngine *e, MdInst inst, MdLayer dest, double t, int m, double d, float v);
+void md_pad_note(MdEngine *e, double t, int m, double d, float v);
+void md_bass_note(MdEngine *e, double t, int m, double d, float v);
+void md_power_chord(MdEngine *e, double t, int m, double d, float v, int mute);
+void md_strum(MdEngine *e, double t, int m, const int *intervals, int n, double d, float v, MdInst inst, MdLayer dest);
+void md_kick(MdEngine *e, double t, float v);
+void md_snare(MdEngine *e, double t, float v);
+void md_hat(MdEngine *e, double t, float v, int open);
+void md_crash(MdEngine *e, double t, float v);
+void md_tom(MdEngine *e, double t, int m, float v);
+
+void md_stats(const MdEngine *e, MdStats *out);
+
+/* Names, for tools and logs. */
+const char *md_inst_name(MdInst i);
+int md_inst_from_name(const char *name);   /* -1 if unknown */
+const char *md_layer_name(MdLayer l);
+int md_layer_from_name(const char *name);
+int md_pad_from_name(const char *name);
+int md_bass_from_name(const char *name);
+int md_kit_from_name(const char *name);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

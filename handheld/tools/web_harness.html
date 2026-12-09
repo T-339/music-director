@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head><meta charset="utf-8"><title>md-core reference renders</title></head>
+<body>
+<!-- Renders a score with the web app's own sound code (js/00-core.js and js/01-audio.js) in an
+     OfflineAudioContext, so md-core can be compared with it. Used by tools/web_render.js. -->
+<script>
+  // buildGraph() makes its context with `new AudioContext(...)`: hand it an offline one instead.
+  window.__off = { len: 44100, rate: 44100 };
+  window.AudioContext = function () { return new OfflineAudioContext(2, window.__off.len, window.__off.rate); };
+  window.webkitAudioContext = window.AudioContext;
+</script>
+<script src="../../js/00-core.js"></script>
+<script src="../../js/01-audio.js"></script>
+<script>
+  // The few things 01-audio.js borrows from later files.
+  const state = { filter: 0.5 };
+  const RIGS = new Map();
+  const track = { buf: null };
+  function buildLayerStrips() {}   // layer EQ strips are flat by default: leave them out
+  function flash() {}
+
+  const DEF = JSON.parse(JSON.stringify({ fx: st.fx, mix: st.mix }));
+
+  async function renderScore(text, rate) {
+    Object.assign(st.fx, DEF.fx); Object.assign(st.mix, DEF.mix);
+    st.bpm = 118; st.gate = true; st.padInst = 'saw'; st.bassInst = 'pulse'; st.drumKit = 'gated';
+    st.lite = true; state.filter = 0.5;
+    let length = -1, last = 0;
+    const cmds = [];
+    // the plucked strings start from random noise and the app keeps one string per note: give each
+    // render its own repeatable noise (the 'seed' command) and forget the strings of the last render
+    const seedRandom = (a) => { a = a >>> 0; Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let x = Math.imul(a ^ (a >>> 15), 1 | a); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; };
+    seedRandom(12345); ksCache.clear(); ksCacheV.clear();
+    for (let line of text.split('\n')) {
+      line = line.replace(/#.*/, '').trim();
+      if (!line) continue;
+      const w = line.split(/\s+/);
+      if (w[0] === 'rate') rate = +w[1];
+      else if (w[0] === 'length') length = +w[1];
+      else if (w[0] === 'seed') seedRandom(+w[1]);
+      else if (w[0] === 'set') {
+        const [, k, v] = w;
+        if (k.startsWith('mix.')) st.mix[k.slice(4)] = +v;
+        else if (k in st.fx) st.fx[k] = +v;
+        else if (k === 'bpm') st.bpm = +v;
+        else if (k === 'filter') state.filter = +v;
+        else if (k === 'gate') st.gate = !!+v;
+        else if (k === 'pad_inst') st.padInst = v;
+        else if (k === 'bass_inst') st.bassInst = v;
+        else if (k === 'kit') st.drumKit = v;
+      } else {
+        const t = +(w[0] === 'inst' ? w[3] : w[1]);
+        if (t > last) last = t;
+        cmds.push(w);
+      }
+    }
+    if (length < 0) length = last + 3;
+    // Half a second of silence first: Chromium's compressor clamps hard on anything at the very start of
+    // a context, which never happens in the app. Each note is scheduled when the render reaches it, like
+    // the app's scheduler, so pitch ramps with no starting point begin at the note (not at time 0).
+    const PRE = 0.5, Q = 128 / rate;
+    window.__off = { len: Math.ceil((length + PRE) * rate), rate };
+    // the app fades every setting in over about 0.1 s (setTargetAtTime from each node's default); md-core
+    // starts at the settings, so do the same here or, say, a reverb that starts at full is still leaking
+    // into the first notes
+    const sta = AudioParam.prototype.setTargetAtTime, snaps = [];
+    AudioParam.prototype.setTargetAtTime = function (v, t, tc) { snaps.push([this, v]); return sta.call(this, v, t, tc); };
+    try { buildGraph(); } finally { AudioParam.prototype.setTargetAtTime = sta; }
+    for (const [p, v] of snaps) { p.cancelScheduledValues(0); p.value = v; }
+    const byTime = new Map();
+    for (const w of cmds) { const t = +(w[0] === 'inst' ? w[3] : w[1]); if (!byTime.has(t)) byTime.set(t, []); byTime.get(t).push(w); }
+    const play = (w) => {
+      const n = (i) => +w[i] + ((w[0] === 'inst' ? i === 3 : i === 1) ? PRE : 0);
+      switch (w[0]) {
+        case 'inst': INST[w[1]](G.lay[w[2]], n(3), n(4), n(5), n(6)); break;
+        case 'pad': padNote(n(1), n(2), n(3), n(4)); break;
+        case 'bass': bassNote(n(1), n(2), n(3), n(4)); break;
+        case 'power': powerChord(n(1), n(2), n(3), n(4), !!n(5)); break;
+        case 'strum': strum(n(1), n(2), w[3].split(',').map(Number), n(4), n(5), w[6], G.lay[w[7]]); break;
+        case 'kick': kick(n(1), n(2)); break;
+        case 'snare': snare(n(1), n(2)); break;
+        case 'hat': hat(n(1), n(2), !!n(3)); break;
+        case 'crash': crash(n(1), n(2)); break;
+        case 'tom': tom(n(1), n(2), n(3)); break;
+      }
+    };
+    for (const [t, ws] of byTime) {
+      const at = Math.floor((t + PRE) / Q) * Q;
+      ac.suspend(at).then(() => { ws.forEach(play); ac.resume(); });
+    }
+    const full = await ac.startRendering();
+    const skip = Math.round(PRE * rate), buf = { getChannelData: (c) => full.getChannelData(c).subarray(skip) };
+    const enc = (a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+    return { rate, l: enc(buf.getChannelData(0)), r: enc(buf.getChannelData(1)) };
+  }
+  window.renderScore = renderScore;
+</script>
+</body>
+</html>
