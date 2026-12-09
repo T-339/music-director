@@ -24,9 +24,9 @@ function drawRoll() {
   g2.setTransform(1, 0, 0, 1, 0, 0); g2.fillStyle = '#0a0d1b'; g2.fillRect(0, 0, W, H);
   const lanes = Object.keys(LANES), lh = H / lanes.length, labelW = 100 * dpr, now = ac ? ac.currentTime : 0, span = 8, x0 = labelW, pxs = (W - x0) / span, playX = x0 + (W - x0) * 0.75;
   const short = (v) => v ? { synth: 'saw synth', guitar: 'guitar', square: 'square', brass: 'brass', pluck: 'pluck', bell: 'bell' }[v.inst] : '';
-  lanes.forEach((k, i) => { g2.fillStyle = soloLayer === k ? '#1a2650' : i % 2 ? '#0d1124' : '#0b0f20'; g2.fillRect(0, i * lh, W, lh); g2.globalAlpha = LAYER_OFF[k] ? 0.35 : 1; g2.fillStyle = LANES[k][1]; g2.font = 600 * 1 + ' ' + 12 * dpr + "px 'Chakra Petch', sans-serif"; g2.textBaseline = 'middle';
+  lanes.forEach((k, i) => { g2.fillStyle = soloLayer === k ? '#1a2650' : i % 2 ? '#0d1124' : '#0b0f20'; g2.fillRect(0, i * lh, W, lh); g2.globalAlpha = LAYER_OFF[k] || !st.mix[k] ? 0.35 : 1; g2.fillStyle = LANES[k][1]; g2.font = 600 * 1 + ' ' + 12 * dpr + "px 'Chakra Petch', sans-serif"; g2.textBaseline = 'middle';
     const sub = k === 'lead' ? short(voices.lead) : k === 'rise' ? short(voices.rise) : '';
-    g2.fillText(LANES[k][0], 10 * dpr, i * lh + lh / 2 - (sub ? 7 * dpr : 0));
+    g2.fillText(LANES[k][0], 10 * dpr, i * lh + lh / 2 - (sub || !st.mix[k] ? 7 * dpr : 0)); if (!st.mix[k] && !sub) { g2.fillStyle = '#ff8a8a'; g2.font = 11 * dpr + "px 'IBM Plex Mono', monospace"; g2.fillText('fader 0', 10 * dpr, i * lh + lh / 2 + 7 * dpr); }
     if (sub) { g2.fillStyle = '#9aa3c2'; g2.font = 11 * dpr + "px 'IBM Plex Mono', monospace"; g2.fillText(sub, 10 * dpr, i * lh + lh / 2 + 7 * dpr); } g2.globalAlpha = 1; });
   // beat lines
   if (ac && playing) { const beat = 60 / st.bpm; let b0 = Math.ceil((now - span * 0.75) / beat) * beat; for (let tt = b0; tt < now + span * 0.25; tt += beat) { const x = playX + (tt - now) * pxs; g2.fillStyle = 'rgba(255,255,255,.05)'; g2.fillRect(x, 0, 1, H); } }
@@ -34,7 +34,7 @@ function drawRoll() {
     const x = playX + (n.t - now) * pxs, w = Math.max(2 * dpr, n.d * pxs); if (x + w < x0 || x > W) continue;
     const li = lanes.indexOf(n.lane); if (li < 0) continue; const rng = n.lane === 'bass' ? [28, 52] : n.lane === 'pad' ? [44, 72] : n.lane === 'drums' ? [26, 88] : [40, 88];
     const y = li * lh + lh - 4 * dpr - (clamp((n.m - rng[0]) / (rng[1] - rng[0]), 0, 1)) * (lh - 10 * dpr);
-    const c = LANES[n.lane][1]; g2.globalAlpha = clamp(0.25 + n.v * 0.75, 0, 1) * (n.t > now ? 0.45 : 1) * (LAYER_OFF[n.lane] ? 0.18 : 1); g2.fillStyle = c; g2.fillRect(Math.max(x, x0), y - 2.5 * dpr, w, 5 * dpr);
+    const c = LANES[n.lane][1]; g2.globalAlpha = clamp(0.25 + n.v * 0.75, 0, 1) * (n.t > now ? 0.45 : 1) * (LAYER_OFF[n.lane] || !st.mix[n.lane] ? 0.18 : 1); g2.fillStyle = c; g2.fillRect(Math.max(x, x0), y - 2.5 * dpr, w, 5 * dpr);
   }
   g2.globalAlpha = 1; g2.fillStyle = 'rgba(53,230,255,.8)'; g2.fillRect(playX, 0, 1.5 * dpr, H);
   // rising melody level meter beside its lane
