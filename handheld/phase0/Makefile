@@ -22,8 +22,7 @@ SDL_LIBDIR  ?=
 ifneq ($(SDL_INCLUDE),)
 RG_SDL_CFLAGS = -I$(SDL_INCLUDE) -D_REENTRANT
 else
-RG_SDL_CFLAGS = $(shell $(CROSS)gcc -print-sysroot)/usr/include/SDL2
-RG_SDL_CFLAGS := -I$(RG_SDL_CFLAGS) -D_REENTRANT
+RG_SDL_CFLAGS = -I$(shell $(CROSS)gcc -print-sysroot)/usr/include/SDL2 -D_REENTRANT
 endif
 ifneq ($(SDL_LIBDIR),)
 RG_SDL_LIBS = -L$(SDL_LIBDIR) -Wl,-rpath-link,$(SDL_LIBDIR) -lSDL2

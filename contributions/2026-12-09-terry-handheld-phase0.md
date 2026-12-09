@@ -36,7 +36,7 @@ L2 for the benchmark, then copy `md-phase0.log` from **Home** back to the PC.
 
 ## Checked
 - [x] Desktop build runs (dummy video, disk audio): tone measured at 440 Hz, benchmark completes, screen drawn correctly
-- [ ] RG280V build runs in `qemu-mipsel` with the firmware's libraries
+- [x] RG280V build runs in `qemu-mipsel` with the firmware's own libraries (SDL 2.0.16): tone measured at 440 Hz, benchmark completes and detects gaps when overloaded
 - [ ] Runs on the real RG280V (Terry)
 - [x] Web app untouched, so no smoke test needed
 
