@@ -13,7 +13,7 @@ const PROGS = [
 ];
 const LEADS = { synth: 'Saw synth lead', guitar: 'Overdriven guitar', square: 'Square lead', brass: 'Synth brass', pluck: 'Acoustic pluck', bell: 'Glass bell' };
 const st = {
-  mode: 'reactive', meter: 30, danger: 0.3, nerf: false, autoplay: false, gameFx: true, launchQ: 'loop', recLoops: 1, lite: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), steady: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), inten: 0.5,
+  mode: 'reactive', meter: 30, danger: 0.3, nerf: false, autoplay: false, gameFx: true, launchQ: 'loop', recLoops: 1, lite: !!(window.matchMedia && matchMedia('(pointer: coarse)').matches), steady: false, steadyV: 2, inten: 0.5,
   evo: 16, acFreq: 0.25, progEvo: 0.4, leads: { synth: true, guitar: true, square: false, brass: true, pluck: false, bell: false },
   rhythmInst: 'chug', bassInst: 'pulse', padInst: 'saw', drumKit: 'gated', arpInst: 'square', acInst: 'pluck', gtrTone: '', layFx: {}, brain: true, feel: { groove: 'laid', swing: 0.12, human: 0.6, fills: 0.5 },
   key: 8, scale: 'aeolian', bpm: 118, gate: true,
@@ -22,6 +22,7 @@ const st = {
   trackVol: 0.85, trackOn: true
 };
 try { const s = JSON.parse(localStorage.getItem('music-director') || '{}'); for (const k in s) if (k in st && typeof s[k] === typeof st[k]) st[k] = (typeof s[k] === 'object') ? Object.assign(st[k], s[k]) : s[k]; } catch (e) {}
+if (st.steadyV !== 2) { st.steady = false; st.steadyV = 2; }   // steady sound briefly defaulted to on (Dec 2026) and made things worse
 const save = () => { try { localStorage.setItem('music-director', JSON.stringify(st)); } catch (e) {} };
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const rnd = (a, b) => a + Math.random() * (b - a);

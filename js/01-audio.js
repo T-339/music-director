@@ -41,7 +41,7 @@ function buildGraph() {
   const nb = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate); { const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
   const riser = ac.createBufferSource(); riser.buffer = nb; riser.loop = true; const rf = ac.createBiquadFilter(); rf.type = 'bandpass'; rf.Q.value = 3; rf.frequency.value = 800; const rg = ac.createGain(); rg.gain.value = 0; riser.connect(rf); rf.connect(rg); rg.connect(bus); riser.start();
   G0 = { lay, duck, duckPad, guitarIn, verbIn, dlyIn, gateIn }; RIGS.clear();
-  G = { lim, comp, master, tone, warm, bus, verbIn, gateIn, dly, fb, dlyIn, lay, duck, duckPad, drive, guitarIn, leadCurve: driveCurve(st.fx.drive * 0.8), tension, tOscs, rf, rg, noise: nb };
+  G = { verb, gateVerb, lim, comp, master, tone, warm, bus, verbIn, gateIn, dly, fb, dlyIn, lay, duck, duckPad, drive, guitarIn, leadCurve: driveCurve(st.fx.drive * 0.8), tension, tOscs, rf, rg, noise: nb };
   buildLayerStrips(); applyFx(); applyMix();
   if (typeof mixAttach === 'function') mixAttach();   // auto mix (22-mix.js) slots in after the layer strips
 }

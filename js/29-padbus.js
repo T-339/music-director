@@ -15,8 +15,11 @@ function buildPadGraph() {
   const bus = ac.createGain(); bus.gain.value = st.padVol == null ? 1 : st.padVol;
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
   bus.connect(comp); comp.connect(G.master);
-  const verb = ac.createConvolver(); verb.buffer = makeImpulse(st.lite ? 1.7 : 2.6, 3); const verbIn = ac.createGain(); verbIn.gain.value = f.reverb * 0.9; verbIn.connect(verb); verb.connect(bus);
-  const gateVerb = ac.createConvolver(); gateVerb.buffer = makeImpulse(0.45, 0.6); const gateIn = ac.createGain(); gateIn.connect(gateVerb); gateVerb.connect(bus);
+  // the reverbs are shared with the band (a convolution reverb is the heaviest thing on a phone); the pads' own send
+  // levels keep them independent of the band's reverb setting
+  const pv = st.padVol == null ? 1 : st.padVol, wetV = ac.createGain(), wetG = ac.createGain(); wetV.gain.value = wetG.gain.value = pv;   // the Pads volume reaches their reverb too
+  const verbIn = ac.createGain(); verbIn.gain.value = f.reverb * 0.9; verbIn.connect(wetV); wetV.connect(G.verb);
+  const gateIn = ac.createGain(); gateIn.connect(wetG); wetG.connect(G.gateVerb);
   const dly = ac.createDelay(2), fb = ac.createGain(), dlf = ac.createBiquadFilter(), dlyIn = ac.createGain();
   dlyIn.gain.value = f.delay * 0.7; fb.gain.value = f.feedback * 0.8; dly.delayTime.value = 60 / st.bpm * 0.75;
   dlf.type = 'lowpass'; dlf.frequency.value = 3200; dlyIn.connect(dly); dly.connect(dlf); dlf.connect(fb); fb.connect(dly); dlf.connect(bus);
@@ -27,7 +30,7 @@ function buildPadGraph() {
   const cab = ac.createBiquadFilter(); cab.type = 'lowpass'; cab.frequency.value = 3800; cab.Q.value = 0.9;
   const cab2 = ac.createBiquadFilter(); cab2.type = 'peaking'; cab2.frequency.value = 1500; cab2.gain.value = 4;
   const guitarIn = ac.createGain(); guitarIn.connect(drive); drive.connect(cab); cab.connect(cab2); cab2.connect(lay.guitar);
-  G0 = { pad: true, bus, comp, lay, duck, duckPad, guitarIn, verbIn, dlyIn, gateIn, dly, fx: Object.assign({}, f), gate: true, leadCurve: driveCurve(f.drive * 0.8) };
+  G0 = { pad: true, wetV, wetG, bus, comp, lay, duck, duckPad, guitarIn, verbIn, dlyIn, gateIn, dly, fx: Object.assign({}, f), gate: true, leadCurve: driveCurve(f.drive * 0.8) };
   RIGS.clear(); if (typeof LIGHT !== 'undefined') LIGHT.clear();
 }
 const pbBuildGraph0 = buildGraph;
@@ -42,7 +45,7 @@ dmStep = function (abs, t) { if (!DM.on || !G0 || !G0.pad) return pbDmStep0(abs,
 if (typeof scDmStart0 === 'function') dmStart = scDmStart0;
 
 // Pads volume (Pads tab, Mix card)
-function applyPadVol() { if (G0 && G0.pad) G0.bus.gain.setTargetAtTime(st.padVol == null ? 1 : st.padVol, ac.currentTime, 0.05); }
+function applyPadVol() { if (!G0 || !G0.pad) return; const v = st.padVol == null ? 1 : st.padVol, t = ac.currentTime; for (const n of [G0.bus, G0.wetV, G0.wetG]) n.gain.setTargetAtTime(v, t, 0.05); }
 {
   const inp = $('#padVol'), out = $('#padVolV'), show = () => { const v = st.padVol == null ? 1 : st.padVol; inp.value = v; out.textContent = Math.round(v * 100) + '%'; };
   show();

@@ -6,7 +6,7 @@ let playing = false, nextTime = 0, timer = null;
 function nextStepTime() { return Math.max(ac.currentTime + 0.01, nextTime); }
 let LATE_STEPS = 0;   // steps that were already due when the scheduler got to them (the phone is falling behind); 23-guard.js reports it
 function scheduler() {
-  const ahead = 0.15;
+  const ahead = st.lite ? 0.25 : 0.15;   // plan a little further ahead on phones, so a busy moment doesn't make notes late (clicks)
   while (nextTime < ac.currentTime + ahead) {
     if (nextTime < ac.currentTime - 0.005) LATE_STEPS++;
     playStep(nextTime);
