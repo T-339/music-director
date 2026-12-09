@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=MD Phase 0
+Comment=Music Director: sound and load test
+Exec=md-phase0
+Terminal=false
+Type=Application
+StartupNotify=true
+Icon=icon
+Categories=applications;
