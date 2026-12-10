@@ -16,10 +16,14 @@ function thumb(c, cvs) {
   g.globalAlpha = 1;
   const L = loopOf(c); if (L.len < total) { g.fillStyle = 'rgba(5,7,16,.6)'; g.fillRect(0, 0, L.st0 / total * W, H); g.fillRect((L.st0 + L.len) / total * W, 0, (total - L.st0 - L.len) / total * W, H); g.fillStyle = '#35e6ff'; g.fillRect(L.st0 / total * W, 0, L.len / total * W, 2 * dpr); }
 }
+// a catch moves when its stars change: keep it in view
+function shelfShow(c) { const el = [...$('#shelf').children].find((x) => x.dataset.id === c.id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }
 function renderShelf() {
   const box = $('#shelf'); box.textContent = ''; $('#shelfEmpty').hidden = clips.length > 0;
-  for (const c of clips) {
-    const el = document.createElement('article'); el.className = 'clip' + (live.clip === c ? ' playing' : '') + (c.saved ? ' saved' : '') + (ED.clip === c ? ' editing' : '');
+  // starred catches first, most stars first (Terry, 10 December); otherwise as kept, newest first. Only the shelf is
+  // in this order: `clips` itself stays newest first (keeping the newest unsaved catches relies on it)
+  for (const c of clips.slice().sort((a, b) => (b.stars || 0) - (a.stars || 0))) {
+    const el = document.createElement('article'); el.dataset.id = c.id; el.className = 'clip' + (live.clip === c ? ' playing' : '') + (c.saved ? ' saved' : '') + (ED.clip === c ? ' editing' : '');
     const name = document.createElement('input'); name.className = 'name'; name.value = c.name; name.setAttribute('aria-label', 'Clip name');
     name.addEventListener('change', () => { c.name = name.value.trim() || c.name; saveClips(); });
     const meta = document.createElement('div'); meta.className = 'meta';
@@ -37,7 +41,7 @@ function renderShelf() {
       w.append(tg, so); lays.appendChild(w);
     }
     const stars = document.createElement('div'); stars.className = 'stars'; stars.setAttribute('aria-label', 'Rating');
-    for (let i = 1; i <= 5; i++) { const b = document.createElement('button'); b.type = 'button'; b.textContent = '★'; b.className = i <= c.stars ? 'on' : ''; b.setAttribute('aria-label', i + ' stars'); b.addEventListener('click', () => { c.stars = c.stars === i ? 0 : i; c.saved = true; saveClips(); renderShelf(); }); stars.appendChild(b); }
+    for (let i = 1; i <= 5; i++) { const b = document.createElement('button'); b.type = 'button'; b.textContent = '★'; b.className = i <= c.stars ? 'on' : ''; b.setAttribute('aria-label', i + ' stars'); b.addEventListener('click', () => { c.stars = c.stars === i ? 0 : i; c.saved = true; saveClips(); renderShelf(); shelfShow(c); }); stars.appendChild(b); }
     const btns = document.createElement('div'); btns.className = 'cbtns';
     const mk = (label, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn' + (cls ? ' ' + cls : ''); b.textContent = label; b.addEventListener('click', fn); btns.appendChild(b); return b; };
     if (live.clip === c) mk('Stop', stopClip, 'primary');

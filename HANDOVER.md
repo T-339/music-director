@@ -58,7 +58,7 @@ js/13-dice.js       randomise the band's sounds, styles, undo, lock
 js/14-song.js       sections (A, B, C…), recording into sections, song order
 js/15-teach.js      teach the band from a section or the song
 js/16-editor.js     the note editor: step sequencer, d-pad, dial, follow and scroll
-js/17-shelf.js      the shelf of catches on the Capture tab
+js/17-shelf.js      the shelf of catches on the Capture tab (starred first)
 js/18-controls.js   Band tab sliders and switches
 js/19-start.js      tabs, top bar, start-up
 js/20-export.js     Save your work: audio files (song, section, record what I hear) and backup files
@@ -87,7 +87,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **Layers.** The band has these layers: `drums`, `bass`, `pad`, `arp`, `guitar`, `lead`, `rise`, `acoustic` (plus `fxhit` and `track`). Each has its own gain and effects strip (`G.lay[k]`, `G.layStrip`).
 - **Settings.** `st` (in `00-core.js`) holds the saved settings: key, scale, tempo, mix, effects, instrument choices, feel. Call `save()` after changing it.
 - **Notes.** Instruments are functions that play one note at audio time `t`. Melodic lanes use MIDI note numbers (`m`), converted with `mtof(m)`.
-- **Catches** (`clips`) look like `{ id, name, bars, key, scale, bpm, chords, layers: { lead: [notes…], … }, keep, stars, saved, made }`. Each note is a step position, MIDI note, length and velocity, plus sound tags.
+- **Catches** (`clips`) look like `{ id, name, bars, key, scale, bpm, chords, layers: { lead: [notes…], … }, keep, stars, saved, made }`. Each note is a step position, MIDI note, length and velocity, plus sound tags. The array is newest first; the Capture shelf shows starred catches first (most stars first, ties as kept), sorting a copy, so `clips` keeps its order.
 - **Pads** (`PADS`, 16 slots) point to a catch and hold that pad's lane choice, effects (`fx`) and sound overrides (`snd`).
 - **Sections and song** (`SONG`) hold their own snapshot copies of catches, so deleting a pad or catch never breaks a section.
 - **The band brain** (`03-brain.js`) adds swing, groove, tiny timing and velocity variations, ghost notes, fills before changes, and staggered entries. It can be switched off ("robot band").
