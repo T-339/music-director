@@ -38,7 +38,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "2.1"
+#define BUILD "2.2"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -63,6 +63,21 @@ static void on_crash(int sig)
     }
     _exit(1);
 }
+/* Quitting that takes too long (Terry, 10 December: Build 2 froze on quitting, after saving): say where, and end */
+static void on_stuck(int sig)
+{
+    (void)sig;
+    if (g_log) {
+        int fd = fileno(g_log);
+        const char *a = "stuck for 6 s while: ", *b = " (so the app closed itself)\n";
+        ssize_t r = write(fd, a, strlen(a));
+        r = write(fd, (const char *)g_step, strlen((const char *)g_step)); r = write(fd, b, strlen(b)); (void)r;
+        fsync(fd);
+    }
+    _exit(0);
+}
+void app_log(const char *fmt, ...);
+static void quit_step(const char *s) { g_step = s; app_log("%s", s); }
 void app_log(const char *fmt, ...)
 {
     va_list ap;
@@ -848,25 +863,28 @@ int main(int argc, char **argv)
     }
     if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
     app_log("quit: sound gaps %d in all", g_live.gaps);
-    g_step = "quit: closing the sound";
+    signal(SIGALRM, on_stuck);
+    alarm(6);   /* the rest should take well under a second */
+    quit_step("quit: closing the sound");
     if (g_dev) SDL_CloseAudioDevice(g_dev);
     /* The song, the player and the engine are only given back one by one on a PC check (MD_TEST_SECONDS, or
        MD_FREE_AT_EXIT=1), where the memory checker can look at it. On the handheld the system takes all of it
        back at once when the app ends, which is quicker and can't go wrong. */
     if (test_secs || getenv("MD_FREE_AT_EXIT")) {
-        g_step = "quit: freeing the player";
+        quit_step("quit: freeing the player");
         if (app.player) md_player_free(app.player);
-        g_step = "quit: freeing the engine";
+        quit_step("quit: freeing the engine");
         if (g_live.e) md_destroy(g_live.e);
-        g_step = "quit: freeing the song";
+        quit_step("quit: freeing the song");
         if (app.song) md_song_free(app.song);
         free(g_text);
     }
-    g_step = "quit: closing the screen";
+    quit_step("quit: closing the screen");
     SDL_DestroyRenderer(g_ren);
     SDL_DestroyWindow(g_win);
-    g_step = "quit: closing SDL";
+    quit_step("quit: closing SDL");
     SDL_Quit();
+    alarm(0);
     app_log("quit: closed");
     if (g_log) fclose(g_log);
     g_log = NULL;

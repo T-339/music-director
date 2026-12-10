@@ -275,7 +275,9 @@ sequencer. Measure early and adjust.
   the chip, not working. So the sound thread now asks for real-time priority (or a higher ordinary one), the log
   shows the sound's own work beside its time, and finishing a recording keeps the sound waiting only for a quick
   swap (about 1 ms). With Terry's pads, two thirds of the sound's work is the choir pad sound (two voices a note,
-  ringing 2.6 s), so eight pads fill the 64 voices.*
+  ringing 2.6 s), so eight pads fill the 64 voices. On the RG280V the app froze on quitting after saving (the system
+  also refused both priority requests); Build 2.1 and 2.2 log each quitting step and close the app by themselves if
+  quitting is stuck for 6 s after the save, naming the step, and the drawing thread is at niceness 19.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

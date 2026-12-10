@@ -55,6 +55,13 @@ frees memory piece by piece (a PC check still does, under the memory checker); a
 the log; a normal quit ends with "quit: closed"; the drawing thread is at niceness 19 (was 10), because the log showed
 the sound waiting while the screen drew (its own work peaked at 40-54% of a buffer, its time at 90-117%).
 
+## Build 2.2 (same day)
+Terry: it didn't crash, it froze. Build 2.2 writes each quitting step to the log as it starts, and after the save a
+6-second timer closes the app if quitting is stuck, writing "stuck for 6 s while: (step)" to the log. Checked: every
+place that holds the sound still lets go on every path; on the PC a forced hang closed itself after 6 s with the
+right step named; the RG280V build in the emulator recorded 5 bars into B, saved and ended "quit: closed".
+- [ ] On the RG280V itself (Terry): record, quit, send md-app.log
+
 ## Open questions
 - Does the handheld allow real-time priority for the sound? The log's "sound thread:" line will say.
 - If the worst moments are still high with "its own work" low, the waiting is the cause; if its own work is high,

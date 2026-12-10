@@ -122,6 +122,12 @@ the memory checker or in the emulator. So on the handheld, quitting no longer gi
 system takes it all back when the app ends); a PC check still does it, under the memory checker. If it ever crashes
 again, the log says which step it was on.
 
+Terry then said it didn't crash, it froze. So in Build 2.2 each step of quitting is written to the log as it
+starts, and once the save is done a 6-second timer runs: if quitting is still stuck when it goes off, the app
+writes "stuck for 6 s while: (the step)" to the log and closes itself. The save is finished before the timer
+starts, so nothing is lost. A normal quit still ends with "quit: closed". (All the places that hold the sound
+still while changing it let go again on every path, so that isn't the cause.)
+
 ## Building
 
 ```
