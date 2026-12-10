@@ -280,6 +280,13 @@ sequencer. Measure early and adjust.
   the device (stuck at closing the sound), so 2.3 uses a watcher thread that, after 6 s, logs the step and every
   thread's state and kernel wait, then ends the app. It showed the main thread had ended inside SDL's close-the-sound call
   with other threads left waiting; 2.4 closes the screen and ends the app without asking SDL to close the sound, and the drawing thread is at niceness 19.*
+  ***MD Build 3 (10 December): pads, catches and the song line.** Build 2.4 quit cleanly on the RG280V after a
+  10-minute session (Terry: the song sounded fine, though it filled all 64 voices). Build 3 adds the phone features
+  Build 1 left out: "Add to pads" on a catch (assignPad: the first empty pad, no settings, turnaround from
+  st.turnNew, the catch marked kept) and "Empty this pad"; keeping or leaving out a catch's layers (c.keep); adding
+  and taking out blocks of the song line (SONG.order); and undoing a section's last take. All are saved as the
+  phone writes them (tools/save_check.js lists them) and the phone loads the result exactly
+  (tools/phone_load_check.js now also checks turnarounds, kept layers and saved marks).*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

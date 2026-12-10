@@ -260,7 +260,6 @@ int main(int argc, char **argv)
         t2 = md_song_save(S, text, len, 90, &n2, err, sizeof err);
         CHECK(t2 != NULL, "saved with changes (%s)", t2 ? "ok" : err);
         if (!t2) goto done;
-        if (argc > 2) { FILE *f = fopen(argv[2], "wb"); if (f) { fwrite(t2, 1, n2, f); fclose(f); } }
         S2 = md_song_load(t2, n2, err, sizeof err);
         CHECK(S2 != NULL, "what was saved loads again");
         if (S2) {
@@ -306,7 +305,128 @@ int main(int argc, char **argv)
         md_song_saved(S);
         t3 = md_song_save(S, t2, n2, 0, &n3, err, sizeof err);
         CHECK(t3 && n3 == n2 && !memcmp(t3, t2, n2), "saving again with nothing new changes nothing (pads aren't moved twice)");
-        free(t2); free(t3);
+        free(t3);
+        /* Build 3: putting catches on pads, emptying pads, keeping layers, the song line and undoing takes */
+        {
+            MdSongInfo i0, i1;
+            int r, k = -1, lanes = 0, l, first = -1, gone, takes, filled = 0;
+            size_t n4;
+            char *t4;
+            E = md_create(44100, 32, 7);
+            P = md_player_new(E, S, 7);
+            md_song_info(S, &i0);
+            md_song_pad(S, a, &pa);
+            md_player_pad_now(P, a);
+            play(bar);
+            md_song_empty_pad(S, a); md_player_pad_cleared(P, a);
+            md_song_info(S, &i1);
+            CHECK(!md_song_pad(S, a, &pi) && !((state().pads_playing >> a) & 1) && i1.pads == i0.pads - 1,
+                  "emptying a playing pad stops it and leaves it empty (%d pads with catches)", i1.pads);
+            play(bar);
+            for (i = 0; i < 16 && first < 0; i++) if (!md_song_pad(S, i, &pi)) first = i;
+            r = md_song_put_on_pad(S, pa.catch_index);
+            md_song_pad(S, r, &pi);
+            CHECK(r == first && pi.catch_index == pa.catch_index && pi.lane == -1 && !pi.has_fx && pi.turn == 1,
+                  "add to pads puts the catch on the first empty pad (%d), with no settings and a turnaround", r + 1);
+            md_player_pad_now(P, r);
+            loud = play(2 * bar);
+            CHECK(((state().pads_playing >> r) & 1) && loud > 0.001, "and it plays (level %.3f)", loud);
+            md_player_stop(P); play(3);
+            /* keep and drop layers */
+            for (i = 0; i < n && k < 0; i++) {
+                md_song_catch(S, i, &ci);
+                lanes = 0;
+                for (l = 0; l < 16; l++) if ((ci.layers & ci.keep) >> l & 1) lanes++;
+                if (lanes >= 1) k = i;
+            }
+            CHECK(k >= 0, "a catch with a kept layer (%d)", k + 1);
+            if (k >= 0) {
+                unsigned kept;
+                md_song_catch(S, k, &ci); kept = ci.keep;
+                md_player_listen(P, k);
+                loud = play(2 * bar);
+                for (l = 0; l < 16; l++) if (kept >> l & 1) md_song_set_keep(S, k, l, 0);
+                md_song_catch(S, k, &ci);
+                play(6);   /* notes already sounding ring out (choir pads ring 2.6 s, then the reverb) */
+                quiet = play(2 * bar);
+                CHECK(ci.keep == 0 && quiet < loud * 0.02, "with every layer dropped it plays nothing (%.5f, was %.3f)", quiet, loud);
+                for (l = 0; l < 16; l++) if (kept >> l & 1) { md_song_set_keep(S, k, l, 1); break; }
+                quiet = play(2 * bar);
+                md_song_catch(S, k, &ci);
+                CHECK(ci.keep && (ci.keep & ~kept) == 0 && quiet > 0.0005, "keeping one again plays it (%.4f)", quiet);
+                kept = ci.keep;
+                md_song_set_keep(S, k, 99, 1);
+                for (l = 0; l < 16; l++) if (!(ci.layers >> l & 1)) { md_song_set_keep(S, k, l, 1); break; }
+                md_song_catch(S, k, &ci);
+                CHECK(ci.keep == kept, "a layer it doesn't have changes nothing");
+                md_player_listen(P, -1);
+            }
+            /* the song line */
+            md_song_info(S, &i0);
+            CHECK(md_song_line_insert(S, P, 0, i0.sections[0]) == 0, "a block goes in at the start of the song line");
+            md_song_info(S, &i1);
+            CHECK(strlen(i1.order) == strlen(i0.order) + 1 && i1.order[0] == i0.sections[0] && !strcmp(i1.order + 1, i0.order) &&
+                  i1.song_bars == i0.song_bars + i0.section_bars[0], "the line is %s, %d bars (was %s)", i1.order, i1.song_bars, i0.order);
+            CHECK(md_song_line_insert(S, P, -1, i0.sections[0]) == 0 && md_song_line_remove(S, 0) == 0, "one goes on the end, the first comes off");
+            md_song_info(S, &i1);
+            CHECK(!strncmp(i1.order, i0.order, strlen(i0.order)) && i1.order[strlen(i0.order)] == i0.sections[0], "the line is %s", i1.order);
+            CHECK(md_song_line_insert(S, P, 0, 'Z') == -1 && md_song_line_remove(S, 70) == -1, "a section that doesn't exist, or a block past the end, says no");
+            md_player_song(P, 0);
+            loud = play(4 * bar);
+            CHECK(state().song_on && state().items >= i1.song_bars && loud > 0.001, "the song plays the new line (%d bars, level %.3f)", state().items, loud);
+            /* undoing the last take, while the section plays */
+            takes = md_song_takes(S, rec_sec);
+            md_song_info(S, &i0);
+            for (i = 0; i < 8 && i0.sections[i] != rec_sec; i++) {}
+            md_player_section(P, rec_sec, 1);
+            play(bar * 1.5);
+            gone = md_song_undo_take(S, rec_sec);
+            md_song_info(S, &i1);
+            CHECK(takes == 2 && gone > 0 && md_song_takes(S, rec_sec) == 1 && i1.section_bars[i] == i0.section_bars[i] - gone,
+                  "undo last take takes %d bars off %c (%d left, 1 take)", gone, rec_sec, i1.section_bars[i]);
+            loud = play(4 * bar);
+            CHECK(state().song_on, "the section carries on playing (level %.3f)", loud);
+            CHECK(md_song_undo_take(S, rec_sec) > 0 && md_song_takes(S, rec_sec) == 0 && md_song_undo_take(S, rec_sec) == -1,
+                  "the first take comes off too, and then there's nothing to undo");
+            md_song_info(S, &i1);
+            CHECK(i1.section_bars[i] == 0, "section %c is empty, and stays in the song (%s)", rec_sec, i1.order);
+            play(4 * bar);
+            md_player_stop(P);
+            /* a full grid */
+            while (md_song_put_on_pad(S, 0) >= 0) filled++;
+            md_song_info(S, &i1);
+            CHECK(i1.pads == 16 && md_song_put_on_pad(S, 0) == -1, "pads fill up (%d more) and then a full grid says no", filled);
+            md_song_empty_pad(S, 15);
+            md_song_info(S, &i0);
+            /* saved and loaded again */
+            t4 = md_song_save(S, t2, n2, 30, &n4, err, sizeof err);
+            CHECK(t4 != NULL, "Build 3 changes save (%s)", t4 ? "ok" : err);
+            if (t4) {
+                MdSong *S3 = md_song_load(t4, n4, err, sizeof err);
+                if (argc > 2) { FILE *f = fopen(argv[2], "wb"); if (f) { fwrite(t4, 1, n4, f); fclose(f); } }
+                CHECK(S3 != NULL, "and load again");
+                if (S3) {
+                    int same = 1;
+                    MdCatchInfo c3;
+                    md_song_info(S3, &i1);
+                    for (i = 0; i < 16; i++) {
+                        MdPadInfo x, y;
+                        int hx = md_song_pad(S, i, &x), hy = md_song_pad(S3, i, &y);
+                        if (hx != hy || x.catch_index != y.catch_index || x.lane != y.lane || x.turn != y.turn || x.has_fx != y.has_fx) same = 0;
+                    }
+                    CHECK(same && i1.pads == 15, "every pad as it was on the handheld (%d with catches)", i1.pads);
+                    if (k >= 0) { md_song_catch(S, k, &ci); md_song_catch(S3, k, &c3); }
+                    CHECK(k < 0 || ci.keep == c3.keep, "the kept layers too");
+                    CHECK(!strcmp(i1.order, i0.order) && !strcmp(i1.sections, i0.sections) && !memcmp(i1.section_bars, i0.section_bars, sizeof i0.section_bars) &&
+                          md_song_takes(S3, rec_sec) == 0, "and the song line, the sections and their takes (%s)", i1.order);
+                    md_song_free(S3);
+                }
+                free(t4);
+            }
+            md_player_free(P);
+            md_destroy(E);
+        }
+        free(t2);
     }
 done:
     free(text);

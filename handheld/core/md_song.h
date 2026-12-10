@@ -67,6 +67,14 @@ void md_song_set_stars(MdSong *s, int catch_index, int stars);
 void md_song_set_pad_fx(MdSong *s, int pad, const MdPadFx *fx);   /* applies from the pad's next notes */
 void md_song_swap_pads(MdSong *s, int a, int b);                    /* call md_player_swap_pads too */
 unsigned md_song_changes(const MdSong *s);                          /* goes up with every change */
+/* "Add to pads" on the shelf (assignPad): the catch goes on the first empty pad, with no settings of its own and
+ * a turnaround at the end unless st.turnNew is off; the catch is kept on the shelf. Returns the pad, or -1 if
+ * every pad has a catch on it. */
+int md_song_put_on_pad(MdSong *s, int catch_index);
+/* "Empty this pad": the catch stays on the shelf. Call md_player_pad_cleared too. */
+void md_song_empty_pad(MdSong *s, int pad);
+/* The shelf's layer buttons (c.keep[k]): pads and "play alone" play only the kept layers, from their next notes. */
+void md_song_set_keep(MdSong *s, int catch_index, int lane, int keep);
 
 /* The backup again, with the handheld's changes, for the web app (or the handheld) to load: every other part
  * is written exactly as it was. text: the backup as it was loaded, or as last saved. Only the pads list and
@@ -89,6 +97,7 @@ void md_player_pad(MdPlayer *p, int pad);               /* press a pad (0..15): 
 void md_player_pad_now(MdPlayer *p, int pad);           /* start or stop a pad straight away */
 void md_player_stop_pads(MdPlayer *p);                  /* "Stop all pads": the ones playing stop at the next bar */
 void md_player_swap_pads(MdPlayer *p, int a, int b);    /* with md_song_swap_pads: playing pads keep playing */
+void md_player_pad_cleared(MdPlayer *p, int pad);       /* with md_song_empty_pad: it stops (notes sounding ring on) */
 void md_player_listen(MdPlayer *p, int catch_index);    /* "Play alone" on the shelf; -1 stops it */
 void md_player_stop(MdPlayer *p);                       /* stop everything */
 /* Jump ahead by whole bars in the song or section playing (for tests: to reach a later part straight away).
@@ -122,6 +131,16 @@ void md_take_free(MdTake *take);
 int md_take_bars(const MdTake *take);
 char md_take_section(const MdTake *take);
 void md_song_set_rec_loops(MdSong *s, int loops);   /* 0: until stopped; just on the handheld, not saved */
+/* The song line (SONG.order) and takes, as the web app's Song tab changes them; md_song_save writes them. Hold the
+ * player's lock. insert: section `name` goes in at block `at` (0..blocks; -1 for the end), and the player (or NULL)
+ * makes room. Both return 0, or -1 (no such section or block, 64 blocks already, or out of memory). A song
+ * playing carries on as it started; the new line plays from the next start. */
+int md_song_line_insert(MdSong *s, MdPlayer *p, int at, char name);
+int md_song_line_remove(MdSong *s, int at);
+/* "Undo last take": the section goes back to the bars it had before its last take. Returns the bars taken off,
+ * or -1 if it has no takes. Not while recording into that section. */
+int md_song_takes(const MdSong *s, char name);
+int md_song_undo_take(MdSong *s, char name);
 
 typedef struct {
     int running;               /* the clock is running */

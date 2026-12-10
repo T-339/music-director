@@ -2,7 +2,8 @@
 // file…", then "Replace everything" twice) in headless Chromium, and check the app took in its pads, catches and
 // sections, and that each section plays.
 //   node tools/phone_load_check.js <web app folder> backup.json
-// Prints what the app shows, and exits 1 if its pads or stars don't match the file.
+// Prints what the app shows, and exits 1 if its pads (catch, settings, turnaround), its catches (stars, kept
+// layers) or its song don't match the file.
 const { chromium } = require('playwright');
 const fs = require('fs'), http = require('http'), path = require('path');
 const [root, file] = process.argv.slice(2);
@@ -30,8 +31,8 @@ const server = http.createServer((q, r) => {
   await Promise.all([p.waitForNavigation(), p.locator('#expBackupMsg button:has-text("Sure")').click()]);
   await p.waitForTimeout(1200);
   const got = await p.evaluate(() => ({
-    pads: PADS.map((x) => ({ clipId: x.clipId || null, fx: x.fx || null, name: x.clipId && clipById(x.clipId) ? clipById(x.clipId).name : null })),
-    clips: clips.map((c) => ({ id: c.id, stars: c.stars || 0, saved: !!c.saved })),
+    pads: PADS.map((x) => ({ clipId: x.clipId || null, fx: x.fx || null, turn: x.turn, name: x.clipId && clipById(x.clipId) ? clipById(x.clipId).name : null })),
+    clips: clips.map((c) => ({ id: c.id, stars: c.stars || 0, saved: !!c.saved, keep: c.keep })),
     song: JSON.stringify(SONG),
   }));
   // each section: chosen and drawn on the Song tab, then played for a moment
@@ -49,13 +50,14 @@ const server = http.createServer((q, r) => {
   console.log('the app said: ' + (msg.split('\n').find((l) => l.startsWith('Backup from')) || msg.split('\n')[0]));
   got.pads.forEach((x, i) => {
     const want = fp[i] || {};
-    const ok = (x.clipId || null) === (want.clipId || null) && JSON.stringify(x.fx || null) === JSON.stringify(want.fx || null);
+    const turn = want.turn === true ? 'end' : want.turn || false;
+    const ok = (x.clipId || null) === (want.clipId || null) && JSON.stringify(x.fx || null) === JSON.stringify(want.fx || null) && x.turn === turn;
     if (!ok) bad++;
-    if (x.clipId || !ok) console.log((ok ? 'ok    ' : 'FAIL  ') + 'pad ' + (i + 1) + ': ' + (x.name || '(empty)') + (x.fx ? ' ' + JSON.stringify(x.fx) : ''));
+    if (x.clipId || !ok) console.log((ok ? 'ok    ' : 'FAIL  ') + 'pad ' + (i + 1) + ': ' + (x.name || '(empty)') + (x.turn ? ' (turnaround ' + x.turn + ')' : '') + (x.fx ? ' ' + JSON.stringify(x.fx) : ''));
   });
-  const stars = got.clips.filter((c, i) => !fc[i] || c.id !== fc[i].id || c.stars !== (fc[i].stars || 0));
+  const stars = got.clips.filter((c, i) => !fc[i] || c.id !== fc[i].id || c.stars !== (fc[i].stars || 0) || !!c.saved !== !!fc[i].saved || JSON.stringify(c.keep) !== JSON.stringify(fc[i].keep));
   if (stars.length) bad++;
-  console.log((stars.length ? 'FAIL  ' : 'ok    ') + got.clips.length + ' catches, stars as in the file (' + got.clips.filter((c) => c.stars).map((c) => c.stars).join(' ') + ')');
+  console.log((stars.length ? 'FAIL  ' : 'ok    ') + got.clips.length + ' catches, stars, kept layers and saved marks as in the file (' + got.clips.filter((c) => c.stars).map((c) => c.stars).join(' ') + ')');
   const fs2 = bk.data['music-director-song2'];
   if (fs2) {
     const want = JSON.parse(fs2), have = JSON.parse(got.song);

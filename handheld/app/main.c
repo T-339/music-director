@@ -39,7 +39,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "2.4"
+#define BUILD "3"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"

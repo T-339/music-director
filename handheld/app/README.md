@@ -1,11 +1,13 @@
-# MD Build 2: your song on the RG280V, and recording sections
+# MD Build 3: your song on the RG280V: pads, catches, recording and the song line
 
 The handheld app itself. It plays your song from the phone with md-core:
 
 - **Pads** play your 16 pads, coming in on the loop as on the phone. You can move pads and change each pad's sound,
   and **record what you play into a section of the song** (new in Build 2), as the phone's Record button does.
-- **Catches** shows your shelf, starred first, with stars you can change. You can play a catch on its own.
-- **Song** plays the song from the top or from any block, or loops a section.
+- **Catches** shows your shelf, starred first, with stars you can change. You can play a catch on its own, keep or
+  leave out its layers, and **put it on a pad** (new in Build 3). Pads can be emptied too.
+- **Song** plays the song from the top or from any block, or loops a section. You can **add and take out blocks of
+  the song line, and undo a section's last take** (new in Build 3), as on the phone's Song tab.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
@@ -20,7 +22,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 2** in the menu and start it. It replaces MD Build 1 (the same file name).
+3. Unplug it, then find **MD Build 3** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -39,15 +41,22 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | Pad settings | Up/Down, Left/Right | the phone's pad sheet: volume, bass, middle, treble, tone, reverb, echo and pan, in the phone's steps. Changes are heard from the pad's next notes |
 | | A on "Move this pad" | move it, as with R2 |
 | | A on "Put the sound back to normal" | all eight settings back to the start |
+| | A on "Empty this pad", twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
 | | Y | start or stop the pad straight away, to hear the change |
 | Catches | Up/Down | pick a catch |
 | | X | one more star (0 to 5, then none). Starred catches move to the top, as on the phone |
 | | Y | play it on its own, or stop it (the phone's "Play alone") |
-| | A | its details: layers, stars, which pads it's on |
+| | A | its details (below) |
+| Catch details | A on a layer | keep it or leave it out (the phone's layer buttons). Pads and "play alone" play only the kept layers |
+| | A on "Add to pads" | put it on the first empty pad, as the phone's "Add to pads": no settings of its own, a turnaround at the end (unless that's off on the phone). The row shows which pads it's on |
+| | A on "Listen to it alone", or Y | play it on its own; X adds a star |
 | Song | Left/Right | pick a block of the song line |
 | | A | play the song from that block |
 | | Start | play the song from the top, or stop |
+| | X | add a block after the picked one: pick the section and press A (the phone's "+ A") |
+| | Y | take the picked block out of the song line (the phone's "Remove the picked block") |
 | | Down, then A | loop a section |
+| | Down, then Y twice | undo that section's last take: its bars go back to before the take (the phone's "Undo last take"). Not while recording into it |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -78,12 +87,13 @@ As on the phone: press **L2** on Pads, pick a section and press **A**.
 - That file is now the newest, so the handheld loads it next time. If you copy a newer backup from the phone,
   that one wins.
 - **To take the changes to the phone:** copy `music-director-backup-handheld.json` to the phone, then on the
-  phone use Song tab → "Load a backup file…" → "Replace everything with this backup". Moved pads, pad sound
-  settings, stars and recorded sections come across.
-- Saved on the handheld: moved pads, each pad's eight sound settings, stars, and recorded sections (written as
-  the phone writes them: the bars, the take marks, the section's copies of catches, the song line, the section
-  chosen). Starring a catch also marks it kept, as the phone does. Nothing else in the backup changes, down to
-  the last digit of every number.
+  phone use Song tab → "Load a backup file…" → "Replace everything with this backup". Moved, filled and emptied
+  pads, pad sound settings, stars, kept layers, recorded sections and the song line come across.
+- Saved on the handheld: moved pads, each pad's eight sound settings, pads filled or emptied (written as the
+  phone's savePads writes them), stars and kept layers, and the song: recorded sections (the bars, the take marks,
+  the section's copies of catches, the section chosen), undone takes and the song line. Starring a catch or
+  putting it on a pad also marks it kept, as the phone does. Nothing else in the backup changes, down to the last
+  digit of every number.
 - The backup's "saved" time is moved on by how long the app ran, so the handheld's clock doesn't matter.
 - The Pads volume isn't in the backup, because the phone doesn't keep it either (a known phone bug). The
   handheld keeps its own.
@@ -95,6 +105,25 @@ As on the phone: press **L2** on Pads, pick a section and press **A**.
 | `music-director-backup-handheld.json` | your backup with the handheld's changes |
 | `md-handheld.cfg` | the handheld's own settings |
 | `md-app.log` | if the app ever crashes, its last line says so and what it was doing (`crashed (signal 11) while: ...`). A normal quit ends with `quit: closed`. What happened: the backup loaded, recordings, saves, and every 30 s the frame rate, what drawing costs, the sound's load and any gaps |
+
+## Build 3: pads, catches and the song line
+
+Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the phone features Build 1 left out:
+
+- **Putting catches on pads and emptying pads.** "Add to pads" puts the catch on the first empty pad, as the
+  phone's `assignPad` does (`clipId`, no lane, no settings, a turnaround at the end unless `st.turnNew` is
+  false), and marks the catch kept. "Empty this pad" clears the catch and its settings and keeps the turnaround
+  setting, as the phone does. Both are saved as the phone's `savePads` writes a pad.
+- **Keeping or leaving out a catch's layers** (`c.keep`), heard from the next notes on pads and "play alone".
+  Sections recorded earlier keep their own copies, so they don't change, as on the phone.
+- **The song line**: add a section as a block after the picked one, or take a block out. A song playing carries
+  on as it started; the new line plays from the next start, as on the phone.
+- **Undo last take**: the section goes back to its bars before the take (`sec.bars.length = t`). Needs a second
+  press of Y, as the phone asks "Sure?" before clearing things. The section's copies of catches stay, as on the
+  phone.
+
+Not yet on the handheld: changing a pad's turnaround, repeating or deleting single bars, editing a bar's cells,
+clearing a section, and the song line's ready-made patterns. The phone does those.
 
 ## The sound's load (Build 2)
 

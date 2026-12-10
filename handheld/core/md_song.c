@@ -37,6 +37,7 @@ typedef struct {
     char *id, *name;
     int key, bars, st0, len;   /* loopOf(c): st0, len */
     int stars, stars_set;      /* c.stars (0..5), and whether the handheld changed them */
+    int saved_set, keep_set;   /* the handheld put it on a pad (c.saved = true), or changed which layers it keeps */
     double made;               /* c.made (ms since 1970), 0 if the catch doesn't say */
     unsigned keep;             /* bit per lane */
     int has[NLANE];            /* the catch has this layer (c.layers[lane]) */
@@ -78,6 +79,8 @@ struct MdSong {
     PadDef pads[NPAD];
     int pad_src[NPAD];         /* which entry of the backup's pads list is at each place now, after moves */
     int pad_fx_set[NPAD];      /* the handheld changed this pad's settings */
+    int pad_set[NPAD];         /* the handheld put a catch on this pad (1, assignPad) or emptied it (2) */
+    int turn_new;              /* st.turnNew !== false: a catch put on a pad gets a turnaround at the end */
     unsigned changes;          /* changes made on the handheld since loading */
     /* SONG.drums */
     int dr_on, dr_style, dr_kit, dr_intro, dr_fills, dr_end, dr_phrase, dr_own;
@@ -514,6 +517,7 @@ static void load_settings(MdSong *s, const MdJson *st)
         const char *q = md_json_str(md_json_get(st, "launchQ"));
         if (q) s->launch = !strcmp(q, "bar") ? 1 : !strcmp(q, "now") ? 2 : 0;
     }
+    s->turn_new = !((x = md_json_get(st, "turnNew")) && x->type == MDJ_FALSE);
     s->rec_loops = 1;
     if (md_json_is(x = md_json_get(st, "recLoops"), MDJ_NUM)) s->rec_loops = x->num > 0 ? (int)x->num : 0;
     if ((i = pad_of(md_json_str(md_json_get(st, "padInst")))) >= 0) s->set.pad_inst = (MdPadInst)i;
@@ -1616,12 +1620,58 @@ void md_song_swap_pads(MdSong *s, int a, int b)
     t = s->pads[a]; s->pads[a] = s->pads[b]; s->pads[b] = t;
     x = s->pad_src[a]; s->pad_src[a] = s->pad_src[b]; s->pad_src[b] = x;
     x = s->pad_fx_set[a]; s->pad_fx_set[a] = s->pad_fx_set[b]; s->pad_fx_set[b] = x;
+    x = s->pad_set[a]; s->pad_set[a] = s->pad_set[b]; s->pad_set[b] = x;
     { const MdJson *j = s->j_pad_fx[a]; s->j_pad_fx[a] = s->j_pad_fx[b]; s->j_pad_fx[b] = j;
       j = s->j_pad_snd[a]; s->j_pad_snd[a] = s->j_pad_snd[b]; s->j_pad_snd[b] = j; }
     s->changes++;
 }
 
 unsigned md_song_changes(const MdSong *s) { return s->changes; }
+
+/* assignPad: the catch goes on the first empty pad, with no settings of its own, and is kept on the shelf */
+int md_song_put_on_pad(MdSong *s, int c)
+{
+    int i;
+    PadDef *d;
+    if (c < 0 || c >= s->nglobal) return -1;
+    for (i = 0; i < NPAD && s->pads[i].clip >= 0; i++) {}
+    if (i == NPAD) return -1;   /* "The pad grid is full: clear a pad first" */
+    d = &s->pads[i];
+    memset(d, 0, sizeof *d);
+    d->clip = c; d->lane = -1; md_pad_fx_default(&d->fx);
+    d->snd.kit = d->snd.pad = d->snd.bass = d->snd.mel = -1;
+    d->turn = s->turn_new ? TURN_END : TURN_OFF;
+    s->pad_set[i] = 1; s->pad_fx_set[i] = 0;
+    s->j_pad_fx[i] = s->j_pad_snd[i] = NULL;
+    s->clips[c].saved_set = 1;
+    s->changes++;
+    return i;
+}
+
+/* "Empty this pad": the catch stays on the shelf, the pad keeps its turnaround setting */
+void md_song_empty_pad(MdSong *s, int i)
+{
+    PadDef *d;
+    if (i < 0 || i >= NPAD || s->pads[i].clip < 0) return;
+    d = &s->pads[i];
+    d->clip = -1; d->lane = -1; d->has_fx = 0; md_pad_fx_default(&d->fx); d->has_snd = 0;
+    s->pad_set[i] = 2; s->pad_fx_set[i] = 0;
+    s->j_pad_fx[i] = s->j_pad_snd[i] = NULL;
+    s->changes++;
+}
+
+/* the shelf's layer buttons: keep a layer of a catch or drop it (c.keep[k]) */
+void md_song_set_keep(MdSong *s, int c, int lane, int keep)
+{
+    Clip *k;
+    unsigned bit;
+    if (c < 0 || c >= s->nglobal || lane < 0 || lane >= NLANE) return;
+    k = &s->clips[c]; bit = 1u << lane;
+    if (!k->has[lane] || !(k->keep & bit) == !keep) return;
+    if (keep) k->keep |= bit; else k->keep &= ~bit;
+    k->keep_set = 1;
+    s->changes++;
+}
 
 /* ================================================================ saving (makeBackup, savePads, saveClips) */
 
@@ -1708,6 +1758,34 @@ static float fx_field(const MdPadFx *f, int k)
     }
 }
 
+static int put_copy(MdJson *o, const char *key, const MdJson *v);
+/* a pad the handheld filled or emptied, as savePads writes it: { clipId, lane, fx, snd, turn } */
+static MdJson *pad_json(const MdSong *s, int i)
+{
+    MdJson *x = md_json_new(MDJ_OBJ, NULL);
+    const PadDef *d = &s->pads[i];
+    int ok;
+    if (!x) return NULL;
+    if (s->pad_set[i] == 1 && d->clip >= 0) {
+        const MdJson *id = md_json_get(s->j_clip[d->clip], "id");
+        ok = id ? !put_copy(x, "clipId", id) : !!obj_put(x, "clipId", MDJ_NULL);
+    } else ok = !!obj_put(x, "clipId", MDJ_NULL);
+    ok = ok && obj_put(x, "lane", MDJ_NULL) && obj_put(x, "fx", MDJ_NULL) && obj_put(x, "snd", MDJ_NULL);
+    if (ok) {
+        if (s->pad_set[i] == 1) {   /* turn: st.turnNew === false ? false : 'end' */
+            MdJson *c = obj_put(x, "turn", s->turn_new ? MDJ_STR : MDJ_FALSE);
+            ok = c && (!s->turn_new || !md_json_set_str(c, "end", 3));
+        } else if (d->turn == TURN_OFF) ok = !!obj_put(x, "turn", MDJ_FALSE);   /* emptied: it keeps p.turn */
+        else {
+            const char *w = d->turn == TURN_EVERY ? "every" : "end";
+            MdJson *c = obj_put(x, "turn", MDJ_STR);
+            ok = c && !md_json_set_str(c, w, strlen(w));
+        }
+    }
+    if (!ok) { md_json_free(x); return NULL; }
+    return x;
+}
+
 /* the pads list (savePads) with the handheld's moves and settings */
 static MdJson *save_pads(const MdSong *s, MdJson *old)
 {
@@ -1725,6 +1803,11 @@ static MdJson *save_pads(const MdSong *s, MdJson *old)
         int from = i < NPAD ? s->pad_src[i] : (int)i;
         MdJson *x = (size_t)from < nsrc ? src[from] : NULL;
         if ((size_t)from < nsrc) src[from] = NULL;
+        if (i < NPAD && s->pad_set[i]) {
+            MdJson *y = pad_json(s, (int)i);
+            md_json_free(x);
+            if (!(x = y)) goto fail;
+        }
         if (!x) {   /* an empty pad, as savePads writes one */
             x = md_json_new(MDJ_OBJ, NULL);
             if (!x || !obj_put(x, "clipId", MDJ_NULL) || !obj_put(x, "lane", MDJ_NULL) || !obj_put(x, "fx", MDJ_NULL) ||
@@ -1753,7 +1836,8 @@ fail:
     return NULL;
 }
 
-/* the shelf (saveClips): stars changed on the handheld; starring a catch also keeps it (c.saved = true) */
+/* the shelf (saveClips): stars changed on the handheld (starring a catch also keeps it: c.saved = true), catches
+   put on a pad (kept too), and layers kept or dropped (c.keep[k], true or false) */
 static int save_clips(const MdSong *s, MdJson *clips)
 {
     MdJson *c;
@@ -1766,6 +1850,24 @@ static int save_clips(const MdSong *s, MdJson *clips)
                 char t[8];
                 snprintf(t, sizeof t, "%d", s->clips[i].stars);
                 if (put_num(c, "stars", t) || !obj_put(c, "saved", MDJ_TRUE)) return -1;
+            }
+        }
+        if (s->clips[i].saved_set) {
+            const MdJson *o = md_json_get(c, "saved");
+            if (!(o && o->type == MDJ_TRUE) && !obj_put(c, "saved", MDJ_TRUE)) return -1;
+        }
+        if (s->clips[i].keep_set) {
+            const MdJson *layers = md_json_get(c, "layers"), *l;
+            MdJson *keep = obj_item(c, "keep");
+            if (!keep || keep->type != MDJ_OBJ) { if (!(keep = obj_put(c, "keep", MDJ_OBJ))) return -1; }
+            for (l = layers ? layers->child : NULL; l; l = l->next) {
+                int lane = lane_index(l->key), on;
+                const MdJson *o;
+                if (lane < 0 || l->type != MDJ_ARR) continue;
+                on = !!(s->clips[i].keep & (1u << lane));
+                o = md_json_get(keep, l->key);
+                if (md_json_truthy(o) == on) continue;   /* unchanged: as it was */
+                if (!obj_put(keep, l->key, on ? MDJ_TRUE : MDJ_FALSE)) return -1;
             }
         }
         i++;
@@ -1800,8 +1902,8 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     root = md_json_parse_ex(orig, len, 1, err, errlen);
     data = obj_item(root, "data");
     if (!root || !data || data->type != MDJ_OBJ) { if (err && errlen && !err[0]) snprintf(err, errlen, "That isn't a Music Director backup"); goto done; }
-    for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i]) pads_changed = 1;
-    for (i = 0; i < s->nglobal; i++) if (s->clips[i].stars_set) stars_changed = 1;
+    for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i] || s->pad_set[i]) pads_changed = 1;
+    for (i = 0; i < s->nglobal; i++) if (s->clips[i].stars_set || s->clips[i].saved_set || s->clips[i].keep_set) stars_changed = 1;
     if (pads_changed) {
         MdJson *old = NULL, *arr;
         const char *t = md_json_str(obj_item(data, "music-director-pads"));
@@ -1839,8 +1941,8 @@ done:
 void md_song_saved(MdSong *s)
 {
     int i;
-    for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; }
-    for (i = 0; i < s->nglobal; i++) s->clips[i].stars_set = 0;
+    for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; }
+    for (i = 0; i < s->nglobal; i++) s->clips[i].stars_set = s->clips[i].saved_set = s->clips[i].keep_set = 0;
     s->changes = 0; s->song_changed = 0;
 }
 
@@ -2173,3 +2275,105 @@ int md_player_record_stop(MdPlayer *p, MdSong *s)
 }
 
 void md_song_set_rec_loops(MdSong *s, int loops) { s->rec_loops = loops > 0 ? loops : 0; }
+
+/* ================================================================ the song line and takes (renderStruct and
+   renderSongCtl in js/14-song.js). The song line is SONG.order; a take is a number in sec.takes, the bar it began on. */
+
+static int write_order(MdSong *s, const char *order, int n)
+{
+    MdJson *arr = md_json_new(MDJ_ARR, "order"), *old, **at;
+    int i;
+    if (!arr) return -1;
+    for (i = 0; i < n; i++) {
+        MdJson *c = md_json_new(MDJ_STR, NULL);
+        if (!c || md_json_set_str(c, order + i, 1)) { md_json_free(c); md_json_free(arr); return -1; }
+        md_json_append(arr, c);
+    }
+    if ((old = obj_item(s->j_song, "order")) != NULL) {   /* in its place */
+        for (at = &s->j_song->child; *at != old; at = &(*at)->next) {}
+        arr->next = old->next; old->next = NULL; *at = arr;
+        md_json_free(old);
+    } else md_json_append(s->j_song, arr);
+    return 0;
+}
+
+/* "+ A" (after the picked block, or at the end): returns 0, or -1 (no such section, the line is full, or out of
+   memory). The player makes room for the longer song (pass the player, or NULL). Hold the player's lock. */
+int md_song_line_insert(MdSong *s, MdPlayer *p, int at, char name)
+{
+    char o[65];
+    if (!s->j_song || sec_index(s, name) < 0 || s->norder >= 64) return -1;
+    if (at < 0 || at > s->norder) at = s->norder;
+    memcpy(o, s->order, (size_t)at); o[at] = name; memcpy(o + at + 1, s->order + at, (size_t)(s->norder - at));
+    o[s->norder + 1] = 0;
+    if (write_order(s, o, s->norder + 1)) return -1;
+    memcpy(s->order, o, sizeof o); s->norder++;
+    s->song_changed = 1; s->changes++;
+    if (p && player_fit(p)) return -1;
+    return 0;
+}
+
+/* "Remove the picked block" */
+int md_song_line_remove(MdSong *s, int at)
+{
+    char o[65];
+    if (!s->j_song || at < 0 || at >= s->norder) return -1;
+    memcpy(o, s->order, (size_t)at); memcpy(o + at, s->order + at + 1, (size_t)(s->norder - at - 1));
+    o[s->norder - 1] = 0;
+    if (write_order(s, o, s->norder - 1)) return -1;
+    memcpy(s->order, o, sizeof o); s->norder--;
+    s->song_changed = 1; s->changes++;
+    return 0;
+}
+
+static MdJson *sec_json(const MdSong *s, char name)
+{
+    char key[2] = { name, 0 };
+    return obj_item(obj_item(s->j_song, "sections"), key);
+}
+
+int md_song_takes(const MdSong *s, char name)
+{
+    const MdJson *t = obj_item(sec_json(s, name), "takes"), *c;
+    int n = 0;
+    for (c = t && t->type == MDJ_ARR ? t->child : NULL; c; c = c->next) n++;
+    return n;
+}
+
+/* "Undo last take": the section goes back to the bars it had before its last take. Returns the bars taken off
+   (0 if the take had none left), or -1 if the section has no takes. A song or section playing carries on (bars
+   that are gone play nothing). Not while recording into the section. Hold the player's lock. */
+int md_song_undo_take(MdSong *s, char name)
+{
+    MdJson *sec = sec_json(s, name), *takes = obj_item(sec, "takes"), *bars = obj_item(sec, "bars"), **at, *last;
+    int si = sec_index(s, name), t, b, x, gone = 0;
+    if (si < 0 || !takes || takes->type != MDJ_ARR || !takes->child) return -1;
+    for (at = &takes->child; (*at)->next; at = &(*at)->next) {}
+    last = *at; *at = NULL; takes->len--;
+    t = last->type == MDJ_NUM ? (int)last->num : 0;
+    md_json_free(last);
+    if (t < 0) t = 0;
+    if (t < s->sec[si].nbars) {   /* sec.bars.length = t */
+        Section *S = &s->sec[si];
+        gone = S->nbars - t;
+        if (bars && bars->type == MDJ_ARR) {
+            int k = 0;
+            for (at = &bars->child; *at && k < t; at = &(*at)->next) k++;
+            md_json_free(*at); *at = NULL; bars->len = k;
+        }
+        for (b = t; b < S->nbars; b++) {
+            for (x = 0; x < S->bars[b].n; x++) free(S->bars[b].x[x].ev.ev);
+            free(S->bars[b].x);
+        }
+        S->nbars = t;
+    }
+    s->song_changed = 1; s->changes++;
+    return gone;
+}
+
+/* "Empty this pad", for the player: a pad that was playing stops (notes already sounding ring on) */
+void md_player_pad_cleared(MdPlayer *p, int i)
+{
+    if (i < 0 || i >= NPAD) return;
+    p->pads[i].playing = 0; p->pads[i].queued = 0;
+}
