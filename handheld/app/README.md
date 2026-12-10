@@ -1,4 +1,4 @@
-# MD Build 3.1: your song on the RG280V: pads, catches, recording and the song line
+# MD Build 3.2: your song on the RG280V: pads, catches, recording and the song line
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -9,7 +9,8 @@ The handheld app itself. It plays your song from the phone with md-core:
 - **Song** plays the song from the top or from any block, or loops a section. You can **add and take out blocks of
   the song line, and undo a section's last take** (new in Build 3), as on the phone's Song tab. Build 3.1 adds
   **the ready-made song lines, clearing the line, and a section's bars: play from a bar, repeat it, delete it, or
-  clear the section**, and each pad's **turnaround**.
+  clear the section**, and each pad's **turnaround**. Build 3.2 adds **the phone's grid for editing single pads in
+  the bars**: delete them, add a row's pad, swap them for another pad, or make them turnarounds, with undo.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
@@ -24,7 +25,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 3.1** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 3.2** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -62,12 +63,20 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | Down, then Y twice | undo that section's last take: its bars go back to before the take (the phone's "Undo last take"). Not while recording into it |
 | | Down, then X | the section's bars (below) |
 | Section's bars | Left/Right | pick a bar (L2/R2: 8 bars at a time). The row shows how many pads play in it |
+| | A on "Edit pads bar by bar" | the section's grid (below), at that bar |
 | | A on "Play from this bar" | play the section once from that bar |
 | | A on "Repeat this bar" | a copy of the bar goes in after it (the phone's "Repeat") |
 | | A on "Delete this bar", twice | the bar is taken out (the phone's "Delete") |
 | | A on "Undo last take", twice | as Y twice on the Song screen |
 | | A on "Clear section", twice | all its bars and takes go (the phone's "Clear section"). Unlike the phone, a song playing isn't stopped: it plays on, and the cleared section plays nothing |
 | | B | close. None of these work while recording into that section |
+| Grid | D-pad | move round the grid: a column for each bar, a row for each pad that played in the section (and the drum machine), as on the phone's Song tab. The top line names the row and says if the bar plays, is empty or plays a turnaround (a dark line in the cell) |
+| | L2/R2 | 8 bars at a time |
+| | A | pick the cell, or unpick it (a white frame; dashed for an empty cell) |
+| | Y | pick every bar the row plays in (the phone's tap on a row's name); again to unpick them |
+| | X | what to do with the picks: **Delete them**, **Add the pad to empty bars** (the row's pad goes into the picked empty bars, its loop carrying on from the nearest bar it plays in), **Swap for a pad…** (pick a pad: the picked cells play it instead, with its settings, at the same point in its loop), **Make a turnaround** or **No turnaround**, **Clear the picks**, **Undo the last change**. The picks are cleared after each change |
+| | Start | play the section once from the picked bar, or stop. The bar playing is lit |
+| | B | back to the section's bars |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -133,7 +142,31 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   press of Y, as the phone asks "Sure?" before clearing things. The section's copies of catches stay, as on the
   phone.
 
-Not yet on the handheld: editing a bar's cells (the phone's cell editor). The phone does that.
+Everything on the phone's Song tab is now on the handheld too.
+
+## Build 3.2: the grid (editing single pads in the bars)
+
+Terry asked for the phone's cell editor (`js/31-song-edit.js`) next. On the Song screen, Down to a section, X, then
+"Edit pads bar by bar". It does what the phone's grid does:
+
+- **Rows** are each pad (a catch and its layer) that played in the section, and the drum machine, in the order the
+  bars first use them (`songRows`); **columns** are bars.
+- **Delete** takes the picked cells out. **Add the pad** puts the row's pad into picked empty cells: a copy of its
+  first bar, no turnaround, its loop carrying on from the nearest bar it plays in (`carryOff`). **Swap** puts another
+  pad in the picked cells (not the drum machine), with the pad's settings and a copy of its catch kept by the
+  section, at the same point in the loop, keeping a turnaround. **Make a turnaround** marks the picked cells (or
+  takes the marks off if they all have one).
+- **Undo the last change** puts the section back as it was before the last edit. Unlike the phone, the undo is
+  forgotten when the section's bars change another way (a take, repeat or delete a bar, undo take, clear), so it
+  can't bring back bars that have gone.
+- Edits wait while recording (as on the phone). A section playing carries on with the change.
+
+Also fixed: a take recorded with a pad that plays all its catch's kept layers copied the layers the backup said were
+kept, not the ones changed on the handheld since (Catches, A on a layer). It now copies the layers kept now, as the
+phone does.
+
+`tools/cell_check.js` does a list of edits in the phone app itself and checks md-core made the same song
+(`tools/cell_run.c` with the same list; `tools/cell_ops_demo.json` for the demo backup).
 
 ## Build 3.1: turnarounds, single bars and ready-made song lines
 

@@ -392,6 +392,105 @@ int main(int argc, char **argv)
             CHECK(i1.section_bars[i] == 0, "section %c is empty, and stays in the song (%s)", rec_sec, i1.order);
             play(4 * bar);
             md_player_stop(P);
+            /* Build 3.2: the cell editor (js/31-song-edit.js), while the section plays */
+            {
+                MdCellRow rw[64];
+                unsigned char g0[64 * 64], g1[64 * 64];
+                MdCell pk[128];
+                char X = 0;
+                int nb = 0, nr = 0, np, x, ok, kk, rr;
+                md_song_info(S, &i1);
+                for (i = 0; i < 8 && i1.sections[i] && !X; i++) if (i1.section_bars[i] >= 2 && md_song_cell_rows(S, i1.sections[i], rw, 64) >= 2) { X = i1.sections[i]; nb = i1.section_bars[i]; }
+                CHECK(X != 0, "a section with 2 bars and 2 rows to edit (%c)", X ? X : '-');
+                if (X) {
+                    if (nb > 64) nb = 64;
+                    nr = md_song_cell_grid(S, X, 0, nb, g0, 64);
+                    CHECK(nr >= 2 && nr == md_song_cell_rows(S, X, rw, 64) && rw[0].cells > 0, "%c's grid: %d rows, the first \"%s\" in %d bars", X, nr, rw[0].name, rw[0].cells);
+                    md_player_section(P, X, 1);
+                    play(bar * 0.5);
+                    /* delete everything in bar 1, then undo */
+                    for (np = 0, rr = 0; rr < nr && rr < 64; rr++) { pk[np].bar = 0; pk[np].row = rr; np++; }
+                    kk = md_song_bar_entries(S, X, 0);
+                    ok = md_song_cells_mark(S, X) == 0 && md_song_cells_can_undo(S, X);
+                    x = md_song_cells_delete(S, X, pk, np);
+                    CHECK(ok && x > 0 && md_song_bar_entries(S, X, 0) == 0, "deleting every cell of bar 1 while it plays (%d of %d)", x, kk);
+                    play(2 * bar);
+                    CHECK(state().song_on, "it plays on");
+                    CHECK(md_song_cells_undo(S, X) == 0 && !md_song_cells_can_undo(S, X) && md_song_bar_entries(S, X, 0) == kk &&
+                          md_song_cell_grid(S, X, 0, nb, g1, 64) == nr && !memcmp(g0, g1, (size_t)(nr * nb)), "undo puts the grid back exactly");
+                    /* fill the first row's empty bars, then take them out again */
+                    for (np = 0, x = 0; x < nb; x++) if (g0[x] == 0) { pk[np].bar = x; pk[np].row = 0; np++; }
+                    md_song_cells_mark(S, X);
+                    x = md_song_cells_add(S, X, pk, np);
+                    md_song_cell_grid(S, X, 0, nb, g1, 64);
+                    for (ok = 1, kk = 0; kk < nb; kk++) if (g1[kk] == 0) ok = 0;
+                    CHECK(x == np && ok, "the first row's pad added to its %d empty bars", np);
+                    CHECK(np == 0 || md_song_cells_delete(S, X, pk, np) == np, "and deleted again");
+                    /* turnarounds on the first row, then off */
+                    for (np = 0, x = 0; x < nb; x++) if (g0[x]) { pk[np].bar = x; pk[np].row = 0; np++; }
+                    md_song_cells_mark(S, X);
+                    kk = md_song_cells_turn(S, X, pk, np);
+                    md_song_cell_grid(S, X, 0, nb, g1, 64);
+                    for (ok = 1, x = 0; x < np; x++) if (g1[pk[x].bar] != 2) ok = 0;
+                    if (rw[0].drums) CHECK(kk == -1, "the drum machine's row has no turnarounds");
+                    else {
+                        CHECK(kk == 1 && ok, "the first row's %d cells play turnarounds", np);
+                        loud = play(2 * bar);
+                        CHECK(loud > 0.001, "and they play (level %.3f)", loud);
+                        CHECK(md_song_cells_turn(S, X, pk, np) == 0, "pressed again, they play as recorded");
+                    }
+                    /* swap the second row for pad r (a catch with all its kept layers) */
+                    {
+                        MdCellRow r2[64];
+                        int before = md_song_cell_rows(S, X, rw, 64), after;
+                        for (np = 0, x = 0; x < nb; x++) { pk[np].bar = x; pk[np].row = 1; np++; }
+                        md_song_cells_mark(S, X);
+                        kk = md_song_cells_swap(S, X, pk, np, r);
+                        after = md_song_cell_rows(S, X, r2, 64);
+                        md_song_catch(S, pa.catch_index, &ci);
+                        for (x = 0, ok = -1; x < after && x < 64; x++) if (!strcmp(r2[x].name, ci.name) && r2[x].lane == -1 && r2[x].cells == kk) ok = x;
+                        CHECK(kk > 0 && after >= before - 1 && ok >= 0, "the second row swapped for pad %d (%d cells): a new row %d, \"%s\", plays its kept layers", r + 1, kk, ok + 1, ci.name);
+                        loud = play(2 * bar);
+                        CHECK(state().song_on && loud > 0.001, "it plays (level %.3f)", loud);
+                        CHECK(md_song_cells_swap(S, X, pk, np, 15) == -1 || md_song_pad(S, 15, &pi), "an empty pad can't be swapped in");
+                    }
+                    CHECK(md_song_cells_can_undo(S, X) && md_song_bar_repeat(S, P, X, 0) == 0 && !md_song_cells_can_undo(S, X) &&
+                          md_song_cells_undo(S, X) == -1 && md_song_bar_delete(S, X, 0) == 0, "repeating a bar forgets the undo");
+                    md_player_stop(P);
+                    play(2);
+                }
+                /* recording a pad that plays all its catch's kept layers, after one is dropped on the handheld: the
+                   section's copy of the catch has the layers kept now (Build 3 copied the ones the backup listed) */
+                {
+                    int l, kept = 0, have = 0;
+                    md_song_catch(S, pa.catch_index, &ci);
+                    for (l = 0; l < 16; l++) if ((ci.layers & ci.keep) >> l & 1) { if (kept) md_song_set_keep(S, pa.catch_index, l, 0); else kept = 1; }
+                    md_song_catch(S, pa.catch_index, &ci);
+                    for (l = 0; l < 16; l++) kept = 0;
+                    for (l = 0; l < 16; l++) if ((ci.layers & ci.keep) >> l & 1) kept++;
+                    md_player_record(P, 'H');
+                    md_player_pad_now(P, r);
+                    play(3.5 * bar);
+                    x = md_player_record_stop(P, S);
+                    md_player_stop(P);
+                    {
+                        size_t n5;
+                        char *t5 = md_song_save(S, t2, n2, 1, &n5, err, sizeof err);
+                        MdJson *r5 = t5 ? md_json_parse(t5, n5, NULL, 0) : NULL, *g5 = NULL;
+                        const MdJson *sg = md_json_get(md_json_get(r5, "data"), "music-director-song2"), *cl, *c;
+                        if (md_json_str(sg)) g5 = md_json_parse(sg->str, sg->len, NULL, 0);
+                        cl = md_json_get(md_json_get(md_json_get(g5, "sections"), "H"), "clips");
+                        for (c = cl ? cl->child : NULL; c; c = c->next) if (!strcmp(md_json_str(md_json_get(c, "name")) ? md_json_str(md_json_get(c, "name")) : "", ci.name)) {
+                            const MdJson *ly;
+                            have = 0;
+                            for (ly = md_json_get(c, "layers") ? md_json_get(c, "layers")->child : NULL; ly; ly = ly->next) have++;
+                        }
+                        CHECK(x > 0 && kept == 1 && have == kept, "a take after dropping layers on the handheld copies just the %d kept (%d bars, copy has %d)", kept, x, have);
+                        md_json_free(g5); md_json_free(r5); free(t5);
+                    }
+                    CHECK(md_song_undo_take(S, 'H') > 0, "(and that take comes off again)");
+                }
+            }
             /* Build 3.1: turnarounds, repeating and deleting bars, clearing a section, ready-made lines */
             {
                 char A = i1.sections[0], nm[2] = { 0, 0 };

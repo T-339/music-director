@@ -53,9 +53,14 @@ static const struct { const char *n, *len; } TRACKS[5] = { { "Sunday tape", "3:4
 
 static struct {
     int sel, pop, popsel;        /* pop: 0 none, 1 pad settings, 2 a catch, 3 the button test, 4 record into a section,
-                                    5 add a block to the song line, 6 a section's bars */
+                                    5 add a block to the song line, 6 a section's bars, 7 its grid of cells, 8 what to do
+                                    with the picked cells, 9 the pads to swap them for */
     int sure; double sure_t;     /* a second press needed (1 empty the pad, 2 undo the last take, 10 + row in a popup), as the phone's "Sure? Tap again" */
     int bar;                     /* the bar picked in a section (popup 6) */
+    struct { char sec; int bar, row, bar0, row0, sel, padsel, from, nf, ne, nsw, turned; } cg;   /* the grid (7): the cursor,
+                                    the first bar and row shown; picked cells with a pad in, empty ones, ones that can be
+                                    swapped, and whether those all play turnarounds; from: the bar Start played from */
+    MdCell pick[512]; int npick; /* the picked cells, in the order picked (CELLSEL) */
     int move, move_from;         /* moving a pad (Terry, 10 December): picked up from move_from, now over sel */
     char toast[160]; double toast_t;
     struct { int on, row, style, key, tempo, feel, catch_len, lay_on[L_COUNT], lvl[L_COUNT]; } band;
@@ -906,7 +911,7 @@ static void draw_add_pop(UiCanvas *c)
 }
 
 /* X on a section: its bars, one at a time (renderSongCtl: from bar, repeat bar, delete bar, undo last take, clear) */
-enum { SB_BAR, SB_FROM, SB_REPEAT, SB_DELETE, SB_UNDO, SB_CLEAR, SB_COUNT };
+enum { SB_BAR, SB_CELLS, SB_FROM, SB_REPEAT, SB_DELETE, SB_UNDO, SB_CLEAR, SB_COUNT };
 static void draw_sec_pop(UiCanvas *c)
 {
     Row r[SB_COUNT];
@@ -920,6 +925,7 @@ static void draw_sec_pop(UiCanvas *c)
     snprintf(uv, sizeof uv, "%d take%s", tk, tk == 1 ? "" : "s");
     snprintf(cl, sizeof cl, "Clear section %c", k);
     r[SB_BAR] = row("Bar", bv);
+    r[SB_CELLS] = row("Edit pads bar by bar", NULL);
     r[SB_FROM] = row("Play from this bar", NULL);
     r[SB_REPEAT] = row("Repeat this bar", NULL);
     r[SB_DELETE] = row(S.sure == 10 + SB_DELETE ? "Sure? Press A again" : "Delete this bar", NULL);
@@ -930,6 +936,158 @@ static void draw_sec_pop(UiCanvas *c)
     if (h > bh - 8) h = bh - 8;
     scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, ttl);
     scr_rows(c, r, SB_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
+}
+
+/* ---- the grid (js/31-song-edit.js): a row for each pad that played, a column for each bar. A picks a cell, Y a row,
+   X says what to do with the picks. ---- */
+static int cells_rows(MdCellRow *rw) { return md_song_cell_rows(app.song, S.cg.sec, rw, 64); }
+static int sec_bars(char k) { int i; for (i = 0; i < 8 && g_inf.sections[i]; i++) if (g_inf.sections[i] == k) return g_inf.section_bars[i]; return 0; }
+static int pick_at(int bar, int row) { int i; for (i = 0; i < S.npick; i++) if (S.pick[i].bar == bar && S.pick[i].row == row) return i; return -1; }
+/* picked(): how many picked cells have a pad in, how many are empty, which can be swapped, and if they all turn */
+static void count_picks(void)
+{
+    MdCellRow rw[64];
+    unsigned char col[64];
+    int i, n = cells_rows(rw);
+    S.cg.nf = S.cg.ne = S.cg.nsw = 0; S.cg.turned = 1;
+    for (i = 0; i < S.npick; i++) {
+        int r = S.pick[i].row, v;
+        if (n < 0 || r >= n || r >= 64 || md_song_cell_grid(app.song, S.cg.sec, S.pick[i].bar, 1, col, 64) < 0) continue;
+        v = col[r];
+        if (v == 3) continue;
+        if (!v) { S.cg.ne++; continue; }
+        S.cg.nf++;
+        if (!rw[r].drums) { S.cg.nsw++; if (v != 2) S.cg.turned = 0; }
+    }
+    if (!S.cg.nsw) S.cg.turned = 0;
+}
+static const char *row_name(const MdCellRow *r, char *buf, size_t n)
+{
+    char nm[48];
+    plain(r->name, nm, sizeof nm);
+    if (r->drums) snprintf(buf, n, "Drum machine " UI_MID " %s", nm);
+    else snprintf(buf, n, "%s " UI_MID " %s", nm, r->lane >= 0 && r->lane < 8 ? LAYN[r->lane] : "all kept layers");
+    return buf;
+}
+static void draw_cells(UiCanvas *c)
+{
+    MdCellRow rw[64];
+    static unsigned char g[64 * 40];
+    char k = S.cg.sec, s[160], nm[96];
+    int bh = body_h(), nb = sec_bars(k), n = cells_rows(rw), y = 2, w, i, j, X0 = 4 + ui_text_w(th.hint, "88") + 4, CW = 12 + 2 * g_size, nbv, gh, RH, vr, play = -1;
+    w = ui_text(c, 4, y, th.title, C_INK, "Section ");
+    { char kk[2] = { k, 0 }; w += ui_text(c, 4 + w, y, th.title, C_INK, kk); }
+    snprintf(s, sizeof s, "bar %d of %d " UI_MID " %d picked", nb ? S.cg.bar + 1 : 0, nb, S.npick);
+    ui_text_fit(c, 4 + w + 8, y + ui_lh(th.title) - ui_lh(th.hint), 312 - w - 8, th.hint, C_DIM, s);
+    y += ui_lh(th.title) + 2;
+    if (n <= 0 || !nb) {
+        ui_wrap(c, 6, y + 4, 308, 4, th.body, C_DIM, "Nothing in this section yet. Record pads into it on the Pads screen (L2).");
+        hints(c, bh, UI_EM "B" UI_EN " back");
+        return;
+    }
+    if (S.cg.row >= n) S.cg.row = n - 1;
+    {   /* the cursor's row and cell */
+        unsigned char v;
+        md_song_cell_grid(app.song, k, S.cg.bar, 1, g, 64);
+        v = g[S.cg.row];
+        ui_disc(c, 8, y + ui_lh(th.hint) / 2, 3, LAYC[rw[S.cg.row].colour & 7]);
+        snprintf(s, sizeof s, "%d. %s", S.cg.row + 1, row_name(&rw[S.cg.row], nm, sizeof nm));
+        w = ui_text_right(c, 316, y, th.hint, v ? C_INK : C_DIM, v == 2 ? "turnaround" : v ? "plays" : "empty");
+        ui_text_fit(c, 15, y, 316 - w - 21, th.hint, C_INK, s);
+    }
+    y += ui_lh(th.hint) + 2;
+    nbv = (316 - X0) / CW;
+    if (S.cg.bar < S.cg.bar0) S.cg.bar0 = S.cg.bar;
+    if (S.cg.bar >= S.cg.bar0 + nbv) S.cg.bar0 = S.cg.bar - nbv + 1;
+    if (S.cg.bar0 > nb - nbv) S.cg.bar0 = nb - nbv > 0 ? nb - nbv : 0;
+    for (j = 0; j < nbv && S.cg.bar0 + j < nb; j++) if ((S.cg.bar0 + j) % 4 == 0) { snprintf(s, sizeof s, "%d", S.cg.bar0 + j + 1); ui_text(c, X0 + j * CW + 1, y, th.hint, C_DIM, s); }
+    y += ui_lh(th.hint);
+    gh = bh - y - 2;
+    RH = n ? gh / n : gh;
+    if (RH > 16 + 2 * g_size) RH = 16 + 2 * g_size;
+    if (RH < 10 + g_size) RH = 10 + g_size;
+    vr = gh / RH;
+    if (S.cg.row < S.cg.row0) S.cg.row0 = S.cg.row;
+    if (S.cg.row >= S.cg.row0 + vr) S.cg.row0 = S.cg.row - vr + 1;
+    if (nbv > 40) nbv = 40;
+    md_song_cell_grid(app.song, k, S.cg.bar0, nbv, g, 64);
+    if (S.have && S.ps.song_on && S.song.loop == k) play = S.ps.item;
+    else if (S.have && S.ps.song_on && S.cg.from >= 0) play = S.cg.from + S.ps.item;
+    for (j = 0; j < nbv && S.cg.bar0 + j < nb; j++) {   /* bars: every fourth lighter, the one playing marked */
+        int b = S.cg.bar0 + j;
+        ui_fill(c, X0 + j * CW, y, CW - 1, vr * RH, b == play ? 0xFF2A3466u : b % 4 == 0 ? 0xFF1A1F30u : 0xFF151926u);
+        if (b == play) ui_fill(c, X0 + j * CW, y - 2, CW - 1, 2, C_INK);
+    }
+    for (i = S.cg.row0; i < n && i < S.cg.row0 + vr && i < 64; i++) {
+        int yy = y + (i - S.cg.row0) * RH;
+        uint32_t col = LAYC[rw[i].colour & 7];
+        snprintf(s, sizeof s, "%d", i + 1);
+        ui_fill(c, 1, yy + 1, 2, RH - 2, col);
+        ui_text_right(c, X0 - 3, yy + (RH - ui_lh(th.hint)) / 2, th.hint, i == S.cg.row ? C_INK : C_DIM, s);
+        for (j = 0; j < nbv && S.cg.bar0 + j < nb; j++) {
+            int b = S.cg.bar0 + j, x = X0 + j * CW, v = g[i * nbv + j], pk = pick_at(b, i) >= 0;
+            if (v == 1 || v == 2) {
+                ui_round(c, x + 1, yy + 1, CW - 3, RH - 2, 1, col);
+                if (v == 2) ui_fill(c, x + 3, yy + RH - 4, CW - 7, 2, C_BLACK);   /* a turnaround */
+            }
+            if (pk) { if (v) ui_frame(c, x, yy, CW - 1, RH, 1, 0xFFFFFFFFu); else ui_dashed(c, x, yy, CW - 1, RH, 0xFFFFFFFFu); }
+            if (b == S.cg.bar && i == S.cg.row) ui_frame(c, x - 1, yy - 1, CW + 1, RH + 2, 2, C_YEL);
+        }
+    }
+    if (n > vr) {   /* more rows than fit */
+        int sh = vr * RH * vr / n, sy = y + (vr * RH - sh) * S.cg.row0 / (n - vr);
+        ui_fill(c, 317, y, 2, vr * RH, C_TILE); ui_fill(c, 317, sy, 2, sh, C_DIM);
+    }
+    if (S.pop == 8 || S.pop == 9) hints(c, bh, UI_EM UI_UP UI_DOWN UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " back");
+    else hints(c, bh, UI_EM "A" UI_EN " pick|" UI_EM "Y" UI_EN " row|" UI_EM "X" UI_EN " edit|" UI_EM "L2 R2" UI_EN " 8 bars|" UI_EM "Start" UI_EN " play|" UI_EM "B" UI_EN " back");
+}
+
+enum { CA_DEL, CA_ADD, CA_SWAP, CA_TURN, CA_CLEAR, CA_UNDO, CA_COUNT };
+static void draw_cells_pop(UiCanvas *c)
+{
+    Row r[CA_COUNT];
+    char ttl[64], v[CA_COUNT][24];
+    int bh = body_h(), w = g_size ? 300 : 270, h, nr = CA_COUNT - !md_song_cells_can_undo(app.song, S.cg.sec);
+    if (S.cg.nf && S.cg.ne) snprintf(ttl, sizeof ttl, "Picked: %d block%s, %d empty", S.cg.nf, S.cg.nf == 1 ? "" : "s", S.cg.ne);
+    else if (S.cg.nf || S.cg.ne) snprintf(ttl, sizeof ttl, "Picked: %d %s", S.cg.nf + S.cg.ne, S.cg.nf ? (S.cg.nf == 1 ? "block" : "blocks") : "empty");
+    else snprintf(ttl, sizeof ttl, "Nothing picked");
+    snprintf(v[CA_DEL], sizeof v[0], "%d", S.cg.nf); snprintf(v[CA_ADD], sizeof v[0], "%d", S.cg.ne); snprintf(v[CA_SWAP], sizeof v[0], "%d", S.cg.nsw);
+    r[CA_DEL] = row("Delete them", S.cg.nf ? v[CA_DEL] : "-");
+    r[CA_ADD] = row("Add the pad to empty bars", S.cg.ne ? v[CA_ADD] : "-");
+    r[CA_SWAP] = row("Swap for a pad" UI_ELL, S.cg.nsw ? v[CA_SWAP] : "-");
+    r[CA_TURN] = row(S.cg.turned ? "No turnaround" : "Make a turnaround", S.cg.nsw ? v[CA_SWAP] : "-");
+    r[CA_CLEAR] = row("Clear the picks", NULL);
+    r[CA_UNDO] = row("Undo the last change", NULL);
+    if (S.cg.sel >= nr) S.cg.sel = nr - 1;
+    h = scr_box_title_h() + nr * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, ttl);
+    scr_rows(c, r, nr, S.cg.sel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
+}
+static int swap_pads(int *pads)   /* the pads with a catch on them, for "Swap for a pad" */
+{
+    int i, n = 0;
+    MdPadInfo pi;
+    for (i = 0; i < 16; i++) if (md_song_pad(app.song, i, &pi)) pads[n++] = i;
+    return n;
+}
+static void draw_swap_pop(UiCanvas *c)
+{
+    Row r[16];
+    static char lab[16][24], sub[16][64];
+    int pads[16], n = swap_pads(pads), i, bh = body_h(), w = g_size ? 304 : 280, h;
+    for (i = 0; i < n; i++) {
+        MdPadInfo pi; MdCatchInfo ci; uint32_t col; char lb[24];
+        pad_catch(pads[i], &pi, &ci, &col);
+        snprintf(lab[i], sizeof lab[i], "Pad %d", pads[i] + 1);
+        snprintf(sub[i], sizeof sub[i], "%s " UI_MID " %s", pi.catch_index >= 0 && pi.catch_index < g_nc ? g_name[pi.catch_index] : "", pad_lane(&pi, &ci, lb, sizeof lb));
+        r[i] = row(lab[i], NULL); r[i].sub = sub[i]; r[i].dot = 1; r[i].col = col;
+    }
+    if (S.cg.padsel >= n) S.cg.padsel = n ? n - 1 : 0;
+    h = scr_box_title_h() + (n ? n : 1) * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Swap them for");
+    if (n) scr_rows(c, r, n, S.cg.padsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
 }
 
 static const char *BTNS[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select" };
@@ -1231,6 +1389,9 @@ static void press_sec_pop(int b, double t)
     else if (b == B_LEFT || b == B_RIGHT) { if (nb) S.bar = (S.bar + (b == B_LEFT ? nb - 1 : 1)) % nb; }
     else if (b == B_L2 || b == B_R2) { if (nb) S.bar = clamp(S.bar + (b == B_L2 ? -8 : 8), 0, nb - 1); }   /* 8 bars at a time */
     else if (b == B_B || b == B_X) S.pop = 0;
+    else if (b == B_A && S.popsel == SB_CELLS) {   /* the grid, at the bar picked */
+        S.pop = 7; S.cg.sec = k; S.cg.bar = S.bar; S.cg.row = 0; S.cg.bar0 = 0; S.cg.row0 = 0; S.cg.from = -1; S.npick = 0;
+    }
     else if (b == B_A && S.popsel != SB_BAR) {
         if (S.popsel == SB_FROM) {
             if (!nb) { scr_toast("No bars yet", t); return; }
@@ -1268,11 +1429,119 @@ static void press_sec_pop(int b, double t)
     }
 }
 
+/* an edit of the picked cells (songEdit): kept for "Undo the last change", the picks cleared after */
+static void cells_edit(int what, int pad, double t)
+{
+    char k = S.cg.sec, m[96];
+    int r;
+    if (S.have && S.ps.recording) { scr_toast("Stop recording first (L2 on Pads)", t); return; }
+    if (what != CA_UNDO && md_song_cells_mark(app.song, k)) { scr_toast("Out of memory", t); return; }
+    app_lock();
+    switch (what) {
+    case CA_DEL: r = md_song_cells_delete(app.song, k, S.pick, S.npick); break;
+    case CA_ADD: r = md_song_cells_add(app.song, k, S.pick, S.npick); break;
+    case CA_SWAP: r = md_song_cells_swap(app.song, k, S.pick, S.npick, pad); break;
+    case CA_TURN: r = md_song_cells_turn(app.song, k, S.pick, S.npick); break;
+    default: r = md_song_cells_undo(app.song, k); break;
+    }
+    md_song_info(app.song, &g_inf);
+    app_unlock();
+    if (r < 0 && what != CA_TURN) { scr_toast("Couldn't do that", t); return; }
+    switch (what) {   /* as the phone says it */
+    case CA_DEL: snprintf(m, sizeof m, "Deleted %d block%s", r, r == 1 ? "" : "s"); break;
+    case CA_ADD: snprintf(m, sizeof m, "Added to %d bar%s", r, r == 1 ? "" : "s"); break;
+    case CA_SWAP: snprintf(m, sizeof m, "Swapped %d block%s for pad %d", r, r == 1 ? "" : "s", pad + 1); break;
+    case CA_TURN: snprintf(m, sizeof m, "%s", r == 1 ? "Those bars play a turnaround" : "Back to the recording"); break;
+    default: snprintf(m, sizeof m, "Change undone"); break;
+    }
+    S.npick = 0; S.pop = 7;
+    scr_toast(m, t);
+    app_log("cells: %c: %s", k, m);
+}
+
+static void press_cells(int b, double t)
+{
+    char k = S.cg.sec;
+    int nb = sec_bars(k), n;
+    MdCellRow rw[64];
+    if (S.pop == 9) {   /* the pads to swap in */
+        int pads[16], np = swap_pads(pads);
+        if (b == B_UP && np) S.cg.padsel = (S.cg.padsel + np - 1) % np;
+        else if (b == B_DOWN && np) S.cg.padsel = (S.cg.padsel + 1) % np;
+        else if (b == B_B) S.pop = 8;
+        else if (b == B_A && np) cells_edit(CA_SWAP, pads[S.cg.padsel], t);
+        return;
+    }
+    if (S.pop == 8) {   /* what to do with the picks */
+        int nr = CA_COUNT - !md_song_cells_can_undo(app.song, k);
+        if (b == B_UP) S.cg.sel = (S.cg.sel + nr - 1) % nr;
+        else if (b == B_DOWN) S.cg.sel = (S.cg.sel + 1) % nr;
+        else if (b == B_B || b == B_X) S.pop = 7;
+        else if (b == B_A) {
+            switch (S.cg.sel) {
+            case CA_DEL: if (S.cg.nf) cells_edit(CA_DEL, 0, t); else scr_toast("None of the picks has a pad in", t); break;
+            case CA_ADD: if (S.cg.ne) cells_edit(CA_ADD, 0, t); else scr_toast("Pick empty cells to add a row's pad", t); break;
+            case CA_SWAP:
+                if (!S.cg.nsw) { scr_toast("Pick cells with a pad in (not drums)", t); break; }
+                { int pads[16]; if (!swap_pads(pads)) { scr_toast("No pads have a catch on them", t); break; } }
+                S.pop = 9; S.cg.padsel = 0; break;
+            case CA_TURN: if (S.cg.nsw) cells_edit(CA_TURN, 0, t); else scr_toast("Pick cells with a pad in (not drums)", t); break;
+            case CA_CLEAR: S.npick = 0; S.pop = 7; scr_toast("Picks cleared", t); break;
+            default: cells_edit(CA_UNDO, 0, t); break;
+            }
+        }
+        return;
+    }
+    n = cells_rows(rw);
+    if (b == B_B) { S.pop = 6; S.bar = nb ? (S.cg.bar < nb ? S.cg.bar : nb - 1) : 0; return; }
+    if (n <= 0 || !nb) return;
+    if (b == B_LEFT) S.cg.bar = (S.cg.bar + nb - 1) % nb;
+    else if (b == B_RIGHT) S.cg.bar = (S.cg.bar + 1) % nb;
+    else if (b == B_UP) S.cg.row = (S.cg.row + n - 1) % n;
+    else if (b == B_DOWN) S.cg.row = (S.cg.row + 1) % n;
+    else if (b == B_L2 || b == B_R2) S.cg.bar = clamp(S.cg.bar + (b == B_L2 ? -8 : 8), 0, nb - 1);
+    else if (b == B_A) {   /* pick the cell, or unpick it */
+        int i = pick_at(S.cg.bar, S.cg.row);
+        if (i >= 0) { memmove(&S.pick[i], &S.pick[i + 1], sizeof(MdCell) * (size_t)(S.npick - i - 1)); S.npick--; }
+        else if (S.npick < 512) { S.pick[S.npick].bar = S.cg.bar; S.pick[S.npick].row = S.cg.row; S.npick++; }
+        else scr_toast("512 picks at most", t);
+    }
+    else if (b == B_Y) {   /* the whole row (tapping its name): every bar it plays in, or none if they're all picked */
+        unsigned char *g = (unsigned char *)malloc((size_t)(n > 64 ? 64 : n) * (size_t)nb);
+        int x, all = 1, r = S.cg.row, cnt = 0;
+        if (!g) return;
+        md_song_cell_grid(app.song, k, 0, nb, g, 64);
+        for (x = 0; x < nb; x++) if (g[r * nb + x] && pick_at(x, r) < 0) all = 0;
+        for (x = 0; x < nb; x++) {
+            int i;
+            if (!g[r * nb + x]) continue;
+            i = pick_at(x, r);
+            if (all && i >= 0) { memmove(&S.pick[i], &S.pick[i + 1], sizeof(MdCell) * (size_t)(S.npick - i - 1)); S.npick--; }
+            else if (!all && i < 0 && S.npick < 512) { S.pick[S.npick].bar = x; S.pick[S.npick].row = r; S.npick++; cnt++; }
+        }
+        free(g);
+        if (!all) { char m[64]; snprintf(m, sizeof m, "Row %d picked (%d more)", r + 1, cnt); scr_toast(m, t); }
+    }
+    else if (b == B_X) {
+        if (!S.npick && !md_song_cells_can_undo(app.song, k)) { scr_toast("Pick cells first: A picks one, Y a row", t); return; }
+        count_picks(); S.pop = 8; S.cg.sel = S.npick ? 0 : CA_UNDO;
+    }
+    else if (b == B_START) {   /* play the section from the cursor's bar, or stop */
+        if (!app.player) { scr_toast("No sound", t); return; }
+        app_lock();
+        if (S.have && S.ps.song_on) md_player_stop(app.player); else md_player_section_from(app.player, k, S.cg.bar);
+        app_unlock();
+        if (S.have && S.ps.song_on) { S.cg.from = -1; scr_toast("Stopped", t); }
+        else { char m[64]; S.cg.from = S.cg.bar; S.song.loop = 0; snprintf(m, sizeof m, "Section %c from bar %d", k, S.cg.bar + 1); scr_toast(m, t); }
+    }
+}
+
 static void press_song(int b, double t)
 {
     char m[96];
     int n = (int)strlen(g_inf.order), ns = (int)strlen(g_inf.sections);
     if (!app.song) return;
+    if (S.pop >= 7) { press_cells(b, t); return; }
     if (S.pop == 6) { press_sec_pop(b, t); return; }
     if (S.pop == 5) {   /* "+ A": in after the picked block, or at the end of an empty line; the ready-made lines; clear */
         int nr = add_rows();
@@ -1407,6 +1676,7 @@ void scr_draw(UiCanvas *c, int s, double t)
     tick(t);
     ui_fill(c, 0, 0, 320, 240 - scr_top_h(), C_BG);
     if (s == S_PADS && S.pop == 1) { draw_padfx(c); return; }
+    if (s == S_SONG && S.pop >= 7) { draw_cells(c); return; }
     switch (s) {
     case S_PADS: draw_pads(c); break;
     case S_BAND: draw_band(c, t); break;
@@ -1444,6 +1714,8 @@ void scr_draw_popups(UiCanvas *c, int s, double t)
     if (s == S_PADS && S.pop == 4) draw_rec_pop(c);
     if (s == S_SONG && S.pop == 5) draw_add_pop(c);
     if (s == S_SONG && S.pop == 6) draw_sec_pop(c);
+    if (s == S_SONG && S.pop == 8) draw_cells_pop(c);
+    if (s == S_SONG && S.pop == 9) draw_swap_pop(c);
     if (scr_toast_on(t)) {
         int w = ui_text_w(th.body, S.toast) + 12, h = ui_lh(th.body) + 4;
         if (w > 312) w = 312;

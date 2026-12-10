@@ -50,6 +50,7 @@ typedef struct { int kit, pad, bass, mel; } Snd;   /* a pad's own sounds (p.snd)
 
 typedef struct {
     int dm;                    /* a drum machine bar (x.dm) */
+    int style;                 /* its style (x.style), -1 if we don't know it */
     int style_shuffle_x1000; int kit; EvList ev;
     int clip;                  /* secClip(sec, x.clipId), or -1 */
     int clip_global;           /* clipById(x.clipId): to see if the pad still holds it (old sections) */
@@ -99,6 +100,10 @@ struct MdSong {
     int song_changed;          /* sections were recorded on the handheld */
     int rec_loops;             /* st.recLoops: how many loops a recording takes (0: until stopped) */
     char cur;                  /* SONG.cur: the section chosen */
+    /* the cell editor's "Undo the last change" (SONG_UNDO in js/31-song-edit.js): one section as it was */
+    char undo_name;            /* 0: nothing to undo */
+    Section undo_sec;
+    MdJson *undo_bars, *undo_clips;
 };
 
 /* ================================================================ names and sounds */
@@ -573,7 +578,7 @@ static int load_section(MdSong *s, Section *sec, const MdJson *j, Clip *own, int
             if (md_json_truthy(md_json_get(x, "dm"))) {   /* the drum machine, as played */
                 const MdJson *ev = md_json_get(x, "ev"), *h;
                 int st = find_name(style_keys, NSTYLE, md_json_str(md_json_get(x, "style"))), i = 0;
-                e->dm = 1; e->clip = -1;
+                e->dm = 1; e->clip = -1; e->style = st;
                 e->style_shuffle_x1000 = st >= 0 ? (int)(STYLES[st].shuffle * 1000 + 0.5f) : 0;
                 e->kit = kit_of(md_json_str(md_json_get(x, "kit")));
                 e->ev.ev = (Ev *)calloc(ev && ev->len ? ev->len : 1, sizeof(Ev));
@@ -779,10 +784,12 @@ fail:
     return NULL;
 }
 
+static void cells_forget(MdSong *s, char name);
 void md_song_free(MdSong *s)
 {
     int i, b, x;
     if (!s) return;
+    cells_forget(s, 0);
     for (i = 0; i < s->nclips; i++) clip_free(&s->clips[i]);
     free(s->clips);
     for (i = 0; i < s->nsec; i++) {
@@ -2054,6 +2061,16 @@ struct MdTake {
     Section old;                        /* the one it takes the place of (freed after) */
 };
 
+/* Object.keys(c.layers).filter(l => c.keep[l]): the catch's kept layers, in the order it has them */
+static int kept_lanes(const Clip *c, const char *out[NLANE])
+{
+    int z, n = 0;
+    for (z = 0; z < c->norder; z++) if (c->keep & (1u << c->order[z])) out[n++] = md_layer_name((MdLayer)c->order[z]);
+    return n;
+}
+
+static void cells_forget(MdSong *s, char name);
+
 static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const RecEntry *rx, MdJson **sec_out)
 {
     MdJson *secs, *sec, *bars, *takes, *clips, *order, *first = NULL;
@@ -2107,7 +2124,7 @@ static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const Rec
         for (b = 0; b < nbars; b++) total += bar_n[b];
         for (c0 = 0; c0 < total; c0++) {
             int clip = rx[c0].clip, nl = 0, y, seen = 0;
-            const MdJson *cj = s->j_clip[clip], *keep = md_json_get(cj, "keep");
+            const MdJson *cj = s->j_clip[clip];
             char id[40];
             MdJson *copy, *bb, *e;
             for (y = 0; y < ndone; y++) if (done[y] == clip) seen = 1;
@@ -2118,8 +2135,7 @@ static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const Rec
                 int n1 = 0, z, w;
                 if (rx[y].clip != clip) continue;
                 if (rx[y].lane >= 0) one[n1++] = md_layer_name((MdLayer)rx[y].lane);
-                else for (k = md_json_get(cj, "layers") ? md_json_get(cj, "layers")->child : NULL; k && n1 < NLANE; k = k->next)
-                    if (k->key && md_json_truthy(md_json_get(keep, k->key))) one[n1++] = k->key;
+                else n1 = kept_lanes(&s->clips[clip], one);   /* c.keep as it is now, with the handheld's changes */
                 for (z = 0; z < n1; z++) {
                     for (w = 0; w < nl; w++) if (!strcmp(lanes[w], one[z])) break;
                     if (w == nl && nl < (int)(sizeof lanes / sizeof lanes[0]) && strlen(one[z]) < 16) strcpy(lanes[nl++], one[z]);
@@ -2250,6 +2266,7 @@ int md_song_take_commit(MdSong *s, MdPlayer *p, MdTake *k)
         s->nsec++;
         if (p) { int i; for (i = 0; i < p->nlist; i++) if (p->list[i].sec >= si) p->list[i].sec++; }   /* a song playing keeps its sections */
     }
+    cells_forget(s, k->name);
     k->old = s->sec[si];
     s->sec[si] = k->sec;
     memset(&k->sec, 0, sizeof k->sec);
@@ -2350,6 +2367,7 @@ int md_song_undo_take(MdSong *s, char name)
     MdJson *sec = sec_json(s, name), *takes = obj_item(sec, "takes"), *bars = obj_item(sec, "bars"), **at, *last;
     int si = sec_index(s, name), t, b, x, gone = 0;
     if (si < 0 || !takes || takes->type != MDJ_ARR || !takes->child) return -1;
+    cells_forget(s, name);
     for (at = &takes->child; (*at)->next; at = &(*at)->next) {}
     last = *at; *at = NULL; takes->len--;
     t = last->type == MDJ_NUM ? (int)last->num : 0;
@@ -2467,6 +2485,7 @@ int md_song_bar_repeat(MdSong *s, MdPlayer *p, char name, int b)
     for (k = 0; k < n; k++) if (t[k] > b) t[k]++;
     if (write_takes(sec, t, n)) { free(t); md_json_free(cp); bar_free(&nb); return -1; }
     free(t);
+    cells_forget(s, name);
     cp->next = jb->next; jb->next = cp; obj_item(sec, "bars")->len++;
     memmove(&S->bars[b + 2], &S->bars[b + 1], sizeof(Bar) * (size_t)(S->nbars - b - 1));
     S->bars[b + 1] = nb; S->nbars++;
@@ -2492,6 +2511,7 @@ int md_song_bar_delete(MdSong *s, char name, int b)
     }
     if (write_takes(sec, t, m)) { free(t); return -1; }
     free(t);
+    cells_forget(s, name);
     for (at = &bars->child, k = 0; k < b; k++) at = &(*at)->next;
     { MdJson *gone = *at; *at = gone->next; gone->next = NULL; md_json_free(gone); bars->len--; }
     bar_free(&S->bars[b]);
@@ -2509,6 +2529,7 @@ int md_song_section_clear(MdSong *s, char name)
     if (si < 0 || !sec) return -1;
     if (!(bars = obj_put(sec, "bars", MDJ_ARR)) || write_takes(sec, NULL, 0)) return -1;
     (void)bars;
+    cells_forget(s, name);
     for (b = 0; b < s->sec[si].nbars; b++) bar_free(&s->sec[si].bars[b]);
     s->sec[si].nbars = 0;
     s->song_changed = 1; s->changes++;
@@ -2572,3 +2593,371 @@ void md_player_section_from(MdPlayer *p, char section, int from)
     p->nlist = n;
     play_list(p, 0, 1);
 }
+
+/* ================================================================ the cell editor (js/31-song-edit.js): a section's
+   grid has a row for each pad (catch and layer) that played and a column for each bar. Picked cells can be
+   deleted, filled with their row's pad, swapped for another pad, or made turnarounds, and the last change undone. */
+
+#define MAXROWS 64
+typedef struct { int dm, clip, lane; } RowKey;   /* rowKeyOf: 'dm', or clipId + lane */
+static int same_row(const Entry *e, const RowKey *r) { return e->dm ? r->dm : !r->dm && e->clip == r->clip && e->lane == r->lane; }
+/* songRows: each row in the order the bars first use it */
+static int sec_rows(const Section *S, RowKey *out, int max)
+{
+    int b, x, n = 0, k;
+    for (b = 0; b < S->nbars; b++) for (x = 0; x < S->bars[b].n; x++) {
+        const Entry *e = &S->bars[b].x[x];
+        for (k = 0; k < n; k++) if (same_row(e, &out[k])) break;
+        if (k < n || n >= max) continue;
+        out[n].dm = e->dm; out[n].clip = e->dm ? -1 : e->clip; out[n].lane = e->dm ? -1 : e->lane;
+        n++;
+    }
+    return n;
+}
+/* bar.find(y => rowKeyOf(y) === rk) */
+static int cell_find(const Bar *bar, const RowKey *r)
+{
+    int x;
+    for (x = 0; x < bar->n; x++) if (same_row(&bar->x[x], r)) return x;
+    return -1;
+}
+/* the x-th entry of a bar in the backup (the entries md-core loaded are the bar's objects, in order) */
+static MdJson *bar_obj(MdJson *bar, int x)
+{
+    MdJson *c;
+    for (c = bar && bar->type == MDJ_ARR ? bar->child : NULL; c; c = c->next) if (c->type == MDJ_OBJ && x-- == 0) return c;
+    return NULL;
+}
+/* take c out of its array or object (c is not freed) */
+static void unlink_item(MdJson *parent, MdJson *c)
+{
+    MdJson **at;
+    for (at = &parent->child; *at && *at != c; at = &(*at)->next) {}
+    if (*at) { *at = c->next; c->next = NULL; parent->len--; }
+}
+/* put c (named) in o in place of the item with its name, or at the end */
+static void obj_set_node(MdJson *o, MdJson *c)
+{
+    MdJson *old = obj_item(o, c->key), **at;
+    if (!old) { md_json_append(o, c); return; }
+    for (at = &o->child; *at != old; at = &(*at)->next) {}
+    c->next = old->next; old->next = NULL; *at = c;
+    md_json_free(old);
+}
+static void obj_del(MdJson *o, const char *key)
+{
+    MdJson *c = obj_item(o, key);
+    if (c) { unlink_item(o, c); md_json_free(c); }
+}
+static int entry_copy(Entry *to, const Entry *from)
+{
+    *to = *from;
+    to->ev.ev = NULL;
+    if (from->ev.n) {
+        if (!(to->ev.ev = (Ev *)malloc(sizeof(Ev) * (size_t)from->ev.n))) { to->ev.n = 0; return -1; }
+        memcpy(to->ev.ev, from->ev.ev, sizeof(Ev) * (size_t)from->ev.n);
+    }
+    return 0;
+}
+static int sec_copy(const Section *a, Section *o)
+{
+    int b, x;
+    memset(o, 0, sizeof *o);
+    o->name = a->name; o->clip0 = a->clip0; o->nclips = a->nclips;
+    if (!(o->bars = (Bar *)calloc((size_t)(a->nbars ? a->nbars : 1), sizeof(Bar)))) return -1;
+    for (b = 0; b < a->nbars; b++) {
+        const Bar *f = &a->bars[b];
+        Bar *t = &o->bars[b];
+        o->nbars = b + 1;
+        if (!(t->x = (Entry *)calloc((size_t)(f->n ? f->n : 1), sizeof(Entry)))) return -1;
+        for (x = 0; x < f->n; x++) { if (entry_copy(&t->x[x], &f->x[x])) return -1; t->n = x + 1; }
+    }
+    return 0;
+}
+/* a pad's settings in a section get the channel strip of the same settings elsewhere (snapKey), or a new one */
+static int find_owner(MdSong *s, const Entry *e)
+{
+    int a, b, x;
+    if (e->dm || !e->has_fx_key || (!e->has_fx && !e->has_snd)) return -1;
+    for (a = 0; a < s->nsec; a++) for (b = 0; b < s->sec[a].nbars; b++) for (x = 0; x < s->sec[a].bars[b].n; x++) {
+        const Entry *f = &s->sec[a].bars[b].x[x];
+        if (f != e && !f->dm && f->has_fx_key && f->owner >= 0 && fx_equal(e, f)) return f->owner;
+    }
+    return NPAD + s->nsnaps++;
+}
+
+static void cells_forget(MdSong *s, char name)
+{
+    if (!s->undo_name || (name && name != s->undo_name)) return;
+    free_section(&s->undo_sec);
+    md_json_free(s->undo_bars); md_json_free(s->undo_clips);
+    s->undo_bars = s->undo_clips = NULL;
+    s->undo_name = 0;
+}
+
+int md_song_cell_rows(const MdSong *s, char name, MdCellRow *out, int max)
+{
+    static const int colour_order[] = { MD_LAY_LEAD, MD_LAY_RISE, MD_LAY_GUITAR, MD_LAY_ARP, MD_LAY_ACOUSTIC, MD_LAY_PAD, MD_LAY_BASS, MD_LAY_DRUMS };   /* LANES */
+    RowKey r[MAXROWS];
+    int si = sec_index(s, name), n, i, b;
+    const Section *S;
+    if (si < 0) return -1;
+    S = &s->sec[si];
+    n = sec_rows(S, r, MAXROWS);
+    for (i = 0; i < n && i < max; i++) {
+        MdCellRow *o = &out[i];
+        memset(o, 0, sizeof *o);
+        o->drums = r[i].dm; o->lane = r[i].lane;
+        if (r[i].dm) {
+            int st = -1;
+            for (b = 0; b < S->nbars && st < 0; b++) { int x = cell_find(&S->bars[b], &r[i]); if (x >= 0) st = S->bars[b].x[x].style; }
+            o->name = st >= 0 ? STYLES[st].name : "drums";
+            o->colour = MD_LAY_DRUMS;
+        } else {
+            const Clip *c = r[i].clip >= 0 ? &s->clips[r[i].clip] : NULL;
+            o->name = c ? c->name : "deleted catch";
+            o->colour = MD_LAY_LEAD;   /* padLane(c, lane) */
+            if (r[i].lane >= 0) o->colour = r[i].lane;
+            else if (c) { int k; for (k = 0; k < 8; k++) if (c->has[colour_order[k]] && (c->keep >> colour_order[k] & 1)) { o->colour = colour_order[k]; break; } }
+        }
+        for (b = 0; b < S->nbars; b++) if (cell_find(&S->bars[b], &r[i]) >= 0) o->cells++;
+    }
+    return n;
+}
+
+int md_song_cell_grid(const MdSong *s, char name, int bar0, int nb, unsigned char *out, int maxrows)
+{
+    RowKey r[MAXROWS];
+    int si = sec_index(s, name), n, i, j;
+    const Section *S;
+    if (si < 0 || nb < 0) return -1;
+    S = &s->sec[si];
+    n = sec_rows(S, r, MAXROWS);
+    for (i = 0; i < n && i < maxrows; i++) for (j = 0; j < nb; j++) {
+        int b = bar0 + j, x;
+        if (b < 0 || b >= S->nbars) { out[i * nb + j] = 3; continue; }
+        x = cell_find(&S->bars[b], &r[i]);
+        out[i * nb + j] = x < 0 ? 0 : S->bars[b].x[x].turn ? 2 : 1;
+    }
+    return n;
+}
+
+int md_song_cells_mark(MdSong *s, char name)
+{
+    MdJson *sec = sec_json(s, name);
+    const MdJson *b, *c;
+    int si = sec_index(s, name);
+    if (si < 0 || !sec) return -1;
+    cells_forget(s, 0);
+    b = obj_item(sec, "bars"); c = obj_item(sec, "clips");
+    s->undo_bars = b ? md_json_copy(b, "bars") : md_json_new(MDJ_ARR, "bars");
+    s->undo_clips = c ? md_json_copy(c, "clips") : md_json_new(MDJ_OBJ, "clips");   /* sec.clips || {} */
+    s->undo_name = name;
+    if (!s->undo_bars || !s->undo_clips || sec_copy(&s->sec[si], &s->undo_sec)) { cells_forget(s, 0); return -1; }
+    return 0;
+}
+
+int md_song_cells_can_undo(const MdSong *s, char name) { return name && s->undo_name == name; }
+
+int md_song_cells_undo(MdSong *s, char name)
+{
+    MdJson *sec = sec_json(s, name);
+    int si = sec_index(s, name);
+    Section old;
+    if (!md_song_cells_can_undo(s, name) || si < 0 || !sec) return -1;
+    obj_set_node(sec, s->undo_bars); obj_set_node(sec, s->undo_clips);
+    s->undo_bars = s->undo_clips = NULL;
+    old = s->sec[si];
+    s->sec[si] = s->undo_sec;
+    memset(&s->undo_sec, 0, sizeof s->undo_sec);
+    free_section(&old);
+    s->undo_name = 0;
+    s->song_changed = 1; s->changes++;
+    return 0;
+}
+
+/* the picks, as rows of the grid as it is now */
+static int cells_begin(MdSong *s, char name, MdJson **jbars, Section **S, RowKey *rows)
+{
+    MdJson *sec = sec_json(s, name);
+    int si = sec_index(s, name);
+    if (si < 0 || !sec || !(*jbars = obj_item(sec, "bars")) || (*jbars)->type != MDJ_ARR) return -1;
+    *S = &s->sec[si];
+    return sec_rows(*S, rows, MAXROWS);
+}
+static int pick_ok(const Section *S, const MdCell *c, int nrows) { return c->bar >= 0 && c->bar < S->nbars && c->row >= 0 && c->row < nrows; }
+
+int md_song_cells_delete(MdSong *s, char name, const MdCell *c, int n)
+{
+    RowKey rows[MAXROWS];
+    MdJson *jbars;
+    Section *S;
+    int nr = cells_begin(s, name, &jbars, &S, rows), i, done = 0;
+    if (nr < 0) return -1;
+    for (i = 0; i < n; i++) {
+        Bar *bar;
+        MdJson *jb, *jx;
+        int x;
+        if (!pick_ok(S, &c[i], nr)) continue;
+        bar = &S->bars[c[i].bar];
+        if ((x = cell_find(bar, &rows[c[i].row])) < 0) continue;
+        if (!(jb = arr_nth(jbars, c[i].bar)) || !(jx = bar_obj(jb, x))) return -1;
+        unlink_item(jb, jx); md_json_free(jx);
+        free(bar->x[x].ev.ev);
+        memmove(&bar->x[x], &bar->x[x + 1], sizeof(Entry) * (size_t)(bar->n - x - 1));
+        bar->n--;
+        done++;
+    }
+    if (done) { s->song_changed = 1; s->changes++; }
+    return done;
+}
+
+/* carryOff: where the row's loop would be in bar b, carrying on from its nearest neighbour in the row */
+static int carry_off(const Section *S, const RowKey *r, int b, int len)
+{
+    int d, k;
+    for (d = 1; d < S->nbars; d++) for (k = 0; k < 2; k++) {
+        int bb = k ? b + d : b - d, x;
+        if (bb < 0 || bb >= S->nbars || (x = cell_find(&S->bars[bb], r)) < 0 || S->bars[bb].x[x].dm) continue;
+        return ((S->bars[bb].x[x].off + 16 * (b - bb)) % len + len) % len;
+    }
+    return 0;
+}
+
+int md_song_cells_add(MdSong *s, char name, const MdCell *c, int n)
+{
+    RowKey rows[MAXROWS];
+    MdJson *jbars;
+    Section *S;
+    int nr = cells_begin(s, name, &jbars, &S, rows), i, done = 0;
+    if (nr < 0) return -1;
+    for (i = 0; i < n; i++) {
+        const RowKey *r;
+        Bar *bar;
+        MdJson *jb, *cp;
+        Entry nx, *grown;
+        int tb, tx = -1;
+        if (!pick_ok(S, &c[i], nr)) continue;
+        r = &rows[c[i].row]; bar = &S->bars[c[i].bar];
+        if (cell_find(bar, r) >= 0) continue;   /* not an empty one */
+        for (tb = 0; tb < S->nbars && tx < 0; tb++) tx = cell_find(&S->bars[tb], r);   /* s.bars.flat().find(...) */
+        if (tx < 0) continue;
+        tb--;
+        if (!(jb = arr_nth(jbars, c[i].bar)) || !(cp = bar_obj(arr_nth(jbars, tb), tx))) return -1;
+        if (!(cp = md_json_copy(cp, NULL))) return -1;
+        obj_del(cp, "turn");
+        if (entry_copy(&nx, &S->bars[tb].x[tx])) { md_json_free(cp); return -1; }
+        nx.turn = 0;
+        if (!nx.dm) {
+            nx.off = nx.clip >= 0 ? carry_off(S, r, c[i].bar, s->clips[nx.clip].len) : 0;
+            if (put_int(cp, "off", nx.off)) { md_json_free(cp); free(nx.ev.ev); return -1; }
+        }
+        if (!(grown = (Entry *)realloc(bar->x, sizeof(Entry) * (size_t)(bar->n + 1)))) { md_json_free(cp); free(nx.ev.ev); return -1; }
+        bar->x = grown;
+        bar->x[bar->n++] = nx;
+        md_json_append(jb, cp);
+        done++;
+    }
+    if (done) { s->song_changed = 1; s->changes++; }
+    return done;
+}
+
+int md_song_cells_swap(MdSong *s, char name, const MdCell *c, int n, int pad)
+{
+    RowKey rows[MAXROWS];
+    MdJson *jbars, *sec = sec_json(s, name), *clips, *copy;
+    Section *S;
+    const PadDef *d;
+    const char *one[NLANE];
+    char lanes[NLANE][16], id[40];
+    int nr = cells_begin(s, name, &jbars, &S, rows), i, k, nl, ci, len, done = 0, any = 0;
+    Clip nc;
+    RecEntry rx;
+    if (nr < 0 || pad < 0 || pad >= NPAD || s->pads[pad].clip < 0) return -1;
+    d = &s->pads[pad];
+    for (i = 0; i < n; i++) {   /* swappable: picked cells with a pad in (not the drum machine) */
+        int x;
+        if (pick_ok(S, &c[i], nr) && !rows[c[i].row].dm && (x = cell_find(&S->bars[c[i].bar], &rows[c[i].row])) >= 0) any = 1;
+        (void)x;
+    }
+    if (!any) return 0;
+    /* snapClip(c, pd.lane ? [pd.lane] : the kept layers, s) */
+    if (d->lane >= 0) { one[0] = md_layer_name((MdLayer)d->lane); nl = 1; } else nl = kept_lanes(&s->clips[d->clip], one);
+    for (k = 0; k < nl; k++) { strncpy(lanes[k], one[k], 15); lanes[k][15] = 0; }
+    if (!md_json_is(clips = obj_item(sec, "clips"), MDJ_OBJ) && !(clips = obj_put(sec, "clips", MDJ_OBJ))) return -1;
+    snap_id(s, clips, id);
+    if (!(copy = snap_clip(s->j_clip[d->clip], id, (const char (*)[16])lanes, nl))) return -1;
+    if (load_clip(copy, &nc)) { clip_free(&nc); md_json_free(copy); return -1; }
+    if (s->nclips >= s->nclips_cap) {
+        int cap = s->nclips_cap ? s->nclips_cap * 2 : 16;
+        Clip *g = (Clip *)realloc(s->clips, sizeof(Clip) * (size_t)cap);
+        if (!g) { clip_free(&nc); md_json_free(copy); return -1; }
+        memset(g + s->nclips_cap, 0, sizeof(Clip) * (size_t)(cap - s->nclips_cap));
+        s->clips = g; s->nclips_cap = cap;
+    }
+    md_json_append(clips, copy);
+    ci = s->nclips; s->clips[s->nclips++] = nc;
+    len = s->clips[d->clip].len;
+    memset(&rx, 0, sizeof rx);
+    rx.pad = pad; rx.clip = d->clip; rx.lane = d->lane; rx.has_fx = d->has_fx; rx.fx = d->fx; rx.fx_json = s->j_pad_fx[pad];
+    rx.has_snd = d->has_snd; rx.snd_json = s->j_pad_snd[pad];
+    for (i = 0; i < n; i++) {
+        Bar *bar;
+        Entry *e;
+        MdJson *jb, *jx, *o, *f, **at;
+        const MdJson *src = md_json_get(s->j_clip[d->clip], "id");
+        int x, turn, off;
+        if (!pick_ok(S, &c[i], nr) || rows[c[i].row].dm) continue;
+        bar = &S->bars[c[i].bar];
+        if ((x = cell_find(bar, &rows[c[i].row])) < 0) continue;
+        e = &bar->x[x];
+        if (!(jb = arr_nth(jbars, c[i].bar)) || !(jx = bar_obj(jb, x))) return -1;
+        turn = e->turn;
+        off = (e->off % len + len) % len;
+        /* { pad, fx, snd, clipId: the copy, src: c.id, lane, off } (and turn: true if it had one) */
+        if (!(o = md_json_new(MDJ_OBJ, NULL)) || put_int(o, "pad", pad)) { md_json_free(o); return -1; }
+        if (rx.has_fx) { if (!(f = fx_json(&rx, "fx"))) { md_json_free(o); return -1; } md_json_append(o, f); }
+        else if (!obj_put(o, "fx", MDJ_NULL)) { md_json_free(o); return -1; }
+        if ((rx.has_snd && rx.snd_json) ? put_copy(o, "snd", rx.snd_json) : !obj_put(o, "snd", MDJ_NULL)) { md_json_free(o); return -1; }
+        if (put_str(o, "clipId", id) || (src ? put_copy(o, "src", src) : !obj_put(o, "src", MDJ_NULL)) ||
+            (d->lane >= 0 ? put_str(o, "lane", md_layer_name((MdLayer)d->lane)) : !obj_put(o, "lane", MDJ_NULL)) ||
+            put_int(o, "off", off) || (turn && !obj_put(o, "turn", MDJ_TRUE))) { md_json_free(o); return -1; }
+        for (at = &jb->child; *at != jx; at = &(*at)->next) {}
+        o->next = jx->next; jx->next = NULL; *at = o;
+        md_json_free(jx);
+        free(e->ev.ev);
+        memset(e, 0, sizeof *e);
+        e->clip = ci; e->clip_global = -1; e->style = -1;
+        e->lane = d->lane; e->off = off; e->turn = turn; e->pad = pad;
+        e->has_fx_key = 1; e->has_fx = d->has_fx; e->fx = d->fx; e->has_snd = d->has_snd; e->snd = d->snd;
+        e->owner = find_owner(s, e);
+        done++;
+    }
+    s->song_changed = 1; s->changes++;
+    return done;
+}
+
+int md_song_cells_turn(MdSong *s, char name, const MdCell *c, int n)
+{
+    RowKey rows[MAXROWS];
+    MdJson *jbars;
+    Section *S;
+    int nr = cells_begin(s, name, &jbars, &S, rows), i, pass, all = 1, some = 0;
+    if (nr < 0) return -1;
+    for (pass = 0; pass < 2; pass++) for (i = 0; i < n; i++) {   /* first: are they all turnarounds already? then: change them */
+        Bar *bar;
+        MdJson *jx;
+        int x;
+        if (!pick_ok(S, &c[i], nr) || rows[c[i].row].dm) continue;
+        bar = &S->bars[c[i].bar];
+        if ((x = cell_find(bar, &rows[c[i].row])) < 0) continue;
+        if (!pass) { some = 1; if (!bar->x[x].turn) all = 0; continue; }
+        if (!(jx = bar_obj(arr_nth(jbars, c[i].bar), x))) return -1;
+        if (all) obj_del(jx, "turn"); else if (!obj_put(jx, "turn", MDJ_TRUE)) return -1;
+        bar->x[x].turn = !all;
+    }
+    if (!some) return -1;
+    s->song_changed = 1; s->changes++;
+    return !all;
+}
+

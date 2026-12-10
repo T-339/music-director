@@ -158,6 +158,41 @@ int md_song_section_clear(MdSong *s, char name);
 int md_song_line_pattern(MdSong *s, MdPlayer *p, const char *pattern);
 int md_song_line_clear(MdSong *s);
 
+/* The cell editor (the Song tab's grid, js/31-song-edit.js): a section has a row for each pad (catch and layer)
+ * that played in it, and the drum machine, in the order the bars first use them, and a column for each bar. */
+typedef struct {
+    int drums;                 /* the drum machine's row */
+    const char *name;          /* the catch's name ("deleted catch"), or the drum style; owned by the song */
+    int lane;                  /* the one layer it plays (MdLayer), or -1 for the catch's kept layers */
+    int colour;                /* the layer whose colour it has (padLane) */
+    int cells;                 /* the bars it plays in */
+} MdCellRow;
+/* The rows (up to max), returning how many there are, or -1 for no such section. */
+int md_song_cell_rows(const MdSong *s, char name, MdCellRow *out, int max);
+/* The grid from bar0, nbars wide: out[row * nbars + i] is 0 empty, 1 the pad plays, 2 it plays a turnaround, 3 past
+ * the last bar. Returns the rows (only maxrows are filled), or -1. */
+int md_song_cell_grid(const MdSong *s, char name, int bar0, int nbars, unsigned char *out, int maxrows);
+/* Picked cells, by bar and row as the grid is when they are passed. The edits clear nothing: pick again after one,
+ * as the rows can change. Hold the player's lock for the edits and undo; not while recording. Each returns the
+ * cells changed, or -1 (no such section, or out of memory).
+ * Call md_song_cells_mark (without the lock: it copies the section) before each edit, so it can be undone.
+ * delete: the picked cells that have a pad in go.
+ * add: each picked empty cell gets its row's pad, its loop carrying on from the row's nearest bar, no turnaround.
+ * swap: the picked cells with a pad in (not the drum machine) play `pad` instead, with its settings, at the same
+ *   point in its loop; the section keeps a copy of its catch. 0 if there are none, -1 if the pad is empty.
+ * turn: the picked cells with a pad in play a turnaround, or, if they all do already, play as recorded again;
+ *   returns 1 or 0, or -1 if none has a pad in.
+ * undo: the section goes back to how it was at the last mark ("Undo the last change"). Recording into the section,
+ *   or changing its bars any other way, forgets it. */
+typedef struct { int bar, row; } MdCell;
+int md_song_cells_mark(MdSong *s, char name);
+int md_song_cells_delete(MdSong *s, char name, const MdCell *cells, int n);
+int md_song_cells_add(MdSong *s, char name, const MdCell *cells, int n);
+int md_song_cells_swap(MdSong *s, char name, const MdCell *cells, int n, int pad);
+int md_song_cells_turn(MdSong *s, char name, const MdCell *cells, int n);
+int md_song_cells_can_undo(const MdSong *s, char name);
+int md_song_cells_undo(MdSong *s, char name);
+
 typedef struct {
     int running;               /* the clock is running */
     int song_on;               /* a song or section is playing */

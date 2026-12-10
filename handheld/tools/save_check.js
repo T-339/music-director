@@ -3,8 +3,8 @@
 // Lists every part that differs: the backup's time, each part of data, each pad, each catch's fields.
 // Exits 1 if anything changed that the handheld doesn't change (anything but pads, stars, saved marks and kept
 // layers, turnarounds, and the song: sections recorded on the handheld (bars, takes and catch copies added on
-// the end), takes undone, bars repeated or deleted, sections cleared or made empty, the song line and the
-// chosen section).
+// the end), takes undone, bars repeated or deleted, single cells deleted, added, swapped or made turnarounds,
+// sections cleared or made empty, the song line and the chosen section).
 const fs = require('fs');
 const [a, b] = process.argv.slice(2).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
@@ -62,15 +62,16 @@ for (const k of keys) {
       if (!y) { say('section ' + s + ' gone'); odd++; continue; }
       if (same(x, y)) continue;
       // what the Song tab does to a section: takes recorded (new bars on the end, pointing at the section's own
-      // copies of catches), takes undone, bars repeated or deleted, the section cleared. So every bar now is one it
-      // had (as it was) or a new recorded one, every take is a bar in it, and its old copies of catches stay.
+      // copies of catches), takes undone, bars repeated or deleted, cells edited (js/31-song-edit.js), the section
+      // cleared. So every bar now is one it had (as it was) or a new or edited one whose pads all point at the section's
+      // own copies of catches, every take is a bar in it, and its old copies of catches stay.
       const oldBars = new Set(x.bars.map((bar) => JSON.stringify(bar)));
       const newBars = y.bars.filter((bar) => !oldBars.has(JSON.stringify(bar)));
       const okNew = newBars.every((bar) => bar.every((e) => e.dm || (y.clips && y.clips[e.clipId] && y.clips[e.clipId].snap && e.src != null)));
       const okTakes = Array.isArray(y.takes) && y.takes.every((t, i) => Number.isInteger(t) && t >= 0 && t <= y.bars.length && y.takes.indexOf(t) === i);
       const keptClips = Object.keys(x.clips || {}).every((c) => same(x.clips[c], (y.clips || {})[c]));
       const newClips = Object.keys(y.clips || {}).filter((c) => !(x.clips || {})[c]);
-      say('section ' + s + ': ' + x.bars.length + ' -> ' + y.bars.length + ' bars (' + newBars.length + ' newly recorded), takes ' + JSON.stringify(x.takes) + ' -> ' + JSON.stringify(y.takes) + ', ' + newClips.length + ' new catch copies');
+      say('section ' + s + ': ' + x.bars.length + ' -> ' + y.bars.length + ' bars (' + newBars.length + ' new or edited), takes ' + JSON.stringify(x.takes) + ' -> ' + JSON.stringify(y.takes) + ', ' + newClips.length + ' new catch copies');
       if (!okTakes || !keptClips || !okNew) { say('  but ' + [!okTakes && 'takes that are not bars', !keptClips && 'old catch copies changed', !okNew && 'new bars point at missing copies'].filter(Boolean).join(', ')); odd++; }
     }
   } else { say(k + ' changed'); odd++; }

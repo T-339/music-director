@@ -292,6 +292,11 @@ sequencer. Measure early and adjust.
   repeat, delete), clearing a section, and the ready-made song lines (ABABCB, AABA, ABAB) with Clear the line.
   Saved as the phone writes them; the phone loads the results exactly. Only the phone's cell editor (single pads in a
   bar) is still phone-only.*
+  ***MD Build 3.2 (10 December): the grid.** Terry asked for the phone's cell editor (js/31-song-edit.js): a
+  section's grid of pads by bars, where picked cells are deleted, filled with their row's pad, swapped for another
+  pad or made turnarounds, with undo. md-core does it as the phone does (tools/cell_check.js runs the same edits in
+  the phone app and compares the songs). Also fixed: a take copied the layers the backup listed as kept, not the
+  ones changed on the handheld since.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a
