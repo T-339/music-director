@@ -5,6 +5,7 @@
  *   md_play backup.json out.wav -pads 0,3,5 -bars 8   pads started together, for 8 bars
  * Options: -rate 44100, -seconds N (default: the whole song plus 4 s of tail), -human X (the band brain's
  * timing wobble, 0..1; the backup's own if not given), -seed N, -voices N (default 32), -speed (report timing),
+ * -float (filters in floating point, as before: to compare),
  * -info (say what's in the backup). */
 #include "md_core.h"
 #include "md_song.h"
@@ -47,7 +48,7 @@ int main(int argc, char **argv)
     long frames, done = 0;
     float buf[2 * 1024];
     clock_t c0;
-    if (argc < 3) { fprintf(stderr, "usage: md_play backup.json out.wav [-what song|section:A] [-pads 0,3 -bars N] [-seconds N] [-human X] [-rate N] [-seed N] [-voices N] [-speed] [-info]\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "usage: md_play backup.json out.wav [-what song|section:A] [-pads 0,3 -bars N] [-seconds N] [-human X] [-rate N] [-seed N] [-voices N] [-speed] [-float] [-info]\n"); return 2; }
     for (i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "-what") && i + 1 < argc) what = argv[++i];
         else if (!strcmp(argv[i], "-pads") && i + 1 < argc) pads = argv[++i];
@@ -58,6 +59,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-seed") && i + 1 < argc) seed = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "-voices") && i + 1 < argc) voices = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-speed")) speed = 1;
+        else if (!strcmp(argv[i], "-float")) md_fixed_filters(0);
         else if (!strcmp(argv[i], "-info")) info = 1;
         else { fprintf(stderr, "md_play: don't know %s\n", argv[i]); return 2; }
     }

@@ -42,17 +42,15 @@ typedef struct {
     float last_f;            /* coefficients are recalculated only when the frequency moves */
     float cq, cgain, ql, A;  /* q and gain_db as last seen, and what they work out to (saves pow) */
     float b0, b1, b2, a1, a2, z1, z2;
+    /* the same filter in fixed point (see filter_block): coefficients b0 b1 b2 -a1 -a2 in Q28, the last two
+       inputs and outputs in Q24, and the bits the last shift dropped (fed into the next sample) */
+    int32_t qc[5], x1, x2, y1, y2;
+    uint32_t err;
+    unsigned char q_ok, q_state;   /* coefficients fit in Q28; which kind of state is live: 0 none, 1 float, 2 fixed */
 } MdFilter;
 
 void md_filter_init(MdFilter *f, int type, float freq, float q);
 void md_filter_coefs(MdFilter *f, float freq, int sr);
-static inline float md_filter_run(MdFilter *f, float x)
-{
-    float y = f->b0 * x + f->z1;
-    f->z1 = f->b1 * x - f->a1 * y + f->z2;
-    f->z2 = f->b2 * x - f->a2 * y;
-    return y;
-}
 
 typedef struct { const float *c; int n; } MdCurve;   /* waveshaper curve */
 static inline float md_shape(MdCurve cv, float x)

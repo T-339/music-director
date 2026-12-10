@@ -21,14 +21,16 @@ works as before.
    | Button | Does |
    |---|---|
    | A | start the band (or the song) again from the top |
+   | B | the filters in fixed point (the engine's default) or floating point, to hear and time both |
    | Y | switch between your song and the band (with a backup) |
    | X | the song's voices: 64, 48 or 32 |
    | Start | switch between 44.1 kHz and 32 kHz |
    | L1 / R1 | smaller or bigger sound buffer (512, 1024, 2048) |
+   | L2 | real-time priority for the sound on or off (off to start; it turns itself off if the sound needs more than the whole chip) |
    | R2 | reset the peak and the gap count |
    | Select | quit |
 
-   With a backup, the timing takes a little longer (it also times the first 30 seconds of your song three ways),
+   With a backup, the timing takes a little longer (it also times the first 30 seconds of your song four ways),
    and then your song plays from the top, starting again 3 seconds after it ends. The sound buffer starts at
    1024 frames, the plan since the second test.
 5. Let it play for a minute or so (with a song, let it play right through once: the log notes the load every
@@ -45,7 +47,9 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 11.3 µs per sample (half, to leave room for the brief load spikes Phase 0 found).
 
 - **The chip itself** (about 2 seconds): how many clock cycles a floating-point add, a multiply-add, a
-  whole-number add, a filter (floating point and fixed point), `powf`, `sinf`, `expf` and a divide take.
+  whole-number add, a filter (floating point and fixed point), `powf`, `sinf`, `expf` and a divide take. Also a
+  multiply on a tiny number (a denormal) with the chip's flush-to-zero bit off and on, and whether the bit stays on
+  when set: if it doesn't, each tiny number traps to the kernel, one suspect for the load spikes.
 - **Silence:** what the engine costs with nothing playing.
 - **8 notes at once** of each of the 12 lead instruments, 6 pads, 5 basses and 5 drum kits, with the reverb and
   echo off (the drums are their loud first 0.15 s). From each: what one note costs, and how many such notes at
@@ -53,11 +57,14 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 - **The band** (4 bars at 118 bpm, about 25 voices at the busiest moment), at 44.1 kHz and 32 kHz: the average
   load and the worst single buffer. Also without the reverb, echo and gated reverb, which gives what the effects
   cost while music plays.
-- **Your song** (with a backup): the first 30 seconds at 44.1 kHz with 64 and with 48 voices, and at 32 kHz: the
-  average load and the worst buffer of 1024 frames.
+- **Your song** (with a backup), 64 voices: the first 30 seconds at 44.1 kHz with the filters in fixed point and in
+  floating point (how much the fixed-point filters save), at 32 kHz, and at 44.1 kHz again at real-time priority
+  (whether the worst buffers come down). Each gives the average load and the worst buffer of 1024 frames, split into
+  planning the notes (setting up voices) and making the sound.
 - **Live:** the load, the peak and the gaps (crackles) while the band plays through the speaker. With a song, every
-  5 seconds: where it is in the song, the load over those 5 seconds, the worst buffer and the voices sounding. The screen is
-  redrawn 10 times a second, to leave the chip for the sound.
+  5 seconds: where it is in the song, the load over those 5 seconds, the worst buffer and the voices sounding, with
+  which filters and priority. Once, at the start: the sound thread's priority and whether its flush bit is on. The
+  screen is redrawn 10 times a second, to leave the chip for the sound.
 
 ## Results so far
 
@@ -79,6 +86,18 @@ Second run (2026-12-09), after the rework:
 - **The chip:** a floating-point add takes 7 cycles before the next can use it; independent multiply-adds 4.5 cycles
   each; a whole-number add under 2. A float biquad filter costs 79 cycles a sample, the same in fixed point 36
   (2.2 times faster). `powf` 1372 cycles, `sinf` 463, `expf` 417, a divide 45: never per sample.
+
+Third run (2026-12-09), with Terry's song (142 bpm, up to 101 notes at once; see `../core/README.md`):
+
+- **The song is about four times the band.** Its first 30 s took 71% of the chip at 44.1 kHz (64 voices; 48 voices
+  saved almost nothing, 71.0%), 52% at 32 kHz. The cost per sample is the same at either rate.
+- **Live, at 44.1 kHz:** 70 to 78% in the lighter parts, but 118 to 153% from 1:22 to 2:04 and 2:45 to 3:04, where it
+  can't keep up (363 gaps). At 32 kHz: 50 to 109%, only the busiest stretch (1:49 to 2:02) over, 12 gaps.
+- **Worst buffers** of 200 to 350% even where the average was moderate, offline too.
+- **The chip:** the same as the second run (float biquad 79 cycles a sample, fixed point 31).
+
+So the song needs the engine about 2 to 3 times faster for its busiest parts to sit at half the chip at 44.1 kHz.
+The first step is fixed-point filters (the largest single cost), with B to compare them on the device.
 
 **Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip
 for the sound; a voice pool of about 32 with stealing. If a busy song needs more, the next speed-ups are fixed-point

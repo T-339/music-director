@@ -166,7 +166,25 @@ void md_filter_coefs(MdFilter *f, float freq, int sr)
     inv = 1.0f / a0;
     f->b0 = b0 * inv; f->b1 = b1 * inv; f->b2 = b2 * inv; f->a1 = a1 * inv; f->a2 = a2 * inv;
     f->last_f = freq;
+    {   /* the fixed-point copy: Q28 holds -8..8, enough for all but the steepest shelf boosts (those stay in float) */
+        float c[5];
+        int k;
+        c[0] = f->b0; c[1] = f->b1; c[2] = f->b2; c[3] = -f->a1; c[4] = -f->a2;
+        f->q_ok = 1;
+        for (k = 0; k < 5; k++) {
+            float v = c[k] * 268435456.0f;
+            if (fabsf(c[k]) >= 7.99f) { f->q_ok = 0; break; }
+            f->qc[k] = (int32_t)(v + (v >= 0.0f ? 0.5f : -0.5f));
+        }
+    }
 }
+
+/* Filters run in fixed point by default: on the RG280V's MIPS chip a floating-point operation waits about 7 cycles for
+   the one before it, and a biquad is a chain of them, so the whole-number version runs about 2.5 times faster. One
+   switch for the whole program, so the engine test can time both ways. */
+static int g_fixed = 1;
+void md_fixed_filters(int on) { g_fixed = on ? 1 : 0; }
+int md_fixed_filters_on(void) { return g_fixed; }
 
 static void filter_update(MdFilter *f, double t, int sr)
 {
@@ -482,10 +500,89 @@ static void src_block(MdVoice *v, MdSrc *s, float inc, float rate, float *restri
     s->phase = ph;
 }
 
-static void filter_block(MdFilter *f, const float *in, float *out, int m)
+/* Changing between the two kinds of state (the engine test's switch, or a filter whose coefficients stop fitting Q28)
+   carries the filter's memory across, so nothing clicks. Fixed point uses direct form I (the last two inputs and
+   outputs), float the transposed direct form II (two sums). */
+static void filter_to_float(MdFilter *f)
 {
-    float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2;
+    if (f->q_state == 2) {
+        float x1 = f->x1 * (1.0f / 16777216.0f), x2 = f->x2 * (1.0f / 16777216.0f);
+        float y1 = f->y1 * (1.0f / 16777216.0f), y2 = f->y2 * (1.0f / 16777216.0f);
+        f->z1 = f->b1 * x1 - f->a1 * y1 + f->b2 * x2 - f->a2 * y2;
+        f->z2 = f->b2 * x1 - f->a2 * y1;
+    }
+    f->q_state = 1;
+}
+
+static int32_t q24(float v)
+{
+    if (v > 127.0f) v = 127.0f;
+    if (v < -127.0f) v = -127.0f;
+    return (int32_t)(v * 16777216.0f);
+}
+
+static void filter_to_fixed(MdFilter *f)
+{
+    f->x1 = f->x2 = f->y1 = f->y2 = 0; f->err = 0;
+    if (f->q_state == 1 && fabsf(f->a2) > 1e-6f) {   /* the outputs that give the same two sums, with no past input */
+        float y1 = -f->z2 / f->a2, y2 = -(f->z1 + f->a1 * y1) / f->a2;
+        f->y1 = q24(y1); f->y2 = q24(y2);
+    }
+    f->q_state = 2;
+}
+
+/* Signals are Q24 in the fixed-point version (-128..128, far more than any point in the engine reaches), the sums 64-bit.
+   The bits each shift drops are added into the next sample, so the rounding noise is pushed up out of the way: without
+   that a low cutoff (a filter with a lot of gain at the bottom) lifts it into earshot. The conversions to and from
+   float are separate passes, four samples at a time: the RG280V's floating-point unit waits several cycles for each
+   result, and four at once lets the waits overlap. Several filters in a row convert once (filters_series). */
+static void to_q24(const float *in, int32_t *out, int m)
+{
+    const float k = 16777216.0f;
+    int i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float a = in[i] * k, b = in[i + 1] * k, c = in[i + 2] * k, d = in[i + 3] * k;
+        out[i] = (int32_t)a; out[i + 1] = (int32_t)b; out[i + 2] = (int32_t)c; out[i + 3] = (int32_t)d;
+    }
+    for (; i < m; i++) out[i] = (int32_t)(in[i] * k);
+}
+
+static void from_q24(const int32_t *in, float *out, int m)
+{
+    const float k = 1.0f / 16777216.0f;
+    int i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float a = (float)in[i], b = (float)in[i + 1], c = (float)in[i + 2], d = (float)in[i + 3];
+        out[i] = a * k; out[i + 1] = b * k; out[i + 2] = c * k; out[i + 3] = d * k;
+    }
+    for (; i < m; i++) out[i] = (float)in[i] * k;
+}
+
+static void filter_q(MdFilter *f, int32_t *buf, int m)
+{
+    const int32_t c0 = f->qc[0], c1 = f->qc[1], c2 = f->qc[2], c3 = f->qc[3], c4 = f->qc[4];
+    int32_t x1, x2, y1, y2;
+    uint32_t err;
     int i;
+    if (f->q_state != 2) filter_to_fixed(f);
+    x1 = f->x1; x2 = f->x2; y1 = f->y1; y2 = f->y2; err = f->err;
+    for (i = 0; i < m; i++) {
+        int32_t x = buf[i], y;
+        int64_t acc = (int64_t)err + (int64_t)c0 * x + (int64_t)c1 * x1 + (int64_t)c2 * x2 + (int64_t)c3 * y1 + (int64_t)c4 * y2;
+        y = (int32_t)(acc >> 28);
+        err = (uint32_t)acc & 0x0fffffffu;
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+        buf[i] = y;
+    }
+    f->x1 = x1; f->x2 = x2; f->y1 = y1; f->y2 = y2; f->err = err;
+}
+
+static void filter_float(MdFilter *f, const float *in, float *out, int m)
+{
+    float b0, b1, b2, a1, a2, z1, z2;
+    int i;
+    if (f->q_state != 1) filter_to_float(f);
+    b0 = f->b0; b1 = f->b1; b2 = f->b2; a1 = f->a1; a2 = f->a2; z1 = f->z1; z2 = f->z2;
     for (i = 0; i < m; i++) {
         float x = in[i], y = b0 * x + z1;
         z1 = b1 * x - a1 * y + z2;
@@ -493,6 +590,42 @@ static void filter_block(MdFilter *f, const float *in, float *out, int m)
         out[i] = y;
     }
     f->z1 = z1; f->z2 = z2;
+}
+
+static void filter_block(MdFilter *f, const float *in, float *out, int m)
+{
+    if (g_fixed && f->q_ok) {
+        int32_t q[MD_BLOCK];
+        to_q24(in, q, m);
+        filter_q(f, q, m);
+        from_q24(q, out, m);
+    } else {
+        filter_float(f, in, out, m);
+    }
+}
+
+/* filters one after another on buf, converted to fixed point once */
+static void filters_series(MdFilter *const *fl, int n, float *buf, int m)
+{
+    int k, all = g_fixed;
+    for (k = 0; k < n && all; k++) if (!fl[k]->q_ok) all = 0;
+    if (all && n > 1) {
+        int32_t q[MD_BLOCK];
+        to_q24(buf, q, m);
+        for (k = 0; k < n; k++) filter_q(fl[k], q, m);
+        from_q24(q, buf, m);
+    } else {
+        for (k = 0; k < n; k++) filter_block(fl[k], buf, buf, m);
+    }
+}
+
+/* the reverb going back to one channel: the two filters' memories averaged */
+static void filter_mix(MdFilter *a, const MdFilter *b)
+{
+    a->z1 = (a->z1 + b->z1) * 0.5f; a->z2 = (a->z2 + b->z2) * 0.5f;
+    a->x1 = (int32_t)(((int64_t)a->x1 + b->x1) / 2); a->x2 = (int32_t)(((int64_t)a->x2 + b->x2) / 2);
+    a->y1 = (int32_t)(((int64_t)a->y1 + b->y1) / 2); a->y2 = (int32_t)(((int64_t)a->y2 + b->y2) / 2);
+    a->err = 0;
 }
 
 static void shape_block(MdCurve cv, float *buf, int m, float post)
@@ -567,7 +700,9 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
             }
             for (i = 0; i < m; i++) A[i] = P[i];
         } else {
-            for (k = 0; k < v->nf; k++) filter_block(&v->f[k], A, A, m);
+            MdFilter *fl[MD_MAX_FILT];
+            for (k = 0; k < v->nf; k++) fl[k] = &v->f[k];
+            filters_series(fl, v->nf, A, m);
         }
     }
     /* the two routes, the envelope, the shaper after it */
@@ -648,24 +783,25 @@ static int verb_init(struct MdVerb *r, int sr, float sec, int bright)
 /* One loop of the reverb (delay -> lowpass -> feedback), its output added into y */
 static float verb_line(float *line, MdFilter *f, float fb, int *pos, int len, int size, const float *x, float *y, int n)
 {
-    float b0 = f->b0, b1 = f->b1, b2 = f->b2, a1 = f->a1, a2 = f->a2, z1 = f->z1, z2 = f->z2, peak = 0.0f;
+    float d[MD_BLOCK], peak = 0.0f;
     int i, p = *pos;
     /* Chromium runs a feedback loop one 128-sample block late: the input comes out after len samples,
        each trip round the loop takes len + 128. The line is len + 128 long; the input is written len
-       ahead of the read point, the feedback at it. */
+       ahead of the read point, the feedback at it. len is far longer than a block, so a block's reads
+       never see its own writes: read them all, filter, then write. */
+    for (i = 0; i < n; i++) { d[i] = line[p]; if (++p >= size) p = 0; }
+    filter_block(f, d, y, n);
+    p = *pos;
     for (i = 0; i < n; i++) {
         int ah = p + len;
-        float d = line[p], o = b0 * d + z1;
-        z1 = b1 * d - a1 * o + z2;
-        z2 = b2 * d - a2 * o;
+        float o = y[i];
         if (ah >= size) ah -= size;
         line[p] = o * fb;
         line[ah] += x[i];
-        y[i] = o;
         if (fabsf(o) > peak) peak = fabsf(o);
         if (++p >= size) p = 0;
     }
-    f->z1 = z1; f->z2 = z2; *pos = p;
+    *pos = p;
     return peak;
 }
 
@@ -690,11 +826,11 @@ static void verb_block(struct MdVerb *r, const float *in, const float *in_r, int
         r->pre_r = r->pre;
         for (k = 0; k < 4; k++) { memcpy(r->line_r[k], r->line[k], sizeof(float) * r->size[k]); r->lp_r[k] = r->lp[k]; }
     } else if (!st && r->stereo) {            /* back to mono: the two channels mixed down */
-        r->pre.z1 = (r->pre.z1 + r->pre_r.z1) * 0.5f; r->pre.z2 = (r->pre.z2 + r->pre_r.z2) * 0.5f;
+        filter_mix(&r->pre, &r->pre_r);
         for (k = 0; k < 4; k++) {
             float *a = r->line[k], *b = r->line_r[k];
             for (i = 0; i < r->size[k]; i++) a[i] = (a[i] + b[i]) * 0.5f;
-            r->lp[k].z1 = (r->lp[k].z1 + r->lp_r[k].z1) * 0.5f; r->lp[k].z2 = (r->lp[k].z2 + r->lp_r[k].z2) * 0.5f;
+            filter_mix(&r->lp[k], &r->lp_r[k]);
         }
     }
     r->stereo = st;
@@ -987,11 +1123,19 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
     if (s->touched) s->hold = e->sr / 2; else if ((s->hold -= n) <= 0) { s->used = 0; return; }
     for (c = 0; c < nc; c++) {
         float *x = c ? s->R : s->L;
-        if (s->fx.low != 0.0f) filter_block(&s->low[c], x, x, n);
-        if (s->fx.mid != 0.0f) filter_block(&s->mid[c], x, x, n);
-        if (s->fx.high != 0.0f) filter_block(&s->high[c], x, x, n);
-        if (s->drv_on) { MdCurve cv; cv.c = s->drv_tab; cv.n = 2048; shape_block(cv, x, n, 1.0f); }
-        filter_block(&s->tone[c], x, x, n);
+        MdFilter *fl[4];
+        int nf = 0;
+        if (s->fx.low != 0.0f) fl[nf++] = &s->low[c];
+        if (s->fx.mid != 0.0f) fl[nf++] = &s->mid[c];
+        if (s->fx.high != 0.0f) fl[nf++] = &s->high[c];
+        if (s->drv_on) {
+            MdCurve cv; cv.c = s->drv_tab; cv.n = 2048;
+            filters_series(fl, nf, x, n);
+            shape_block(cv, x, n, 1.0f);
+            nf = 0;
+        }
+        fl[nf++] = &s->tone[c];
+        filters_series(fl, nf, x, n);
     }
     if (!s->stereo) {   /* keep the right channel's filters in step for when it turns stereo */
         s->low[1] = s->low[0]; s->mid[1] = s->mid[0]; s->high[1] = s->high[0]; s->tone[1] = s->tone[0];
@@ -1046,8 +1190,11 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
         const float *sl = g->bufL[DEST_GUITARIN], *sr = g->bufR[DEST_GUITARIN];
         float *ol = g->bufL[MD_LAY_GUITAR], *or_ = g->bufR[MD_LAY_GUITAR];
         for (i = 0; i < n; i++) x[i] = md_shape(g->drive_curve, (sl[i] + sr[i]) * 0.5f);
-        filter_block(&g->cab, x, x, n);
-        filter_block(&g->cab2, x, x, n);
+        {
+            MdFilter *fl[2];
+            fl[0] = &g->cab; fl[1] = &g->cab2;
+            filters_series(fl, 2, x, n);
+        }
         for (i = 0; i < n; i++) { ol[i] += x[i]; or_[i] += x[i]; }
         g->touched[MD_LAY_GUITAR] = 1;
         g->guitar_hold -= n;

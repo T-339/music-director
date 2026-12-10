@@ -31,12 +31,12 @@ endif
 desktop: md-bench-desktop
 
 md-bench-desktop: $(SRC) $(HDR)
-	$(CC) $(CFLAGS) $(shell sdl2-config --cflags) -o $@ $(SRC) $(shell sdl2-config --libs) -lm
+	$(CC) $(CFLAGS) $(shell sdl2-config --cflags) -o $@ $(SRC) $(shell sdl2-config --libs) -lpthread -lm
 
 rg280v: md-bench
 
 md-bench: $(SRC) $(HDR)
-	$(CROSS)gcc $(CFLAGS) -march=mips32r2 -DMD_HANDHELD $(RG_SDL_CFLAGS) -o $@ $(SRC) $(RG_SDL_LIBS) -lm
+	$(CROSS)gcc $(CFLAGS) -march=mips32r2 -DMD_HANDHELD $(RG_SDL_CFLAGS) -o $@ $(SRC) $(RG_SDL_LIBS) -lpthread -lm
 	$(CROSS)strip $@
 
 opk: md-bench.opk

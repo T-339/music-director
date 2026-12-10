@@ -154,8 +154,14 @@ sequencer. Measure early and adjust.
   *Terry's own backup (9 December 2026) matches as well: his 3 minute 18 second song within 0.7 dB, and all 16 pads.
   But it is about four times as heavy as the band test (up to 101 voices at once, 64 needed to sound the same), so
   on the RG280V it probably won't fit in half the chip at 44.1 kHz. The engine test now times a song from a backup
-  on the device; next: run it, then decide (32 kHz, fewer voices, cheaper filters for fading tails, or fixed-point
-  maths on the chip's integer unit).*
+  on the device.*
+  *The device run (9 December): his song's first 30 s take 71% of the chip at 44.1 kHz (52% at 32 kHz); live, the
+  busiest parts (1:22 to 2:04, 2:45 to 3:04) take 118 to 153% and crackle; worst single buffers reach 200 to 350%.
+  Fewer voices hardly help (48: 71.0%), and few voices are near-silent tails (under 4% of voice time below -60 dB),
+  so the engine itself needs to be 2 to 3 times faster. Step one, done: filters in fixed point (`core/README.md`,
+  Speed), 1.4 times faster on a PC, all tests still matching; the engine test compares them on the device (button B)
+  and tries real-time priority against the spikes. Next, by what that shows: more of the voice in fixed point
+  (oscillators, plucked strings, envelopes), and/or 32 kHz.*
   - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
     listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*
   - *Voices: the demo song needs up to 45 at once and Terry's song up to 101; plan on 64, not 32.*

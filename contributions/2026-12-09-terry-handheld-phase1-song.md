@@ -49,7 +49,7 @@ BACKUP=file.json` does the same for any backup.
   off by one step)
 - [x] Tried on Terry's own backup from the phone (9 December 2026): the song and all 16 pads match
 - [x] Engine test with a song: runs on the desktop and, as the RG280V build, under QEMU
-- [ ] Timed on the real RG280V
+- [x] Timed on the real RG280V (9 December): the song is too heavy for its busiest parts; see the fixed-point filters entry (2026-12-10)
 - [x] Web app files not touched
 
 ## Open questions

@@ -158,7 +158,8 @@ The RG280V's chip is slow at floating-point maths: about 12 to 15 clock cycles p
 - **The compressor and limiter look up their gain** in a table instead of calling `log10` and `pow` every sample.
 - **Nothing runs that has nothing to do:** reverbs and the echo stop once they fall below -100 dB with no input,
   only layers with sound in them are mixed, and the tone shelf is skipped when it's flat (the default).
-- **Tiny numbers are flushed to zero** on MIPS (each would otherwise trap to the kernel).
+- **Tiny numbers are flushed to zero** on MIPS (each would otherwise trap to the kernel). The engine test checks that
+  the chip keeps the setting.
 
 
 About 300 times real time for one voice, and about 100 times for four bars of a full band (25 voices at once), on a
@@ -172,8 +173,21 @@ Terry's song is much heavier: about 40 times real time on a PC, against 160 for 
 the RG280V. On average 42 voices are sounding (25 in the band), and pads with their own sound settings add their
 channel strips. About 60% of the time goes on the voices (half of that in their filters), 20% on the pads' strips.
 Under QEMU its first 30 seconds take twice the band's time, so on the device it is likely to need more than half the
-chip, and its busiest moments more than all of it. The engine test (`../bench/`) now times a song from a backup on
-the device itself; what to do about it waits on those numbers.
+chip, and its busiest moments more than all of it. The engine test (`../bench/`) times a song from a backup on the
+device itself. Its first run with Terry's song: 71% of the chip at 44.1 kHz for the first 30 s, and 118 to 153% in the
+busiest parts (1:22 to 2:04, 2:45 to 3:04), so the engine needs to be 2 to 3 times faster there.
+
+**Filters in fixed point** (the first step). A biquad is a chain of floating-point operations, each waiting about 7
+cycles for the one before on the RG280V: 79 cycles a sample, against 31 for the same filter in whole numbers. So
+filters now run in fixed point: signals in Q24 (-128 to 128), coefficients in Q28 (-8 to 8; a filter whose
+coefficients don't fit, such as a very steep shelf boost, stays in float), 64-bit sums. The bits each shift drops
+are added into the next sample, which keeps the rounding noise out of earshot even for low cutoffs. Against double
+precision a 30 Hz lowpass is 25 dB *more* accurate than the float version was (-92 dB against -67 dB). The
+conversions to and from float are separate passes, four samples at a time so the chip's waits overlap, and filters
+in a row (a voice's filters, a strip's EQ and tone, the guitar cabinet) convert once. All the tests still match the
+web app as before. On a PC, Terry's song now renders at 42 times real time against 29 with float filters.
+`md_fixed_filters(0)` switches back to float for the whole program (`md_play -float`, and B in the engine test) to
+compare.
 
 ## Rules the engine keeps
 

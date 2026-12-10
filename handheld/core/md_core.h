@@ -116,6 +116,10 @@ void md_pad_fx_default(MdPadFx *f);
 int md_pad_fx_on(const MdPadFx *f);                    /* any setting away from its default (padFxOn) */
 
 void md_stats(const MdEngine *e, MdStats *out);
+/* Filters in fixed point (1, the default: much faster on the RG280V) or floating point (0). One switch for the whole
+   program, for timing the two; it can change between md_render() calls. */
+void md_fixed_filters(int on);
+int md_fixed_filters_on(void);
 
 /* Names, for tools and logs. */
 const char *md_inst_name(MdInst i);
