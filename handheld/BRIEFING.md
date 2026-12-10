@@ -196,6 +196,10 @@ sequencer. Measure early and adjust.
   starting point for that session, not a decision.
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
+- **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a
+  timeline, and the timeline plays back once the notes are set (step entry, not live playing). So nothing needs to
+  sound the instant a button is pressed: a short preview of the note is enough, and the 46 to 64 ms of a 2048-frame
+  sound buffer is fine.
 - Save to the SD card. Load meter in a corner.
 - Done when: Terry can play his phone-made pads on the handheld at a steady 0 crackles.
 
@@ -231,7 +235,7 @@ handheld as a USB MIDI device on the same cable, and recording to WAV on the sto
   each change in `contributions/`.
 - Keep `md-core` free of platform code, so it can move to other hardware.
 - Every sound recipe ported from JavaScript gets a test that renders it and compares level and spectrum with the web
-  version.
+  version. A guide, not a rule (section 10): a deliberate simplification is fine if it still sounds good; note it.
 - Measure on the device before adding anything heavy. Keep the load meter.
 - Don't touch Terry's existing SD cards or firmware: work on spare cards, and say clearly before anything is written.
 
@@ -260,6 +264,14 @@ handheld as a USB MIDI device on the same cable, and recording to WAV on the sto
   discontinued; the H700 family is where the audience is. Decide this after phase 2, when there's something to show.
 
 ## 10. Requirements Terry added (9 December 2026)
+
+**Sound good and run smoothly, before matching the phone exactly** (10 December). Terry wants every drop of
+performance from the RG280V, and expects something good to come from its limits. So: don't sweat the tiny details.
+It must sound good and play without crackles; if leaving something out (or doing it more simply) keeps it clear and
+smooth, leave it out. The web comparison tests stay as a guide to the sound, not a rule that it match: where md-core
+simplifies something on purpose, the test's limit for that case is loosened and the reason written down. Settled
+with this: 32 kHz is fine, a 2048-frame buffer is fine (step entry, above), and the voice count is whatever sounds
+good within the chip.
 
 **Plan the screens and buttons first.** Before any UI code, a session to plan the screen layout and button mapping
 with Terry (see Phase 2). Phases 0 and 1 use only a basic test screen, so nothing is fixed early.
