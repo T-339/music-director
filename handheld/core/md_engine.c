@@ -226,16 +226,23 @@ static float ks_gen(MdVoice *v)
     }
 }
 
-/* Read the string at a playback rate (twang slides up into the note), with linear interpolation. */
+/* Read the string at a playback rate (twang slides up into the note), with linear interpolation. The position is
+   ks_k whole samples plus ks_fr; at the usual rate of exactly 1 only the whole part moves. */
 static inline float ks_next(MdVoice *v, float rate)
 {
-    int64_t k = (int64_t)v->ks_pos;
-    float f;
+    int k = v->ks_k;
+    float f = v->ks_fr, y;
     if (k >= v->ks_len) return 0.0f;
     while (v->ks_gen <= k + 1) { v->ks_prev_out = v->ks_cur_out; v->ks_cur_out = ks_gen(v); v->ks_gen++; }
-    f = (float)(v->ks_pos - (double)k);
-    v->ks_pos += rate;
-    return v->ks_prev_out + (v->ks_cur_out - v->ks_prev_out) * f;
+    y = v->ks_prev_out + (v->ks_cur_out - v->ks_prev_out) * f;
+    if (rate == 1.0f) k++;
+    else {
+        f += rate;
+        if (f >= 1.0f) { int w = (int)f; k += w; f -= (float)w; }
+        v->ks_fr = f;
+    }
+    v->ks_k = k;
+    return y;
 }
 
 void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant)
@@ -246,7 +253,7 @@ void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant)
     if (p < 2) p = 2;
     if (p > MD_KS_MAX) p = MD_KS_MAX;
     v->ks_variant = variant; v->ks_p = p; v->ks_idx = 0; v->ks_i = 0;
-    v->ks_last = 0; v->ks_lp = 0; v->ks_pos = v->sub;   /* read between samples, as for noise */ v->ks_gen = 0; v->ks_prev_out = v->ks_cur_out = 0;
+    v->ks_last = 0; v->ks_lp = 0; v->ks_k = 0; v->ks_fr = v->sub;   /* read between samples, as for noise */ v->ks_gen = 0; v->ks_prev_out = v->ks_cur_out = 0;
     for (i = 0; i < p; i++) {
         float rn = (xs32(&r) >> 8) * (2.0f / 16777216.0f) - 1.0f;
         v->ks_ring[i] = variant == KS_SOFT ? rn * 0.6f + (i < p / 2 ? 0.4f : -0.4f) : rn;

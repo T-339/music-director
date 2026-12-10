@@ -26,17 +26,18 @@ works as before.
    | X | the song's voices: 64, 48 or 32 |
    | Start | switch between 44.1 kHz and 32 kHz |
    | L1 / R1 | smaller or bigger sound buffer (512, 1024, 2048) |
-   | L2 | real-time priority for the sound on or off (off to start; it turns itself off if the sound needs more than the whole chip) |
+   | L2 | ask for real-time priority for the sound (the system refuses it to apps, test 3 found; the log says so) |
    | R2 | reset the peak and the gap count |
    | Select | quit |
 
-   With a backup, the timing takes a little longer (it also times the first 30 seconds of your song four ways),
+   With a backup, the timing takes a little longer (it also times the first 30 seconds of your song twice),
    and then your song plays from the top, starting again 3 seconds after it ends. The sound buffer starts at
    1024 frames, the plan since the second test.
 5. Let it play for a minute or so (with a song, let it play right through once: the log notes the load every
    5 seconds, so it shows which parts are heaviest). If it crackles, try R1 for a bigger buffer, and Start for 32 kHz. Then quit with
    Select.
-6. Plug the cable back in, open **Home**, copy `md-bench.log` to the PC, and send it to Claude.
+6. Plug the cable back in, open **Home**, copy `md-bench.log` and `md-bench-profile.txt` to the PC, and send both to
+   Claude.
 
 Nothing on the cards is changed: the app writes its log in your home folder and a small test file on the second
 card, which it deletes straight away.
@@ -47,7 +48,9 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 11.3 µs per sample (half, to leave room for the brief load spikes Phase 0 found).
 
 - **The chip itself** (about 2 seconds): how many clock cycles a floating-point add, a multiply-add, a
-  whole-number add, a filter (floating point and fixed point), `powf`, `sinf`, `expf` and a divide take. Also a
+  whole-number add, a filter (floating point and fixed point), `powf`, `sinf`, `expf` and a divide take; from
+  version 4 also converting float to fixed point and back, mixing one block into another, and a read that misses the
+  cache. Also a
   multiply on a tiny number (a denormal) with the chip's flush-to-zero bit off and on, and whether the bit stays on
   when set: if it doesn't, each tiny number traps to the kernel, one suspect for the load spikes.
 - **Silence:** what the engine costs with nothing playing.
@@ -57,10 +60,15 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 - **The band** (4 bars at 118 bpm, about 25 voices at the busiest moment), at 44.1 kHz and 32 kHz: the average
   load and the worst single buffer. Also without the reverb, echo and gated reverb, which gives what the effects
   cost while music plays.
-- **Your song** (with a backup), 64 voices: the first 30 seconds at 44.1 kHz with the filters in fixed point and in
-  floating point (how much the fixed-point filters save), at 32 kHz, and at 44.1 kHz again at real-time priority
-  (whether the worst buffers come down). Each gives the average load and the worst buffer of 1024 frames, split into
-  planning the notes (setting up voices) and making the sound.
+- **Your song** (with a backup), 64 voices: the first 30 seconds at 44.1 kHz and at 32 kHz. Each gives the average
+  load and the worst buffer of 1024 frames, split into planning the notes (setting up voices) and making the sound;
+  the 44.1 kHz run also lists its six worst buffers, with when in the song they came and how many voices sounded.
+- **Where the time goes** (version 4 on): during the 44.1 kHz run a sampling profiler notes where the program is
+  about every millisecond, into `md-bench-profile.txt`. `python3 tools/profile_map.py md-bench-profile.txt
+  bench/md-bench.full` (from `handheld/`) turns that into a list of the engine's functions and source lines by share
+  of the time. `md-bench.full` is the same build with its symbols kept, made by `make opk`; keep it with the OPK. The
+build is reproducible: the same commit and toolchain give the identical binary, so it can be rebuilt to read an old
+profile.
 - **Live:** the load, the peak and the gaps (crackles) while the band plays through the speaker. With a song, every
   5 seconds: where it is in the song, the load over those 5 seconds, the worst buffer and the voices sounding, with
   which filters and priority. Once, at the start: the sound thread's priority and whether its flush bit is on. The
@@ -103,7 +111,24 @@ lighter parts, 87 to 90% from 1:52 to 2:02 and 2:47 to 3:02, 16 gaps; worst buff
 So the song needs the engine about 2 to 3 times faster for its busiest parts to sit at half the chip at 44.1 kHz.
 
 Each build now shows its number on screen, in the menu name and on the log's first line (version 3: fixed-point
-filters), so an old copy left in Apps is easy to spot.
+filters; 4: where the time goes), so an old copy left in Apps is easy to spot.
+
+Fourth run (10 December), test 3 with fixed-point filters:
+
+- **Fixed-point filters saved only 3% on the device** (the song's first 30 s: 70.0% against 71.8%), though 1.4 times
+  on a PC. Getting into and out of fixed point costs about what the filter saves (profiled under QEMU, the
+  conversions take five times as long as the filters themselves). So the PC's profile is no guide to the device.
+- **Tiny numbers (denormals) cost nothing extra** on this chip: 35 cycles with the flush bit off or on, and the bit
+  stays on. Not the cause of the spikes.
+- **Real-time priority is refused** to apps (not permitted), so that's out.
+- **The spikes are in making the sound**, not in planning the notes (at most 1.3%).
+- **A 2048-frame buffer (46 ms at 44.1 kHz, 64 ms at 32 kHz) rides over them:** the whole song at 32 kHz, 48 voices,
+  2048 frames played with **no gaps**, at 50 to 57% in the lighter parts and 88 to 90% in the busiest (1:53 to
+  2:03, 2:48 to 3:03). With 32 voices and 1024 frames the load was lower (48 to 69%) but the spikes made 16 gaps.
+
+Then, profiling under QEMU found the plucked strings converting 64-bit numbers and doubles every sample: library
+calls on this 32-bit chip. Fixed in version 4 (the same sound, bit for bit; under QEMU the song's first 30 s took
+30% less time). Version 4 measures what that does on the device, and profiles the device itself.
 The first step is fixed-point filters (the largest single cost), with B to compare them on the device.
 
 **Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip

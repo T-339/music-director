@@ -103,9 +103,11 @@ typedef struct MdVoice {
     MdParam env;             /* main level */
     MdParam send_verb, send_dly, send_gate;
     /* plucked string (Karplus-Strong), run live */
-    int ks_variant, ks_p, ks_idx, ks_len; int64_t ks_i;
+    /* 32-bit counts and a whole-sample read position plus a fraction: 64-bit numbers and doubles converted every sample
+       are library calls on the RG280V's 32-bit chip, hundreds of cycles each */
+    int ks_variant, ks_p, ks_idx, ks_len, ks_i;
     float ks_last, ks_lp, ks_damp;
-    float ks_prev_out, ks_cur_out; double ks_pos; int64_t ks_gen;
+    float ks_prev_out, ks_cur_out, ks_fr; int ks_k, ks_gen;
     MdParam ks_rate;
     float *ks_ring;
     uint32_t rng;

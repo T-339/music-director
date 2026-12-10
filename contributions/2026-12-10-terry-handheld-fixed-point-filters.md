@@ -45,7 +45,7 @@ real-time priority for the sound.
 - [x] Against double precision, a 30 Hz lowpass is more accurate than the float version (-92 dB against -67 dB)
 - [x] On a PC Terry's song renders at about 42 times real time, against 29 with float filters
 - [x] Cross-compiled for the RG280V and run under QEMU with Terry's song (all four timings and live playing)
-- [ ] Timed on the real RG280V
+- [x] Timed on the real RG280V (10 December): 70.0% against 71.8% with float filters, only 3% saved; see the device profile entry
 - [x] Web app files not touched
 
 ## Open questions

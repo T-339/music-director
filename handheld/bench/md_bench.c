@@ -4,8 +4,8 @@
  *  1. Timing (silent, about half a minute): the effects on their own, then 8 notes at once of every
  *     lead instrument, pad, bass and drum kit, then four bars of a full band. Each result is how much
  *     of the chip it takes, and how many such notes at once fit in half the chip at 44.1 kHz.
- *     With a backup in the home folder, the first 30 s of its song too: filters in fixed point (the engine's
- *     default) and in floating point, at 32 kHz, and with the sound at real-time priority.
+ *     With a backup in the home folder, the first 30 s of its song too, at 44.1 kHz and 32 kHz. The first of those
+ *     runs a sampling profiler (where the chip's time goes), written to md-bench-profile.txt beside the log.
  *  2. Listening: the song (or, with no backup, four bars of a full band) plays live, round and round, with the load meter.
  * Everything goes to md-bench.log in the home folder (Home over the USB cable).
  *
@@ -14,12 +14,15 @@
  * MD_TEST_SECONDS=n quits after n seconds (for testing under QEMU).
  * Plain C99 with SDL2 (2.0.16 on the device). See README.md in this folder. */
 
-#define _POSIX_C_SOURCE 200809L   /* pthread_setschedparam */
+#define _XOPEN_SOURCE 700   /* pthread_setschedparam, and ucontext_t and SA_RESTART for the profiler */
 #include <SDL.h>
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <ucontext.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,8 +36,8 @@
 #include "../phase0/font5x7.h"
 
 /* Each build sent to the device says which it is, on screen and in the log, so an old copy left in Apps shows up */
-#define BENCH_VERSION "3"
-#define BENCH_WHAT "fixed-point filters"
+#define BENCH_VERSION "4"
+#define BENCH_WHAT "where the time goes"
 
 #define SCREEN_W 320
 #define SCREEN_H 240
@@ -207,6 +210,45 @@ static void micro(int mhz)
         }
         t = now_s() - t; g_sinki = ya + ib[5];
         micro_line("fixed-point biquad filter, per sample", t, (double)(N / 64) * 64, mhz);
+    }
+    {   /* what md-core's fixed-point filters pay to get there and back: float to Q24 and back, four at a time */
+        for (j = 0; j < 64; j++) buf[j] = (float)((j * 37) % 64) / 32.0f - 1.0f;
+        t = now_s();
+        for (r = 0; r < N / 64; r++) {
+            for (j = 0; j < 64; j += 4) {
+                float a = buf[j] * 16777216.0f, b = buf[j + 1] * 16777216.0f, c = buf[j + 2] * 16777216.0f, d = buf[j + 3] * 16777216.0f;
+                ib[j] = (int32_t)a; ib[j + 1] = (int32_t)b; ib[j + 2] = (int32_t)c; ib[j + 3] = (int32_t)d;
+            }
+            KEEP(ib[r & 63]);
+            for (j = 0; j < 64; j += 4) {
+                float a = (float)ib[j], b = (float)ib[j + 1], c = (float)ib[j + 2], d = (float)ib[j + 3];
+                buf[j] = a * (1.0f / 16777216.0f); buf[j + 1] = b * (1.0f / 16777216.0f); buf[j + 2] = c * (1.0f / 16777216.0f); buf[j + 3] = d * (1.0f / 16777216.0f);
+            }
+        }
+        t = now_s() - t; g_sinkf = buf[7];
+        micro_line("float to fixed point and back, per sample", t, (double)(N / 64) * 64, mhz);
+    }
+    {   /* a pass over a block: load, multiply, add into another buffer (mixing a voice in) */
+        static float mixb[64];
+        for (j = 0; j < 64; j++) buf[j] = (float)j * 0.01f;
+        t = now_s();
+        for (r = 0; r < N / 64; r++) { float g = g_kf; for (j = 0; j < 64; j++) mixb[j] += buf[j] * g; KEEP(r); }
+        t = now_s() - t; g_sinkf = mixb[9];
+        micro_line("mixing a block into another (x * g + y), per sample", t, (double)(N / 64) * 64, mhz);
+    }
+    {   /* reading memory the cache does not hold: 4 MB, each read on a new cache line */
+        size_t sz = 4u << 20, stride = 32, pos = 0;   /* a cache line apart: each read misses */
+        unsigned char *mem = (unsigned char *)malloc(sz);
+        if (mem) {
+            unsigned sum = 0;
+            long cnt = N / 4;
+            memset(mem, 1, sz);
+            t = now_s();
+            for (i = 0; i < cnt; i++) { sum += mem[pos]; pos += stride; if (pos >= sz) pos -= sz; }
+            t = now_s() - t; g_sinki = (int32_t)sum;
+            micro_line("reading memory the cache doesn't hold, each", t, (double)cnt, mhz);
+            free(mem);
+        }
     }
     if (HAVE_FCSR) {   /* a tiny number (denormal), multiplied: with the flush bit off, then on */
         volatile float tiny = 1e-39f;
@@ -445,12 +487,105 @@ static void find_song(const char *dir)
     } else logf_("backup: none in %s (copy a Music Director backup .json there to time a song)", dir);
 }
 
+/* ------------------------------------------------------------------ profiler */
+/* A sampling profiler: while the song is timed, the kernel interrupts the program every millisecond or so of CPU
+   time (SIGPROF) and the handler notes where it was (the program counter) and who called it (the return address).
+   The counts go to md-bench-profile.txt; the addresses are matched to the engine's functions on the PC, against the
+   same build with its symbols kept (bench/md-bench.full). On the PC the filters were half the time; on the device,
+   making them faster saved only 3%, so this is to find out where the chip's time really goes. */
+#define PROF_MAX 65536
+static volatile unsigned g_prof_pc[PROF_MAX], g_prof_ra[PROF_MAX];
+static volatile int g_prof_n;
+extern char __executable_start[], etext[];
+
+static void prof_handler(int sig, siginfo_t *si, void *ctx)
+{
+    (void)sig; (void)si;
+#if defined(__mips__)
+    {
+        ucontext_t *uc = (ucontext_t *)ctx;
+        if (g_prof_n < PROF_MAX) {
+            g_prof_pc[g_prof_n] = (unsigned)uc->uc_mcontext.pc;
+            g_prof_ra[g_prof_n] = (unsigned)uc->uc_mcontext.gregs[31];
+            g_prof_n++;
+        }
+    }
+#else
+    (void)ctx;
+#endif
+}
+
+static void prof_start(void)
+{
+    struct sigaction sa;
+    struct itimerval it;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = prof_handler;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGPROF, &sa, NULL);
+    memset(&it, 0, sizeof it);
+    it.it_interval.tv_usec = 1000; it.it_value.tv_usec = 1000;
+    g_prof_n = 0;
+    setitimer(ITIMER_PROF, &it, NULL);
+}
+
+static int cmp_uint_desc(const void *a, const void *b)
+{
+    const unsigned *x = (const unsigned *)a, *y = (const unsigned *)b;
+    return x[1] < y[1] ? 1 : x[1] > y[1] ? -1 : (x[0] > y[0]) - (x[0] < y[0]);
+}
+
+/* addresses with their counts, most first: n pairs in tab (address, count) */
+static int prof_count(const volatile unsigned *addr, int only_outside, unsigned (*tab)[2], int max)
+{
+    int i, j, n = 0;
+    unsigned lo = (unsigned)(size_t)__executable_start, hi = (unsigned)(size_t)etext;
+    for (i = 0; i < g_prof_n; i++) {
+        unsigned a = addr[i];
+        if (only_outside && g_prof_pc[i] >= lo && g_prof_pc[i] < hi) continue;
+        for (j = 0; j < n && tab[j][0] != a; j++) {}
+        if (j < n) tab[j][1]++;
+        else if (n < max) { tab[n][0] = a; tab[n][1] = 1; n++; }
+    }
+    qsort(tab, (size_t)n, sizeof tab[0], cmp_uint_desc);
+    return n;
+}
+
+static void prof_stop(const char *home, const char *what)
+{
+    static unsigned tab[8192][2];
+    struct itimerval it;
+    char path[1024], line[512];
+    FILE *f, *m;
+    int i, n, inside = 0;
+    unsigned lo = (unsigned)(size_t)__executable_start, hi = (unsigned)(size_t)etext;
+    memset(&it, 0, sizeof it);
+    setitimer(ITIMER_PROF, &it, NULL);
+    signal(SIGPROF, SIG_IGN);
+    for (i = 0; i < g_prof_n; i++) if (g_prof_pc[i] >= lo && g_prof_pc[i] < hi) inside++;
+    if (snprintf(path, sizeof path, "%s/md-bench-profile.txt", home) >= (int)sizeof path) return;
+    if (!(f = fopen(path, "w"))) { logf_("profile: could not write %s", path); return; }
+    fprintf(f, "# md-bench %s profile: %s\n# samples %d, in the program %d (text %08x-%08x)\n", BENCH_VERSION, what, g_prof_n, inside, lo, hi);
+    if ((m = fopen("/proc/self/maps", "r")) != NULL) {
+        while (fgets(line, sizeof line, m)) if (strstr(line, "r-xp")) fprintf(f, "map %s", line);
+        fclose(m);
+    }
+    n = prof_count(g_prof_pc, 0, tab, 8192);
+    for (i = 0; i < n; i++) fprintf(f, "pc %08x %u\n", tab[i][0], tab[i][1]);
+    n = prof_count(g_prof_ra, 1, tab, 8192);   /* outside the program (libm, libc, the kernel's own page): who called */
+    for (i = 0; i < n; i++) fprintf(f, "ra %08x %u\n", tab[i][0], tab[i][1]);
+    fclose(f);
+    logf_("profile: %d samples (%d in the program itself), written to %s", g_prof_n, inside, path);
+}
+
 /* Time the song offline: `secs` of it from the top, in buffers of 1024 frames, as the live sound would ask.
    fixed: the filters in fixed point (the default) or float; rt: at real-time priority. The worst buffer is split
    into planning the notes (md_player_run: voices set up) and making the sound (md_render). */
-typedef struct { double usps, worst, worst_plan, worst_render; int peak, stolen; } SongTime;
+typedef struct { double usps, worst, worst_plan, worst_render; int peak, stolen; double top[6], top_at[6]; int top_v[6]; } SongTime;
 static void song_time(int sr, int voices, double secs, int fixed, SongTime *r)
 {
+    int j;
     MdEngine *e = md_create(sr, voices, 1u);
     MdPlayer *p;
     static float buf[2 * 1024];
@@ -473,6 +608,15 @@ static void song_time(int sr, int voices, double secs, int fixed, SongTime *r)
         if ((t2 - t0) * per > r->worst) r->worst = (t2 - t0) * per;
         if ((t1 - t0) * per > r->worst_plan) r->worst_plan = (t1 - t0) * per;
         if ((t2 - t1) * per > r->worst_render) r->worst_render = (t2 - t1) * per;
+        {   /* the six worst buffers, with where in the song they were and how many voices sounded */
+            double ld = (t2 - t0) * per;
+            if (ld > r->top[5]) {
+                MdStats st;
+                md_stats(e, &st);
+                for (j = 5; j > 0 && r->top[j - 1] < ld; j--) { r->top[j] = r->top[j - 1]; r->top_at[j] = r->top_at[j - 1]; r->top_v[j] = r->top_v[j - 1]; }
+                r->top[j] = ld; r->top_at[j] = (double)done / sr; r->top_v[j] = st.voices_active;
+            }
+        }
         done += n;
     }
     md_fixed_filters(1);
@@ -627,9 +771,9 @@ int main(int argc, char **argv)
     const char *home = getenv("HOME"), *test_secs = getenv("MD_TEST_SECONDS");
     int running = 1, i, steps, step = 0, mhz, rate_hi = 1;
     double fx_worst, band_us, band_dry_us, band_worst, band32_us, band32_worst, lo = 1e9, hi = 0;
-    SongTime sgt[4];
+    SongTime sgt[2];
     double song_secs = 0, song_t0 = 0, song_end = -1;
-    int vi = 0, rt_ok = 0, logged_thread = 0;
+    int vi = 0, logged_thread = 0;
     Uint32 started, last_log = 0, last_draw = 0;
     (void)argc; (void)argv;
 
@@ -663,7 +807,7 @@ int main(int argc, char **argv)
 
     /* ---- 1. timing, silent ---- */
     md_default_settings(&st);
-    steps = 1 + MD_INST_COUNT + MD_PAD_COUNT + MD_BASS_COUNT + MD_KIT_COUNT + 2 + (g_song ? 4 : 0);
+    steps = 1 + MD_INST_COUNT + MD_PAD_COUNT + MD_BASS_COUNT + MD_KIT_COUNT + 2 + (g_song ? 2 : 0);
     progress("THE CHIP ITSELF", step, steps);
     micro(mhz);
     progress("SILENCE", step++, steps);
@@ -718,31 +862,28 @@ int main(int argc, char **argv)
     logf_("timing: the band at 32000 Hz: %.2f us/sample, load %.1f%%, worst block %.1f%%",
           band32_us, band32_us * 3.2, band32_worst * 100);
     memset(sgt, 0, sizeof sgt);
-    if (g_song) {   /* the first 30 s of the song (or all of it): 44.1 kHz with fixed-point then float filters, 32 kHz,
-                       and 44.1 kHz again at real-time priority, all with 64 voices */
-        static const int srs[4] = { 44100, 44100, 32000, 44100 }, fx[4] = { 1, 0, 1, 1 };
-        static const char *what[4] = { "FIXED-POINT FILTERS", "FLOAT FILTERS", "32 KHZ", "REAL-TIME PRIORITY" };
+    if (g_song) {   /* the first 30 s of the song (or all of it), 64 voices: 44.1 kHz with the profiler on, then 32 kHz.
+                       (Test 3 settled the rest: float filters only 3% slower, real-time priority refused to apps.) */
+        static const int srs[2] = { 44100, 32000 };
         int k;
         song_secs = g_song_len > 0 && g_song_len < 30 ? g_song_len : 30;
-        for (k = 0; k < 4; k++) {
-            snprintf(name, sizeof name, "YOUR SONG, %s", what[k]);
-            progress(name, step++, steps);
-            if (k == 3) {
-                int err = set_rt(1);
-                if (err) { logf_("timing: real-time priority refused (%s), so no timing with it", strerror(err)); continue; }
-                rt_ok = 1;
+        for (k = 0; k < 2; k++) {
+            progress(k == 0 ? "YOUR SONG, 44.1 KHZ (AND WHERE THE TIME GOES)" : "YOUR SONG, 32 KHZ", step++, steps);
+            if (k == 0) prof_start();
+            song_time(srs[k], 64, song_secs, 1, &sgt[k]);
+            if (k == 0) {
+                prof_stop(home ? home : ".", "the song's first 30 s, 44.1 kHz");
+                logf_("timing: its six worst buffers: %.0f%% at %.1f s (%d voices), %.0f%% at %.1f s (%d), %.0f%% at %.1f s (%d), "
+                      "%.0f%% at %.1f s (%d), %.0f%% at %.1f s (%d), %.0f%% at %.1f s (%d)",
+                      sgt[0].top[0] * 100, sgt[0].top_at[0], sgt[0].top_v[0], sgt[0].top[1] * 100, sgt[0].top_at[1], sgt[0].top_v[1],
+                      sgt[0].top[2] * 100, sgt[0].top_at[2], sgt[0].top_v[2], sgt[0].top[3] * 100, sgt[0].top_at[3], sgt[0].top_v[3],
+                      sgt[0].top[4] * 100, sgt[0].top_at[4], sgt[0].top_v[4], sgt[0].top[5] * 100, sgt[0].top_at[5], sgt[0].top_v[5]);
             }
-            song_time(srs[k], 64, song_secs, fx[k], &sgt[k]);
-            if (k == 3) set_rt(0);
-            logf_("timing: the song's first %.0f s at %d Hz, filters %s%s: %.2f us/sample, load %.1f%%, worst buffer (1024) %.1f%% "
+            logf_("timing: the song's first %.0f s at %d Hz: %.2f us/sample, load %.1f%%, worst buffer (1024) %.1f%% "
                   "(planning notes %.1f%%, sound %.1f%%), peak voices %d, notes stolen %d",
-                  song_secs, srs[k], fx[k] ? "fixed point" : "float", k == 3 ? ", real-time priority" : "",
-                  sgt[k].usps, sgt[k].usps * srs[k] / 1e4, sgt[k].worst * 100, sgt[k].worst_plan * 100, sgt[k].worst_render * 100,
-                  sgt[k].peak, sgt[k].stolen);
+                  song_secs, srs[k], sgt[k].usps, sgt[k].usps * srs[k] / 1e4, sgt[k].worst * 100, sgt[k].worst_plan * 100,
+                  sgt[k].worst_render * 100, sgt[k].peak, sgt[k].stolen);
         }
-        if (sgt[0].usps > 0 && sgt[1].usps > 0)
-            logf_("timing: fixed-point filters make the song %.2f times as fast as float ones (%.1f%% of the chip against %.1f%%)",
-                  sgt[1].usps / sgt[0].usps, sgt[0].usps * 4.41, sgt[1].usps * 4.41);
     }
     logf_("summary: effects while the band plays %.1f%% of the chip; one note %.2f to %.2f us/sample; at 44.1 kHz between %.0f and %.0f notes at once fit in half the chip beside them",
           (band_us - band_dry_us) * 4.41, lo, hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / lo);
@@ -855,9 +996,8 @@ int main(int argc, char **argv)
             text(1, r++, FG, "THE BAND 32KHZ  %4.1f%%", band32_us * 3.2);
             text(1, r++, FG, "NOTES AT ONCE IN HALF THE CHIP: %.0f TO %.0f", (0.5e6 / 44100 - (band_us - band_dry_us)) / hi, (0.5e6 / 44100 - (band_us - band_dry_us)) / lo);
             if (g_song) {
-                text(1, r++, FG, "YOUR SONG       %4.1f%% (WORST %3.0f%%), FLOAT %4.1f%%", sgt[0].usps * 4.41, sgt[0].worst * 100, sgt[1].usps * 4.41);
-                text(1, r++, FG, "YOUR SONG 32KHZ %4.1f%%  (FIRST %.0f S, PEAK %d VOICES)", sgt[2].usps * 3.2, song_secs, sgt[0].peak);
-                if (rt_ok) text(1, r++, FG, "REAL-TIME PRIORITY: WORST %3.0f%% (NORMAL %3.0f%%)", sgt[3].worst * 100, sgt[0].worst * 100);
+                text(1, r++, FG, "YOUR SONG       %4.1f%% (WORST %3.0f%%)", sgt[0].usps * 4.41, sgt[0].worst * 100);
+                text(1, r++, FG, "YOUR SONG 32KHZ %4.1f%%  (FIRST %.0f S, PEAK %d VOICES)", sgt[1].usps * 3.2, song_secs, sgt[0].peak);
             } else text(1, r++, DIM, "(DEPENDS ON THE SOUND; DETAILS IN THE LOG)");
             text(1, 20, DIM, "A  FROM THE TOP           START  44/32 KHZ");
             text(1, 21, DIM, "B  FILTERS FIXED/FLOAT    L2  REAL-TIME");

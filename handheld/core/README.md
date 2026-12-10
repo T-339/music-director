@@ -187,7 +187,16 @@ conversions to and from float are separate passes, four samples at a time so the
 in a row (a voice's filters, a strip's EQ and tone, the guitar cabinet) convert once. All the tests still match the
 web app as before. On a PC, Terry's song now renders at 42 times real time against 29 with float filters.
 `md_fixed_filters(0)` switches back to float for the whole program (`md_play -float`, and B in the engine test) to
-compare.
+compare. **On the device it saved only 3%** (the song's first 30 s: 70.0% of the chip against 71.8%): the conversions
+in and out cost about what the filter saves. The PC's profile is no guide to the device's.
+
+**No 64-bit numbers or doubles per sample.** The chip is 32-bit: converting a 64-bit whole number or a double to
+or from float is a library call (`__floatdisf`, `__fixdfdi` and so on), and the plucked strings did several every
+sample (a double read position, 64-bit counters). They now count in 32 bits, with the read position as whole
+samples plus a float fraction; at the usual rate of exactly 1 the sound is the same, bit for bit. Under QEMU the
+song's first 30 s took 30% less time. Doubles remain only once per block (note times), where they cost little.
+`make opk` in `../bench/` keeps the symbols in `md-bench.full`, and the engine test (version 4 on) writes a
+profile from the device itself; `tools/profile_map.py` turns it into time by function and source line.
 
 ## Rules the engine keeps
 

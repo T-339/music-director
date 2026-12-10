@@ -164,6 +164,13 @@ sequencer. Measure early and adjust.
   (oscillators, plucked strings, envelopes), and/or 32 kHz.*
   *Terry (10 December): 32 kHz is fine by him. So 32 kHz is an accepted fallback: about 27% less work, kept as the
   plan if 44.1 kHz can't be made to fit.*
+  *Test 3 on the device (10 December): the fixed-point filters saved only 3% there (the conversions cost what they
+  save); tiny numbers cost nothing extra; real-time priority is refused to apps; the spikes are in making the sound.
+  A 2048-frame buffer rides over the spikes: the whole song at 32 kHz with 48 voices played with no gaps, at up to
+  90% in the busiest parts. Profiling under QEMU then found the plucked strings making slow 64-bit and double
+  conversions every sample; fixed (same sound, about 30% less work under QEMU). Test 4 measures that and profiles
+  the device itself. Question for the Phase 2 planning: is 46 to 64 ms of delay between a button and its sound
+  acceptable? Pads launch on the beat, scheduled ahead, so only instant sounds would feel it.*
   - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
     listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*
   - *Voices: the demo song needs up to 45 at once and Terry's song up to 101; plan on 64, not 32.*
