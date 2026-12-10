@@ -246,6 +246,14 @@ sequencer. Measure early and adjust.
   *Decided (10 December, Terry): **text is smooth and large** (DejaVu Sans). **Starred catches come first** (most stars
   first, then newest), on the handheld and on the phone's Capture shelf (branch `phone-starred-first`). **Moving pads on the phone too**: done on the branch `phone-move-pads`
   ("Move this pad…" in a pad's sheet, then tap where it goes), so pad positions can match on both.*
+  *Decided (10 December, Terry): **every version stays compatible.** The handheld reads the phone's backup file and
+  saves its own changes as a backup file in the same format (`{ app: 'music-director', format: 1, saved, data }`),
+  which the phone's Load a backup can open and the handheld can read back. It keeps every key it was given, even
+  ones it doesn't use, and changes only what was changed on it (pad order and settings, stars), in the phone's own
+  units (pad volume 0 to 1.5, EQ in dB, and so on). **Auto mix waits** until after testing on the device. Mixing
+  without it: each pad's sound settings (volume, EQ, tone, reverb, echo, pan; already in md-core), the Pads volume
+  for all pads (in md-core; the phone forgets it on reload, a web app bug noted above), and the band's mixer and
+  effects (Phase 3, with the band).*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

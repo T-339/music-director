@@ -33,8 +33,10 @@ typedef struct {
 typedef struct { Ev *ev; int n; } EvList;
 
 typedef struct {
-    char *id;
+    char *id, *name;
     int key, bars, st0, len;   /* loopOf(c): st0, len */
+    int stars, stars_set;      /* c.stars (0..5), and whether the handheld changed them */
+    double made;               /* c.made (ms since 1970), 0 if the catch doesn't say */
     unsigned keep;             /* bit per lane */
     int has[NLANE];            /* the catch has this layer (c.layers[lane]) */
     int order[NLANE], norder;  /* its layers in the order they were saved */
@@ -73,6 +75,9 @@ struct MdSong {
     Section sec[MAXSEC]; int nsec;
     char order[65]; int norder;
     PadDef pads[NPAD];
+    int pad_src[NPAD];         /* which entry of the backup's pads list is at each place now (-1: none), after moves */
+    int pad_fx_set[NPAD];      /* the handheld changed this pad's settings */
+    unsigned changes;          /* changes made on the handheld since loading */
     /* SONG.drums */
     int dr_on, dr_style, dr_kit, dr_intro, dr_fills, dr_end, dr_phrase, dr_own;
     int sec_part[MAXSEC];      /* DR.secPart, -1 where not set */
@@ -389,6 +394,17 @@ static int load_clip(const MdJson *j, Clip *c)
         if (!c->id) return -1;
         strcpy(c->id, id);
     }
+    {
+        const char *nm = md_json_str(md_json_get(j, "name"));
+        if (!nm) nm = "";
+        c->name = (char *)malloc(strlen(nm) + 1);
+        if (!c->name) return -1;
+        strcpy(c->name, nm);
+    }
+    c->stars = (int)md_json_num(md_json_get(j, "stars"), 0);
+    if (c->stars < 0) c->stars = 0;
+    if (c->stars > 5) c->stars = 5;
+    c->made = md_json_num(md_json_get(j, "made"), 0);
     c->key = (int)md_json_num(md_json_get(j, "key"), 0);
     c->bars = (int)md_json_num(md_json_get(j, "bars"), 1);
     if (c->bars < 1) c->bars = 1;
@@ -419,7 +435,7 @@ static int load_clip(const MdJson *j, Clip *c)
 static void clip_free(Clip *c)
 {
     int k;
-    free(c->id);
+    free(c->id); free(c->name);
     for (k = 0; k < NLANE; k++) { free(c->lane[k].ev); free(c->turn[k].ev); }
 }
 
@@ -630,10 +646,11 @@ MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
     s->nglobal = total;
 
     /* pads */
-    for (i = 0; i < NPAD; i++) s->pads[i].clip = -1;
+    for (i = 0; i < NPAD; i++) { s->pads[i].clip = -1; s->pad_src[i] = -1; }
     if (pads && pads->type == MDJ_ARR) for (x = pads->child, i = 0; x && i < NPAD; x = x->next, i++) {
         PadDef *p = &s->pads[i];
         const MdJson *t = md_json_get(x, "turn");
+        s->pad_src[i] = i;
         if (x->type != MDJ_OBJ) continue;
         p->clip = clip_find(s, 0, s->nglobal, json_id(md_json_get(x, "clipId"), buf, sizeof buf));
         p->lane = lane_index(md_json_str(md_json_get(x, "lane")));
@@ -869,6 +886,7 @@ struct MdPlayer {
     int sp_on, sp_loop, sp_start, sp_idx, sp_what;   /* what: 0 song, 1 section */
     Item *list; int nlist, cap;
     PadState pads[NPAD];
+    int live, live_start, live_begin;   /* a catch from the shelf playing on its own (live.clip): -1 none */
 };
 
 static float prand(MdPlayer *p)
@@ -986,6 +1004,28 @@ static int first_at(const EvList *l, int rel)
     int lo = 0, hi = l->n;
     while (lo < hi) { int m = (lo + hi) / 2; if (l->ev[m].rel < rel) lo = m + 1; else hi = m; }
     return lo;
+}
+
+/* ---- a catch from the shelf on its own (live.clip in playEntry): its kept layers, on the band's path ---- */
+static void play_live(MdPlayer *p, double t)
+{
+    const MdSong *S = p->s;
+    const Clip *c;
+    int abs = abs_step(p), rel, shift, k;
+    if (p->live < 0 || abs < p->live_begin) return;
+    c = &S->clips[p->live];
+    rel = c->st0 + (abs - p->live_start) % c->len;
+    shift = S->key - c->key;
+    for (k = 0; k < c->norder; k++) {
+        int lane = c->order[k], j;
+        const EvList *L = &c->lane[lane];
+        if (!(c->keep & (1u << lane))) continue;
+        for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
+            const Ev *e = &L->ev[j];
+            double tt = human_t(p, t, feel_lane(lane, e->kind), abs % 16);
+            play_event(p, e, tt, IS_DRUM(e->kind) ? 0 : shift, NULL, -1);
+        }
+    }
 }
 
 /* ---- pads (clipStep, playEntry and turnFor) ---- */
@@ -1162,6 +1202,7 @@ static void song_step(MdPlayer *p, double t)
 /* one step of the clock (clipStep) */
 static void clip_step(MdPlayer *p, double t)
 {
+    play_live(p, t);
     play_pads(p, t);
     song_step(p, t);
 }
@@ -1189,7 +1230,7 @@ static void rephase(MdPlayer *p) { p->bar += 1; p->step = p->bar * 16; }
 static int nothing_running(const MdPlayer *p)
 {
     int i;
-    if (p->sp_on) return 0;
+    if (p->sp_on || p->live >= 0) return 0;
     for (i = 0; i < NPAD; i++) if (p->pads[i].playing || p->pads[i].queued) return 0;
     return 1;
 }
@@ -1244,6 +1285,7 @@ static void play_list(MdPlayer *p, int loop, int what)
     int i;
     if (!p->nlist) return;
     for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
+    p->live = -1;
     if (!p->running) start_clock(p); else rephase(p);
     drum_plan(p, what == 0);
     p->sp_on = 1; p->sp_loop = loop; p->sp_what = what; p->sp_start = abs_step(p); p->sp_idx = -1;
@@ -1274,7 +1316,7 @@ void md_player_section(MdPlayer *p, char section, int loop)
 
 /* togglePad and launchPoint */
 static int next_boundary(int abs, int s0, int len) { return abs <= s0 ? s0 : s0 + (abs - s0 + len - 1) / len * len; }
-static int launch_point(MdPlayer *p, int exclude)
+static int launch_point(MdPlayer *p, int exclude, int exclude_live)
 {
     const MdSong *S = p->s;
     int abs = abs_step(p), i, best_len = 0, best_s = 0;
@@ -1286,12 +1328,15 @@ static int launch_point(MdPlayer *p, int exclude)
         len = S->clips[S->pads[i].clip].len;
         if (len > best_len) { best_len = len; best_s = p->pads[i].start; }
     }
+    if (!exclude_live && p->live >= 0 && abs >= p->live_begin && S->clips[p->live].len > best_len) { best_len = S->clips[p->live].len; best_s = p->live_start; }
     if (best_len) return next_boundary(abs, best_s, best_len);
     for (i = 0; i < NPAD; i++) if (i != exclude && p->pads[i].queued == 1) return p->pads[i].at;
+    if (!exclude_live && p->live >= 0 && p->live_begin > abs) return p->live_begin;
     return (p->bar + 1) * 16;
 }
 
-void md_player_pad(MdPlayer *p, int i)
+/* launch: the song's launch timing (st.launchQ), or 2 for straight away */
+static void pad_press(MdPlayer *p, int i, int launch)
 {
     const MdSong *S = p->s;
     PadState *ps;
@@ -1301,19 +1346,52 @@ void md_player_pad(MdPlayer *p, int i)
     abs0 = p->running ? abs_step(p) : 0;
     if (ps->playing) {
         int len = S->clips[S->pads[i].clip].len;
-        if (ps->queued == 2) { ps->queued = 0; return; }
+        if (ps->queued == 2 && launch != 2) { ps->queued = 0; return; }
         /* stopping: let its own loop finish (or the bar, or right now) */
-        ps->at = S->launch == 2 ? abs0 : S->launch == 1 ? (p->bar + 1) * 16 : next_boundary(abs0, ps->start, len);
+        ps->at = launch == 2 ? abs0 : launch == 1 ? (p->bar + 1) * 16 : next_boundary(abs0, ps->start, len);
         ps->queued = 2;
         /* a turnaround at the end needs a whole bar */
-        if (S->launch != 2 && S->pads[i].turn == TURN_END && ps->at - abs0 < 19) ps->at += 16;
+        if (launch != 2 && S->pads[i].turn == TURN_END && ps->at - abs0 < 19) ps->at += 16;
     } else {
-        if (ps->queued == 1) { ps->queued = 0; return; }
+        if (ps->queued == 1 && launch != 2) { ps->queued = 0; return; }
         if (!p->running) { start_clock(p); ps->at = 0; }
         else if (nothing_running(p)) { rephase(p); ps->at = abs_step(p); }
-        else ps->at = launch_point(p, i);
+        else ps->at = launch == 2 ? abs0 : launch_point(p, i, 0);
         ps->queued = 1;
     }
+}
+void md_player_pad(MdPlayer *p, int i) { pad_press(p, i, p->s->launch); }
+void md_player_pad_now(MdPlayer *p, int i) { pad_press(p, i, 2); }
+
+/* "Stop all pads" (js/13-dice.js): the ones playing stop at the next bar line; ones waiting to start still start */
+void md_player_stop_pads(MdPlayer *p)
+{
+    int i, at = (p->bar + 1) * 16;
+    if (!p->running) return;
+    for (i = 0; i < NPAD; i++) if (p->pads[i].playing) { p->pads[i].queued = 2; p->pads[i].at = at; }
+}
+
+void md_player_swap_pads(MdPlayer *p, int a, int b)
+{
+    PadState t;
+    if (a < 0 || b < 0 || a >= NPAD || b >= NPAD || a == b) return;
+    t = p->pads[a]; p->pads[a] = p->pads[b]; p->pads[b] = t;
+}
+
+/* launchClip(c, null, true) and stopClip(): "Play alone" on the shelf */
+void md_player_listen(MdPlayer *p, int c)
+{
+    const MdSong *S = p->s;
+    int others;
+    if (c < 0 || c >= S->nglobal) { p->live = -1; return; }
+    if (!p->running) start_clock(p);
+    if (p->sp_on) { p->sp_on = 0; p->sp_idx = -1; }   /* stopSong */
+    p->live = -1;
+    others = !nothing_running(p);
+    if (!others) rephase(p);
+    p->live_begin = others ? launch_point(p, -1, 1) : abs_step(p);
+    p->live_start = p->live_begin;
+    p->live = c;
 }
 
 void md_player_skip(MdPlayer *p, int bars)
@@ -1326,7 +1404,7 @@ void md_player_skip(MdPlayer *p, int bars)
 void md_player_stop(MdPlayer *p)
 {
     int i;
-    p->sp_on = 0; p->sp_idx = -1;
+    p->sp_on = 0; p->sp_idx = -1; p->live = -1;
     for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
     p->running = 0;
 }
@@ -1336,7 +1414,7 @@ MdPlayer *md_player_new(MdEngine *e, const MdSong *s, uint32_t seed)
     MdPlayer *p = (MdPlayer *)calloc(1, sizeof(MdPlayer));
     int i, most = 0;
     if (!p) return NULL;
-    p->e = e; p->s = s; p->rng = seed ? seed : 1;
+    p->e = e; p->s = s; p->rng = seed ? seed : 1; p->live = -1;
     for (i = 0; i < 8; i++) prand(p);
     /* room for the longest list: the whole song line, or the longest section, with intro and ending */
     for (i = 0; i < s->norder; i++) { int si = sec_index(s, s->order[i]); if (si >= 0) p->cap += s->sec[si].nbars; }
@@ -1363,7 +1441,7 @@ void md_player_state(const MdPlayer *p, MdPlayerState *o)
     int i;
     memset(o, 0, sizeof *o);
     o->running = p->running; o->song_on = p->sp_on; o->step = abs_step(p);
-    o->item = p->sp_idx; o->items = p->nlist;
+    o->item = p->sp_idx; o->items = p->nlist; o->listening = p->live;
     for (i = 0; i < NPAD; i++) {
         if (p->pads[i].playing) o->pads_playing |= 1u << i;
         if (p->pads[i].queued) o->pads_queued |= 1u << i;
@@ -1384,3 +1462,65 @@ void md_song_info(const MdSong *s, MdSongInfo *o)
         if (s->dr_end) o->song_bars += s->parts[P_E].n;
     }
 }
+
+/* ---- what the handheld shows and changes ---- */
+int md_song_pad(const MdSong *s, int i, MdPadInfo *o)
+{
+    const PadDef *d;
+    memset(o, 0, sizeof *o);
+    o->catch_index = -1; o->lane = -1;
+    md_pad_fx_default(&o->fx);
+    if (i < 0 || i >= NPAD) return 0;
+    d = &s->pads[i];
+    o->catch_index = d->clip; o->lane = d->lane; o->turn = d->turn;
+    o->has_fx = d->has_fx;
+    if (d->has_fx) o->fx = d->fx;
+    return d->clip >= 0;
+}
+
+int md_song_catches(const MdSong *s) { return s->nglobal; }
+
+int md_song_catch(const MdSong *s, int i, MdCatchInfo *o)
+{
+    const Clip *c;
+    int k;
+    memset(o, 0, sizeof *o);
+    if (i < 0 || i >= s->nglobal) return 0;
+    c = &s->clips[i];
+    o->id = c->id; o->name = c->name;
+    o->bars = c->bars; o->key = c->key; o->stars = c->stars; o->loop_len = c->len;
+    o->made = c->made;
+    for (k = 0; k < NLANE; k++) if (c->has[k]) o->layers |= 1u << k;
+    o->keep = c->keep;
+    return 1;
+}
+
+void md_song_set_stars(MdSong *s, int i, int stars)
+{
+    if (i < 0 || i >= s->nglobal) return;
+    if (stars < 0) stars = 0;
+    if (stars > 5) stars = 5;
+    if (s->clips[i].stars == stars) return;
+    s->clips[i].stars = stars; s->clips[i].stars_set = 1;
+    s->changes++;
+}
+
+void md_song_set_pad_fx(MdSong *s, int i, const MdPadFx *fx)
+{
+    if (i < 0 || i >= NPAD || !fx) return;
+    s->pads[i].fx = *fx; s->pads[i].has_fx = 1; s->pad_fx_set[i] = 1;
+    s->changes++;
+}
+
+/* padMoveTo: the pads at a and b change places, settings and all */
+void md_song_swap_pads(MdSong *s, int a, int b)
+{
+    PadDef t; int x;
+    if (a < 0 || b < 0 || a >= NPAD || b >= NPAD || a == b) return;
+    t = s->pads[a]; s->pads[a] = s->pads[b]; s->pads[b] = t;
+    x = s->pad_src[a]; s->pad_src[a] = s->pad_src[b]; s->pad_src[b] = x;
+    x = s->pad_fx_set[a]; s->pad_fx_set[a] = s->pad_fx_set[b]; s->pad_fx_set[b] = x;
+    s->changes++;
+}
+
+unsigned md_song_changes(const MdSong *s) { return s->changes; }

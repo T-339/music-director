@@ -2,14 +2,15 @@
 #   make            build the tools for this computer (build/md_render, build/md_play)
 #   make rg280v CROSS=<toolchain prefix>   cross-compile md_render and md_play for the RG280V (to time it there)
 #   make test       render the test scores and compare them with the web version's renders
+#   make test-api   check the song calls the handheld's screens use (md_song_test, on the demo backup)
 #   make test-song  play a backup's song, sections and pads both ways and compare them (BACKUP=file.json, optional)
 CORE    = core/md_engine.c core/md_inst.c core/md_song.c core/md_json.c
 HDRS    = core/md_core.h core/md_internal.h core/md_song.h core/md_json.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Icore
 LDLIBS  = -lm
 
-.PHONY: all rg280v test test-song clean
-all: build/md_render build/md_play
+.PHONY: all rg280v test test-api test-song clean
+all: build/md_render build/md_play build/md_song_test
 
 build/md_render: tools/md_render.c $(CORE) $(HDRS)
 	@mkdir -p build
@@ -19,6 +20,10 @@ build/md_play: tools/md_play.c $(CORE) $(HDRS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ tools/md_play.c $(CORE) $(LDLIBS)
 
+build/md_song_test: tools/md_song_test.c $(CORE) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ tools/md_song_test.c $(CORE) $(LDLIBS)
+
 rg280v: build/md_render.mips build/md_play.mips
 build/%.mips: tools/%.c $(CORE) $(HDRS)
 	@mkdir -p build
@@ -26,6 +31,10 @@ build/%.mips: tools/%.c $(CORE) $(HDRS)
 
 test: build/md_render
 	python3 tools/compare.py
+
+test-api: build/md_song_test build/md_play
+	@test -f build/song/demo-backup.json || node tools/web_song.js demo build/song/demo-backup.json
+	build/md_song_test build/song/demo-backup.json
 
 test-song: build/md_play
 	python3 tools/song_compare.py $(BACKUP)
