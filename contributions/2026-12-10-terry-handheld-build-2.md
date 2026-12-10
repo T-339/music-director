@@ -82,7 +82,10 @@ threads still waiting. So the app could never end by itself. Build 2.4 on the ha
 the screen (renderer, window, video), then end at once with _exit; the system closes the sound device.
 - [x] The RG280V build in the emulator: recorded, saved, ended "quit: closed (the system closes the sound)"
 - [x] PC: the long way still ends "quit: closed"
-- [ ] On the RG280V (Terry): quits close straight away, after a long session too
+- [x] On the RG280V (Terry): after 10 minutes (pads, then the song), it closed straight away, "quit: closed (the
+  system closes the sound)", 0 gaps
+- Seen in that log: playing the song filled all 64 voices and cut 1741 notes short over about two minutes (the sound's
+  own work peaked at 81% of a buffer). To look at next if it's audible.
 
 ## Open questions
 - Does the handheld allow real-time priority for the sound? The log's "sound thread:" line will say.
