@@ -1,5 +1,6 @@
 // phone_load_check.js: load a backup into the phone web app the way a person does (Song tab, "Load a backup
-// file…", then "Replace everything" twice) in headless Chromium, and check the app took in its pads and catches.
+// file…", then "Replace everything" twice) in headless Chromium, and check the app took in its pads, catches and
+// sections, and that each section plays.
 //   node tools/phone_load_check.js <web app folder> backup.json
 // Prints what the app shows, and exits 1 if its pads or stars don't match the file.
 const { chromium } = require('playwright');
@@ -31,7 +32,16 @@ const server = http.createServer((q, r) => {
   const got = await p.evaluate(() => ({
     pads: PADS.map((x) => ({ clipId: x.clipId || null, fx: x.fx || null, name: x.clipId && clipById(x.clipId) ? clipById(x.clipId).name : null })),
     clips: clips.map((c) => ({ id: c.id, stars: c.stars || 0, saved: !!c.saved })),
+    song: JSON.stringify(SONG),
   }));
+  // each section: chosen and drawn on the Song tab, then played for a moment
+  const played = [];
+  for (const s of Object.keys(JSON.parse(got.song).sections).sort()) {
+    const r = await p.evaluate((s) => { SONG.cur = s; drawSong(); playList(songList().filter((x) => x.sec === s), false, 'section'); return { on: SP.on, n: SP.list.length }; }, s);
+    await p.waitForTimeout(700);
+    played.push(s + (r.on ? ' plays (' + r.n + ' bars)' : ' did not play'));
+    if (!r.on) errs.push('section ' + s + ' did not play');
+  }
   server.close(); await b.close();
 
   const fp = JSON.parse(bk.data['music-director-pads'] || '[]'), fc = JSON.parse(bk.data['music-director-clips'] || '[]');
@@ -46,6 +56,14 @@ const server = http.createServer((q, r) => {
   const stars = got.clips.filter((c, i) => !fc[i] || c.id !== fc[i].id || c.stars !== (fc[i].stars || 0));
   if (stars.length) bad++;
   console.log((stars.length ? 'FAIL  ' : 'ok    ') + got.clips.length + ' catches, stars as in the file (' + got.clips.filter((c) => c.stars).map((c) => c.stars).join(' ') + ')');
+  const fs2 = bk.data['music-director-song2'];
+  if (fs2) {
+    const want = JSON.parse(fs2), have = JSON.parse(got.song);
+    const okSong = JSON.stringify(have.sections) === JSON.stringify(want.sections) && JSON.stringify(have.order) === JSON.stringify(want.order);
+    if (!okSong) bad++;
+    console.log((okSong ? 'ok    ' : 'FAIL  ') + 'sections ' + Object.keys(have.sections).sort().map((k) => k + ' ' + have.sections[k].bars.length + ' bars').join(', ') + ', song line ' + have.order.join('') + (got.song === fs2 ? ' (exactly as in the file)' : ''));
+    console.log('      ' + played.join(', '));
+  }
   console.log((errs.length ? 'note  ' : 'ok    ') + 'page errors: ' + (errs.length ? errs.join(' | ') : 'none'));
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); server.close(); process.exit(2); });

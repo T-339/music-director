@@ -1,8 +1,9 @@
-/* screens.h: the screens of MD Build 1, drawn with ui_draw. Pads, Catches, Song and Settings play your song;
+/* screens.h: the screens of MD Build 2, drawn with ui_draw. Pads, Catches, Song and Settings play your song;
  * Band, Compose, Drums and Media are still the mock-up (handheld/mockup/index.html) and play nothing yet. */
 #ifndef SCREENS_H
 #define SCREENS_H
 
+#include <stddef.h>
 #include "ui_draw.h"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_COUNT };
@@ -35,6 +36,9 @@ extern int scr_ver;     /* goes up whenever anything on the screens changes beca
 
 /* t is seconds on the app's clock. Call scr_poll once a frame before drawing: it reads the player's state. */
 void scr_poll(double t);
+/* recording into a section: finish it (msg says what happened; NULL for none), and what the top bar shows of it */
+int scr_rec_finish(char *msg, size_t n);
+long scr_top_key(void);
 int scr_is_mockup(int s);                                            /* Band, Compose, Drums, Media: not playing yet */
 void scr_release(int s, int b, double t);                             /* a button let go of (for the button test) */
 int scr_buttons_test(void);                                          /* the button test is open: every button goes to scr_press */

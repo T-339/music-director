@@ -1,4 +1,4 @@
-/* main.c: Music Director handheld, Build 1 (MD Build 1 on the RG280V).
+/* main.c: Music Director handheld, Build 2 (MD Build 2 on the RG280V).
  *
  * Your song from the phone (the newest backup .json in the home folder) on the handheld: Pads, Catches and Song play
  * it with md-core; moving pads, pad sound settings and stars are saved back as a backup the phone can load
@@ -16,6 +16,8 @@
 
 #define _GNU_SOURCE
 #include <SDL.h>
+#include <pthread.h>
+#include <sched.h>
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>
@@ -35,7 +37,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "1"
+#define BUILD "2"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -118,6 +120,7 @@ int app_save(char *msg, size_t n)
     FILE *f;
     unsigned ch;
     if (!app.song || !g_text) { snprintf(msg, n, "No song to save"); return 1; }
+    scr_rec_finish(NULL, 0);   /* a recording going on is kept first */
     ch = md_song_changes(app.song);
     if (!ch) { snprintf(msg, n, "Nothing new to save"); return 0; }
     text = md_song_save(app.song, g_text, g_text_len, now_s() - g_text_t, &len, err, sizeof err);
@@ -152,6 +155,8 @@ typedef struct {
     int freq, frames;
     float buf[2 * 512];
     volatile double win_busy, win_audio, win_peak, load_avg;
+    volatile double win_cpu, win_cpu_peak;   /* the sound's own work (its thread's CPU time), apart from waiting for the chip */
+    volatile int prio_tried; char prio_msg[120];
     volatile int gaps, callbacks;
     volatile double heard_t, heard_wall;   /* the engine time heard at a moment (now_s) */
     Uint64 last;
@@ -163,8 +168,19 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
 {
     Live *a = (Live *)ud;
     Uint64 t0 = SDL_GetPerformanceCounter();
+    double c0 = cpu_s();
     Sint16 *out = (Sint16 *)stream;
     int frames = len / 4, done = 0, i;
+    if (!a->prio_tried) {   /* the sound goes first: real-time if the system lets us, else a high ordinary priority */
+        struct sched_param sp;
+        int r;
+        a->prio_tried = 1;
+        memset(&sp, 0, sizeof sp);
+        sp.sched_priority = 20;
+        if ((r = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp)) == 0) snprintf(a->prio_msg, sizeof a->prio_msg, "real-time (first in line, priority 20)");
+        else if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -10) == 0) snprintf(a->prio_msg, sizeof a->prio_msg, "niceness -10 (real-time refused: %s)", strerror(r));
+        else snprintf(a->prio_msg, sizeof a->prio_msg, "normal (real-time refused: %s; niceness -10 refused: %s)", strerror(r), strerror(errno));
+    }
     if (a->last && a->callbacks > a->freq / frames) {
         double gap = (double)(t0 - a->last) / g_pf;
         if (gap > 1.8 * frames / a->freq) a->gaps++;
@@ -184,8 +200,11 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
     }
     {
         double busy = (double)(SDL_GetPerformanceCounter() - t0) / g_pf, load = busy * a->freq / frames;
+        double cpu = cpu_s() - c0, cl = cpu * a->freq / frames;
         a->win_busy += busy; a->win_audio += (double)frames / a->freq;
         if (load > a->win_peak) a->win_peak = load;
+        a->win_cpu += cpu;
+        if (cl > a->win_cpu_peak) a->win_cpu_peak = cl;
         a->load_avg = a->load_avg * 0.9 + load * 0.1;
         a->callbacks++;
     }
@@ -289,7 +308,7 @@ static struct {
     int pick, pick_sel; double pick_t0;
     int held[4];                   /* the D-pad's directions held down */
     int load_shown; double load_t;
-    int quit, nice;
+    int quit, nice, prio_logged;
 } A;
 
 /* ------------------------------------------------------------------ SDL and the layers */
@@ -318,7 +337,7 @@ static struct { double t0, c0, draw, up; int frames; int gaps0; long rows; } M;
 static void measure_start(void)
 {
     M.t0 = now_s(); M.c0 = cpu_s(); M.draw = M.up = 0; M.frames = 0; M.rows = 0;
-    if (g_dev) { SDL_LockAudioDevice(g_dev); g_live.win_busy = g_live.win_audio = g_live.win_peak = 0; SDL_UnlockAudioDevice(g_dev); }
+    if (g_dev) { SDL_LockAudioDevice(g_dev); g_live.win_busy = g_live.win_audio = g_live.win_peak = g_live.win_cpu = g_live.win_cpu_peak = 0; SDL_UnlockAudioDevice(g_dev); }
     M.gaps0 = g_live.gaps;
 }
 
@@ -534,9 +553,10 @@ static int frame(double t)
 {
     int load = A.load_shown, ox, oy, sliding = slide_off(t, &ox, &oy), changed = 0, i;
     double c0, c1;
-    long k = load * 7L + A.cur * 1009L;
+    long k;
     UiCanvas c;
     scr_poll(t);
+    k = load * 7L + A.cur * 1009L + scr_top_key() * 100003L;
     if (k != g_ktop) {
         c0 = cpu_s();
         ui_canvas(&c, g_btop[g_itop ^ 1], W, H, W);
@@ -783,11 +803,21 @@ int main(int argc, char **argv)
         if (test_secs && t > atof(test_secs)) A.quit = 1;
         if (t - A.load_t > 0.25) { A.load_shown = (int)(100 * g_live.load_avg + 0.5); A.load_t = t; }
         if (t - last_log >= 30) {
-            double wall = now_s() - M.t0, busy = 0, aud = 0, pk = 0;
-            if (g_dev) { SDL_LockAudioDevice(g_dev); busy = g_live.win_busy; aud = g_live.win_audio; pk = g_live.win_peak; SDL_UnlockAudioDevice(g_dev); }
-            app_log("%.0f s: %.1f frames a second, drawing thread %.1f%% of the chip (drawing %.1f%%, sending %.1f%%), %.0f rows a frame; sound %.1f%% (worst %.0f%%), gaps %d; screen %s",
+            double wall = now_s() - M.t0, busy = 0, aud = 0, pk = 0, cpu = 0, cpk = 0;
+            MdStats vs;
+            memset(&vs, 0, sizeof vs);
+            if (g_dev) {
+                SDL_LockAudioDevice(g_dev);
+                busy = g_live.win_busy; aud = g_live.win_audio; pk = g_live.win_peak; cpu = g_live.win_cpu; cpk = g_live.win_cpu_peak;
+                if (g_live.e) md_stats(g_live.e, &vs);
+                SDL_UnlockAudioDevice(g_dev);
+            }
+            if (g_live.prio_msg[0] && !A.prio_logged) { app_log("sound thread: %s", g_live.prio_msg); A.prio_logged = 1; }
+            app_log("%.0f s: %.1f frames a second, drawing thread %.1f%% of the chip (drawing %.1f%%, sending %.1f%%), %.0f rows a frame; "
+                    "sound %.1f%% (worst %.0f%%; its own work %.1f%%, worst %.0f%%; voices at most %d, %u notes cut short so far), gaps %d; screen %s",
                     t, M.frames / wall, 100 * (cpu_s() - M.c0) / wall, 100 * M.draw / wall, 100 * M.up / wall, M.frames ? (double)M.rows / M.frames : 0,
-                    aud > 0 ? 100 * busy / aud : 0, 100 * pk, g_live.gaps - M.gaps0, scr_title(A.cur));
+                    aud > 0 ? 100 * busy / aud : 0, 100 * pk, aud > 0 ? 100 * cpu / aud : 0, 100 * cpk, vs.voices_peak, vs.voices_stolen,
+                    g_live.gaps - M.gaps0, scr_title(A.cur));
             measure_start();
             last_log = t;
         }

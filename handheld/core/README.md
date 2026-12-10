@@ -16,7 +16,7 @@ Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 | `md_internal.h` | The engine's inner parts (voices, filters, reverb), shared by the two `.c` files |
 | `md_engine.c` | The building blocks: Web Audio-style parameter ramps, oscillators, filters, plucked strings, the mix and effects |
 | `md_inst.c` | The instruments, drums, pads, bass and guitar chords, each one a port of its JavaScript recipe |
-| `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement. Also what the handheld's screens use: pad and catch details, moving pads, pad sound settings, stars, play now, stop all pads, a catch played alone, and saving those changes back as a backup the phone loads (`md_song_save`) |
+| `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement. Also what the handheld's screens use: pad and catch details, moving pads, pad sound settings, stars, play now, stop all pads, a catch played alone, and saving those changes back as a backup the phone loads (`md_song_save`). Recording pads into a section (`md_player_record`, `md_player_record_stop`, or the three steps `md_player_record_take`, `md_song_take_prepare` and `md_song_take_commit` so the sound isn't held up), saved into the backup's song as the web app writes it |
 | `md_json.h`, `md_json.c` | A small JSON reader for the backup file, and a writer that gives what `JSON.stringify` would |
 
 The tools that test it are in `handheld/tools/`:

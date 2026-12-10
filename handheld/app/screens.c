@@ -52,7 +52,7 @@ static const char *PARTS[3] = { "Bass", "Lead", "Drums" };
 static const struct { const char *n, *len; } TRACKS[5] = { { "Sunday tape", "3:41" }, { "Harbour lights", "4:12" }, { "Ghost signal", "2:58" }, { "Low tide", "5:05" }, { "Video: Rooftop jam", "1:47" } };
 
 static struct {
-    int sel, pop, popsel;        /* pop: 0 none, 1 pad settings, 2 a catch, 3 the button test */
+    int sel, pop, popsel;        /* pop: 0 none, 1 pad settings, 2 a catch, 3 the button test, 4 record into a section */
     int move, move_from;         /* moving a pad (Terry, 10 December): picked up from move_from, now over sel */
     char toast[160]; double toast_t;
     struct { int on, row, style, key, tempo, feel, catch_len, lay_on[L_COUNT], lvl[L_COUNT]; } band;
@@ -80,6 +80,7 @@ void scr_close_popup(void)   /* also puts back a pad being moved */
 int scr_is_mockup(int s) { return s == S_BAND || s == S_COMPOSE || s == S_DRUMS || s == S_MEDIA; }
 
 static void real_init(void);
+static MdSongInfo g_inf;
 void scr_init(void)
 {
     int i;
@@ -101,14 +102,57 @@ void scr_init(void)
     scr_ver++;
 }
 
+/* stopRecording: the take's bars go into the section. Returns the bars added (0: no pad played, -1: out of memory). */
+int scr_rec_finish(char *msg, size_t n)
+{
+    int r;
+    char sec;
+    MdPlayerState ps;
+    MdTake *k;
+    if (!app.player || !app.song) return 0;
+    app_lock();
+    md_player_state(app.player, &ps);
+    if (!ps.recording) { app_unlock(); return 0; }
+    sec = ps.rec_section;
+    k = md_player_record_take(app.player);   /* quick: the sound waits only for this and the swap below */
+    app_unlock();
+    r = 0;
+    if (k) {
+        r = md_take_bars(k);
+        if (md_song_take_prepare(app.song, k)) r = -1;   /* the slow part, while the sound goes on */
+        app_lock();
+        if (r > 0 && md_song_take_commit(app.song, app.player, k)) r = -1;
+        md_song_info(app.song, &g_inf);
+        md_player_state(app.player, &S.ps);
+        app_unlock();
+        md_take_free(k);
+    }
+    if (msg && n) {
+        if (r > 0) snprintf(msg, n, "Added %d bar%s to section %c", r, r == 1 ? "" : "s", sec);
+        else if (r == 0) snprintf(msg, n, "Nothing recorded: no pads played");
+        else snprintf(msg, n, "Couldn't keep the recording (out of memory)");
+    }
+    app_log("record: %s %c: %d bars", r >= 0 ? "stopped" : "failed", sec, r);
+    if (r > 0) { int i; for (i = 0; g_inf.order[i]; i++) if (g_inf.order[i] == sec) { S.song.sel = i; break; } }
+    scr_ver++;
+    return r;
+}
+
 void scr_poll(double t)
 {
-    (void)t;
     S.have = 0;
     if (!app.player) return;
     app_lock(); md_player_state(app.player, &S.ps); S.heard = app_heard_step(&S.ps); app_unlock();
     S.have = 1;
+    if (S.ps.recording == 3) {   /* finished by itself (its loops, or the song started): keep it */
+        char m[96];
+        scr_rec_finish(m, sizeof m);
+        scr_toast(m, t);
+    }
 }
+
+/* what the top bar shows that changes (recording) */
+long scr_top_key(void) { return S.have && S.ps.recording ? S.ps.recording * 7919L + S.ps.rec_bars * 31L + S.ps.rec_section : 0; }
 
 /* the mock-up's drum machine changes part each bar (of its own made-up clock) */
 static void on_bar(int bar)
@@ -242,7 +286,17 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
     xr = 316 - mw - 3 - ui_text_right(c, 316 - mw - 3, 2, th.hint, C_INK, pct) - 8;
     ui_round(c, 4, 1, w, h - 2, 2, C_YEL);
     ui_text(c, 7, 2, th.hint, C_BLACK, TNAME[cur]);
-    if (scr_is_mockup(cur)) { if (4 + w + 8 + ui_text_w(th.hint, "mock-up: plays nothing yet") <= xr) ui_text(c, 4 + w + 8, 2, th.hint, 0xFFC58CFFu, "mock-up: plays nothing yet"); }
+    if (S.have && S.ps.recording) {
+        char r[64];
+        int rw;
+        if (S.ps.recording == 1) snprintf(r, sizeof r, UI_DOT " REC %c " UI_MID " play a pad", S.ps.rec_section);
+        else if (S.ps.rec_limit) snprintf(r, sizeof r, UI_DOT " REC %c " UI_MID " bar %d of %d", S.ps.rec_section, S.ps.rec_bars, S.ps.rec_limit);
+        else snprintf(r, sizeof r, UI_DOT " REC %c " UI_MID " %d bar%s", S.ps.rec_section, S.ps.rec_bars, S.ps.rec_bars == 1 ? "" : "s");
+        rw = ui_text_w(th.hint, r) + 8;
+        if (4 + w + 6 + rw > xr) rw = xr - 4 - w - 6;
+        ui_round(c, 4 + w + 6, 1, rw, h - 2, 2, C_RED);
+        ui_text_fit(c, 4 + w + 10, 2, rw - 8, th.hint, C_BLACK, r);
+    } else if (scr_is_mockup(cur)) { if (4 + w + 8 + ui_text_w(th.hint, "mock-up: plays nothing yet") <= xr) ui_text(c, 4 + w + 8, 2, th.hint, 0xFFC58CFFu, "mock-up: plays nothing yet"); }
     else if (4 + w + 8 + ui_text_w(th.hint, "Hold L1: screens") <= xr) ui_text_em(c, 4 + w + 8, 2, th.hint, C_DIM, C_YEL, "Hold " UI_EM "L1" UI_EN ": screens");
 }
 
@@ -500,7 +554,6 @@ static const char *LAYN[8] = { "Drums", "Bass", "Pad", "Arp", "Guitar", "Lead", 
 static int g_nc;               /* catches on the shelf */
 static int *g_ord;             /* the shelf's catches as shown: starred first */
 static char (*g_name)[48];     /* each catch's name in the letters the fonts have */
-static MdSongInfo g_inf;
 
 /* a name from the phone in the fonts' letters (ASCII and a few symbols) */
 static void plain(const char *in, char *out, size_t n)
@@ -624,8 +677,8 @@ static void draw_pads(UiCanvas *c)
                 snprintf(st2, sizeof st2, "%s in %d", playing ? "stops" : "starts", left < 1 ? 1 : left);
             } else bars_text(ci.loop_len, st2, sizeof st2);
             ui_text_fit(c, x + 6, y + H - ui_lh(th.hint) - 2, W - 9, th.hint, queued ? C_YEL : C_DIM, st2);
-            if (playing && hs >= S.ps.pad_start[src] && ci.loop_len > 0)
-                ui_fill(c, x, y + H - 3, (int)(W * fmod(hs - S.ps.pad_start[src], ci.loop_len) / ci.loop_len), 3, col);
+            if (playing && hs >= S.ps.pad_start[src] && ci.loop_len > 0)   /* (inside the yellow frame when chosen) */
+                ui_fill(c, x + 2 * sel, y + H - 3 - 2 * sel, (int)((W - 4 * sel) * fmod(hs - S.ps.pad_start[src], ci.loop_len) / ci.loop_len), 3, col);
         }
         if (sel) ui_frame(c, x, y, W, H, lifted ? 3 : 2, C_YEL);
     }
@@ -638,7 +691,9 @@ static void draw_pads(UiCanvas *c)
         char where[48];
         if (running) snprintf(where, sizeof where, "bar %d.%d " UI_MID " %.0f bpm", (int)floor(hs / 16) + 1, (int)floor(hs / 4) % 4 + 1, app.bpm);
         else snprintf(where, sizeof where, "%.0f bpm", app.bpm);
-        snprintf(hb, sizeof hb, UI_EM "A" UI_EN " start/stop|" UI_EM "Y" UI_EN " now|" UI_EM "X" UI_EN " settings|" UI_EM "R2" UI_EN " move|" UI_EM "Start" UI_EN " stop all|%s", where);
+        if (S.pop == 4) snprintf(hb, sizeof hb, UI_EM "A" UI_EN " record|" UI_EM UI_ARL UI_ARR UI_EN " length|" UI_EM "B" UI_EN " close");
+        else if (S.have && S.ps.recording) snprintf(hb, sizeof hb, UI_EM "L2" UI_EN " stop recording|" UI_EM "A" UI_EN " start/stop|" UI_EM "Y" UI_EN " now|" UI_EM "Start" UI_EN " stop all|%s", where);
+        else snprintf(hb, sizeof hb, UI_EM "A" UI_EN " start/stop|" UI_EM "Y" UI_EN " now|" UI_EM "X" UI_EN " settings|" UI_EM "L2" UI_EN " record|" UI_EM "R2" UI_EN " move|" UI_EM "Start" UI_EN " stop all|%s", where);
     }
     hints(c, bh, hb);
 }
@@ -853,6 +908,70 @@ static void draw_settings(UiCanvas *c, double t)
 
 /* ---- buttons on your song's screens ---- */
 
+/* the Record popup (pop 4): the sections there are, a new one, and how long a recording takes */
+static int rec_rows(char *names)   /* the sections to offer, in order, then 0 for a new one */
+{
+    int n = (int)strlen(g_inf.sections), k;
+    for (k = 0; k < n; k++) names[k] = g_inf.sections[k];
+    if (n < 8) { char nw; for (nw = 'A'; nw <= 'H' && strchr(g_inf.sections, nw); nw++) {} names[n++] = nw; }
+    names[n] = 0;
+    return n;
+}
+static const char *rec_len_text(int loops, char *b, size_t n)
+{
+    if (!loops) snprintf(b, n, "until I stop");
+    else snprintf(b, n, "%d loop%s", loops, loops == 1 ? "" : "s");
+    return b;
+}
+static void draw_rec_pop(UiCanvas *c)
+{
+    Row r[10];
+    char names[10], sub[9][40], len[24];
+    int n = rec_rows(names), k, bh = body_h(), w = g_size ? 300 : 260, h;
+    static char lab[9][24];
+    for (k = 0; k < n; k++) {
+        int old = strchr(g_inf.sections, names[k]) != NULL, b = 0, j;
+        for (j = 0; g_inf.sections[j]; j++) if (g_inf.sections[j] == names[k]) b = g_inf.section_bars[j];
+        snprintf(lab[k], sizeof lab[k], old ? "Section %c" : "New section %c", names[k]);
+        if (old) snprintf(sub[k], sizeof sub[k], "%d bars%s", b, strchr(g_inf.order, names[k]) ? "" : ", not in the song");
+        else snprintf(sub[k], sizeof sub[k], "joins the song");
+        r[k] = row(lab[k], NULL); r[k].sub = sub[k];
+    }
+    r[n] = row("Length", rec_len_text(g_inf.rec_loops, len, sizeof len));
+    h = scr_box_title_h() + (n + 1) * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Record into");
+    scr_rows(c, r, n + 1, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
+}
+static void press_rec_pop(int b, double t)
+{
+    char names[10], m[96];
+    int n = rec_rows(names);
+    static const int lens[4] = { 1, 2, 4, 0 };
+    if (b == B_UP) S.popsel = (S.popsel + n) % (n + 1);
+    else if (b == B_DOWN) S.popsel = (S.popsel + 1) % (n + 1);
+    else if (b == B_B || b == B_L2) S.pop = 0;
+    else if ((b == B_LEFT || b == B_RIGHT || b == B_A) && S.popsel == n) {   /* 1, 2, 4 loops or until I stop, as on the phone */
+        int k, cur = 3;
+        for (k = 0; k < 4; k++) if (lens[k] == g_inf.rec_loops) cur = k;
+        cur = (cur + (b == B_LEFT ? 3 : 1)) % 4;
+        app_lock(); md_song_set_rec_loops(app.song, lens[cur]); md_song_info(app.song, &g_inf); app_unlock();
+    } else if (b == B_A && S.popsel < n) {
+        char sec = names[S.popsel];
+        int r;
+        if (!app.player) { scr_toast("No sound", t); return; }
+        app_lock();
+        r = md_player_record(app.player, sec);
+        md_player_state(app.player, &S.ps);
+        app_unlock();
+        S.pop = 0;
+        if (r) { scr_toast("Couldn't start recording", t); return; }
+        snprintf(m, sizeof m, "Recording %c from the first pad", sec);
+        scr_toast(m, t);
+        app_log("record: into %c, %d loops", sec, g_inf.rec_loops);
+    }
+}
+
 static void put_fx(int pad, const MdPadFx *fx) { app_lock(); md_song_set_pad_fx(app.song, pad, fx); app_unlock(); }
 
 static void press_pads(int b, double t)
@@ -885,6 +1004,7 @@ static void press_pads(int b, double t)
         else if (b == B_B) S.pop = 0;
         return;
     }
+    if (S.pop == 4) { press_rec_pop(b, t); return; }
     if (S.move) {   /* moving a pad: the D-pad moves it, A (or R2) puts it down, swapping with the pad there */
         if (b == B_A || b == B_R2) {
             int from = S.move_from, to = S.sel;
@@ -915,7 +1035,15 @@ static void press_pads(int b, double t)
         app_unlock();
     }
     else if (b == B_X) { if (has) { S.pop = 1; S.popsel = 0; } else scr_toast("Nothing on this pad yet", t); }
-    else if (b == B_L2) scr_toast("Recording sections comes in a later build", t);
+    else if (b == B_L2) {
+        if (S.have && S.ps.recording) { char m2[96]; scr_rec_finish(m2, sizeof m2); scr_toast(m2, t); }
+        else {   /* choose the section: the one chosen last (SONG.cur) to start with */
+            char names[10];
+            int n = rec_rows(names), k;
+            S.pop = 4; S.popsel = 0;
+            for (k = 0; k < n; k++) if (names[k] == g_inf.cur) S.popsel = k;
+        }
+    }
     else if (b == B_START && app.player) {
         int song = S.have && S.ps.song_on;
         app_lock();
@@ -1084,6 +1212,7 @@ void scr_draw_popups(UiCanvas *c, int s, double t)
 {
     int bh = body_h();
     if (s == S_CATCHES && S.pop == 2) draw_catch_pop(c);
+    if (s == S_PADS && S.pop == 4) draw_rec_pop(c);
     if (scr_toast_on(t)) {
         int w = ui_text_w(th.body, S.toast) + 12, h = ui_lh(th.body) + 4;
         if (w > 312) w = 312;

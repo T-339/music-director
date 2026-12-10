@@ -46,6 +46,10 @@ void md_json_float_text(float f, char out[32]);       /* a float setting as the 
 /* Changing a tree: a new item (with a name, for an object; link it in yourself), and a string's text. */
 MdJson *md_json_new(MdJsonType t, const char *key);
 int md_json_set_str(MdJson *j, const char *s, size_t len);
+/* A deep copy of j (numbers keep their own text), named key (or unnamed with NULL). NULL if out of memory. */
+MdJson *md_json_copy(const MdJson *j, const char *key);
+/* Add c at the end of an array or object. */
+void md_json_append(MdJson *parent, MdJson *c);
 
 #ifdef __cplusplus
 }

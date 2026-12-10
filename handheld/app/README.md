@@ -1,8 +1,9 @@
-# MD Build 1: your song on the RG280V
+# MD Build 2: your song on the RG280V, and recording sections
 
-The first build of the handheld app itself. It plays your song from the phone with md-core:
+The handheld app itself. It plays your song from the phone with md-core:
 
-- **Pads** play your 16 pads, coming in on the loop as on the phone. You can move pads and change each pad's sound.
+- **Pads** play your 16 pads, coming in on the loop as on the phone. You can move pads and change each pad's sound,
+  and **record what you play into a section of the song** (new in Build 2), as the phone's Record button does.
 - **Catches** shows your shelf, starred first, with stars you can change. You can play a catch on its own.
 - **Song** plays the song from the top or from any block, or loops a section.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
@@ -19,7 +20,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 1** in the menu and start it. The screen tests can stay or go.
+3. Unplug it, then find **MD Build 2** in the menu and start it. It replaces MD Build 1 (the same file name).
 
 ## Buttons
 
@@ -34,6 +35,7 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | X | its sound settings (below) |
 | | R2 | pick it up to move it. The D-pad moves it, A puts it down (it swaps with the pad there), B puts it back |
 | | Start | stop all pads at the next bar (or stop the song if it's playing) |
+| | L2 | record into a section (below); while recording, L2 stops |
 | Pad settings | Up/Down, Left/Right | the phone's pad sheet: volume, bass, middle, treble, tone, reverb, echo and pan, in the phone's steps. Changes are heard from the pad's next notes |
 | | A on "Move this pad" | move it, as with R2 |
 | | A on "Put the sound back to normal" | all eight settings back to the start |
@@ -50,6 +52,25 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
 
+## Recording a section
+
+As on the phone: press **L2** on Pads, pick a section and press **A**.
+
+- The list has the sections you have (with their bars) and a **new section** (the next letter). The one chosen
+  last is picked to start with. **Length** (Left/Right) is how much it takes: 1, 2 or 4 loops, or "until I stop".
+  It starts from your phone's setting; changing it here is just for the handheld.
+- Recording starts at the next bar line, and the take begins at the first bar a pad plays, so you can press
+  Record and then start pads in your own time. The top bar shows **REC** in red with the section and the bars
+  kept so far.
+- Each bar keeps which pads are playing, where they are in their loops, and each pad's sound settings, as the
+  phone does. Pads you start, stop, move or change while recording are recorded that way.
+- It stops after the length you chose (counted in the longest loop playing when the take began, as the phone
+  does), or when you press **L2** again. Playing the song or a section stops it too. Empty bars at the end are
+  left off.
+- The bars go on the end of the section. A new section joins the end of the song line. Each section keeps its
+  own copy of the catches it uses, so it still plays after the pads change.
+- It's in the song straight away (Song screen), and it's saved with the other changes, so the phone gets it.
+
 ## Saving, and going back to the phone
 
 - **Settings → Save changes** (or Select → Save changes) writes `music-director-backup-handheld.json` in Home.
@@ -58,9 +79,11 @@ The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
   that one wins.
 - **To take the changes to the phone:** copy `music-director-backup-handheld.json` to the phone, then on the
   phone use Song tab → "Load a backup file…" → "Replace everything with this backup". Moved pads, pad sound
-  settings and stars come across.
-- Saved on the handheld: moved pads, each pad's eight sound settings, and stars. Starring a catch also marks it
-  kept, as the phone does. Nothing else in the backup changes, down to the last digit of every number.
+  settings, stars and recorded sections come across.
+- Saved on the handheld: moved pads, each pad's eight sound settings, stars, and recorded sections (written as
+  the phone writes them: the bars, the take marks, the section's copies of catches, the song line, the section
+  chosen). Starring a catch also marks it kept, as the phone does. Nothing else in the backup changes, down to
+  the last digit of every number.
 - The backup's "saved" time is moved on by how long the app ran, so the handheld's clock doesn't matter.
 - The Pads volume isn't in the backup, because the phone doesn't keep it either (a known phone bug). The
   handheld keeps its own.
@@ -71,7 +94,24 @@ The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
 |---|---|
 | `music-director-backup-handheld.json` | your backup with the handheld's changes |
 | `md-handheld.cfg` | the handheld's own settings |
-| `md-app.log` | what happened: the backup loaded, saves, and every 30 s the frame rate, what drawing costs, the sound's load and any gaps |
+| `md-app.log` | what happened: the backup loaded, recordings, saves, and every 30 s the frame rate, what drawing costs, the sound's load and any gaps |
+
+## The sound's load (Build 2)
+
+Build 1's log showed the sound's load jumping to over 100% of a buffer now and then while pads played, with no
+gaps and nothing heard. The engine test (Phase 1) had shown why: in those moments the sound's own work was
+about half of it, and the rest was the sound waiting while the drawing or the system ran. So in Build 2:
+
+- The sound asks to go first (real-time priority). If the system refuses, it asks for a higher ordinary
+  priority instead. The log says which (`sound thread: ...`).
+- The log line every 30 s gives the sound's own work beside the time it took, and the most voices used:
+  `sound 34% (worst 107%; its own work 28%, worst 55%; voices at most 64, ...)`. If "its own work" stays
+  well under 100% while the worst goes over, the waiting is the cause, not the sound.
+- Finishing a recording does the slow part (copying catches, making the section again) while the sound plays
+  on; the sound waits only for the swap at the end, about a millisecond.
+
+Most of the sound's work with your pads is the choir pad sound (about two thirds of it on the PC): each choir
+note is two voices, and they ring for 2.6 s after they end, so eight pads fill all 64 voices.
 
 ## Building
 
@@ -86,6 +126,7 @@ buttons by itself: a screen name goes there, `wait:s` waits, and a button name p
 the frames shown, and `MD_FORCE_ABGR=1` draws in the RG280V's colour order.
 
 The engine calls the app uses are checked by `make test-api` in `handheld/` (`tools/md_song_test.c`). That
-includes saving: an unchanged backup comes back byte for byte, on the PC and under the MIPS emulator.
+includes saving (an unchanged backup comes back byte for byte, on the PC and under the MIPS emulator) and
+recording (a new section, adding to one, a set number of loops, nothing played, and what's saved).
 `tools/save_check.js` lists what a handheld save changed. `tools/phone_load_check.js` loads a backup into the
 phone app through its own restore button, in a headless browser.

@@ -264,6 +264,18 @@ sequencer. Measure early and adjust.
   MIPS emulator; uClibc reads some numbers back a hair off, so the writer keeps each number's own text), and the
   phone app loads it through its own restore button (tools/phone_load_check.js). Band, Compose, Drums and Media are
   still the mock-up, marked as such.*
+  ***MD Build 2 (10 December): recording sections, and the sound's load.** Terry tested Build 1 (clean, no
+  crackles) and asked for recording. L2 on Pads records into a section as the phone's Record button does
+  (js/14-song.js): pick a section or a new one and the length (1, 2, 4 loops or until stopped, from st.recLoops);
+  the take starts at the first bar a pad plays; each bar keeps the playing pads, their place in their loops and
+  their settings; the section keeps its own copies of the catches (snapshotBars), joins the song line if new, and
+  is saved into music-director-song2 the way the phone writes it. The phone loads it with SONG exactly as in the
+  file, and plays every section (tools/phone_load_check.js). Build 1's log had shown the sound's load over 100% of
+  a buffer at times; the engine test had already shown that about half of those moments is the sound waiting for
+  the chip, not working. So the sound thread now asks for real-time priority (or a higher ordinary one), the log
+  shows the sound's own work beside its time, and finishing a recording keeps the sound waiting only for a quick
+  swap (about 1 ms). With Terry's pads, two thirds of the sound's work is the choir pad sound (two voices a note,
+  ringing 2.6 s), so eight pads fill the 64 voices.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

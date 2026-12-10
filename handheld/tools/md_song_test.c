@@ -1,9 +1,10 @@
 /* md_song_test.c: checks the song calls the handheld's screens use (pad and catch details, stars, moving pads,
- * a pad's settings, play now, stop all pads, playing a catch alone).
+ * a pad's settings, play now, stop all pads, playing a catch alone, recording pads into a section).
  *
  *   md_song_test backup.json [saved.json]
  * Prints one line per check and exits 1 if any fails. With saved.json it also writes the backup with this test's
- * changes there (pads a and b swapped, the first catch's stars, a pad's settings) for tools/save_check.js. */
+ * changes there (pads a and b swapped, the first catch's stars, a pad's settings, a recorded section) for
+ * tools/save_check.js and tools/phone_load_check.js. */
 #include "md_core.h"
 #include "md_song.h"
 #include "md_json.h"
@@ -60,7 +61,8 @@ int main(int argc, char **argv)
     MdSongInfo inf;
     MdCatchInfo ci;
     MdPadInfo pi, pa, pb;
-    int i, a = -1, b = -1, n;
+    int i, a = -1, b = -1, n, rec_bars = 0;
+    char rec_sec = 0;
     double bar, loud, quiet;
     unsigned ch;
     if (argc < 2) { fprintf(stderr, "usage: md_song_test backup.json [saved.json]\n"); return 2; }
@@ -187,6 +189,64 @@ int main(int argc, char **argv)
     md_player_listen(P, -1);
     CHECK(state().listening == -1, "and listen(-1) stops it");
 
+    /* recording pads into a new section */
+    {
+        MdSongInfo before, after;
+        int sec_bars = 0, k, limit;
+        md_player_stop(P);
+        play(1);
+        md_song_info(S, &before);
+        for (rec_sec = 'A'; rec_sec <= 'H' && strchr(before.sections, rec_sec); rec_sec++) {}
+        md_song_set_rec_loops(S, 0);
+        CHECK(md_player_record(P, rec_sec) == 0 && state().recording == 1, "recording into a new section, %c, waits for a pad", rec_sec);
+        play(bar * 2);
+        CHECK(state().recording == 1 && state().rec_bars == 0, "no bars are kept while no pad plays");
+        md_player_pad(P, a);
+        play(bar * 3 + 0.1);
+        CHECK(state().recording == 2 && state().rec_bars >= 2, "once a pad plays, bars are kept (%d)", state().rec_bars);
+        md_player_pad_now(P, b);
+        play(bar * 3);
+        md_player_stop_pads(P);
+        play(bar * 3);
+        k = state().rec_bars;
+        rec_bars = md_player_record_stop(P, S);
+        md_song_info(S, &after);
+        for (i = 0; after.sections[i]; i++) if (after.sections[i] == rec_sec) sec_bars = after.section_bars[i];
+        CHECK(rec_bars >= 5 && rec_bars < k && sec_bars == rec_bars, "stopping adds the bars, less the empty ones at the end (%d of %d)", rec_bars, k);
+        CHECK(strchr(after.order, rec_sec) && strlen(after.order) == strlen(before.order) + 1 && after.cur == rec_sec,
+              "the section joins the song line (%s) and is the one chosen", after.order);
+        CHECK(md_song_changes(S) > ch, "recording counts as a change");
+        md_player_section(P, rec_sec, 0);
+        loud = play(bar * 2);
+        CHECK(state().song_on && loud > 0.001, "the new section plays (level %.3f)", loud);
+        md_player_song(P, 0);
+        CHECK(state().items >= rec_bars, "and the song plays with it (%d bars)", state().items);
+        /* a set number of loops: it finishes by itself */
+        md_player_stop(P);
+        play(1);
+        md_song_set_rec_loops(S, 1);
+        md_player_record(P, rec_sec);
+        md_player_pad(P, a);
+        md_song_catch(S, pa.catch_index, &ci);
+        limit = (ci.loop_len + 8) / 16 > 1 ? (ci.loop_len + 8) / 16 : 1;
+        for (k = 0; k < 40 && state().recording != 3; k++) play(bar);
+        CHECK(state().recording == 3 && state().rec_bars == limit, "one loop: it finishes after %d bars (%d)", limit, state().rec_bars);
+        n = md_player_record_stop(P, S);
+        md_song_info(S, &after);
+        for (i = 0; after.sections[i]; i++) if (after.sections[i] == rec_sec) sec_bars = after.section_bars[i];
+        CHECK(n == limit && sec_bars == rec_bars + limit, "and those bars go on the end of the section (%d)", sec_bars);
+        rec_bars = sec_bars;
+        /* nothing played: nothing added */
+        md_player_stop(P);
+        play(1);
+        md_player_record(P, rec_sec);
+        play(bar * 3);
+        md_player_song(P, 0);
+        CHECK(state().recording == 3, "playing the song stops recording");
+        CHECK(md_player_record_stop(P, S) == 0 && state().recording == 0, "with no pad played nothing is added");
+        md_player_stop(P);
+    }
+
     md_player_free(P);
     md_destroy(E);
     /* saving the changes, and loading what was saved */
@@ -211,6 +271,36 @@ int main(int argc, char **argv)
             CHECK(pi.catch_index == qb.catch_index && pi.has_fx == qb.has_fx && !memcmp(&pi.fx, &qb.fx, sizeof pi.fx), "pad %d too", b + 1);
             md_song_catch(S2, 0, &ci);
             CHECK(ci.stars == 5, "the first catch keeps its 5 stars");
+            {
+                MdSongInfo a2, a1;
+                int same = 1;
+                md_song_info(S2, &a2); md_song_info(S, &a1);
+                for (i = 0; i < 8; i++) if (a1.section_bars[i] != a2.section_bars[i]) same = 0;
+                CHECK(same && !strcmp(a1.sections, a2.sections) && !strcmp(a1.order, a2.order) && a2.cur == rec_sec,
+                      "the recorded section loads again (%s, song line %s)", a2.sections, a2.order);
+            }
+            {   /* as the web app writes a take: entries with the pad's settings, and the section's own copies */
+                MdJson *r = md_json_parse(t2, n2, NULL, 0), *g = NULL;
+                const char *t = md_json_str(md_json_get(md_json_get(r, "data"), "music-director-song2"));
+                const MdJson *sec, *x, *cl;
+                char key[2] = { rec_sec, 0 };
+                int ok = 0;
+                if (t) g = md_json_parse(t, strlen(t), NULL, 0);
+                sec = md_json_get(md_json_get(g, "sections"), key);
+                x = md_json_get(sec, "bars") ? md_json_get(sec, "bars")->child : NULL;
+                x = x ? x->child : NULL;
+                cl = md_json_get(sec, "clips");
+                if (x && cl) {
+                    const char *id = md_json_str(md_json_get(x, "clipId"));
+                    const MdJson *c = id ? md_json_get(cl, id) : NULL;
+                    ok = md_json_is(md_json_get(x, "pad"), MDJ_NUM) && md_json_get(x, "fx") && md_json_get(x, "snd") &&
+                         md_json_get(x, "src") && md_json_is(md_json_get(x, "off"), MDJ_NUM) && id && !strncmp(id, "snap", 4) &&
+                         c && md_json_truthy(md_json_get(c, "snap")) && md_json_get(c, "layers") && md_json_get(c, "keep") &&
+                         md_json_get(sec, "takes") && md_json_get(sec, "takes")->len == 2;
+                }
+                CHECK(ok, "the take is written as the web app writes one (bars with pads, copies of the catches, 2 takes)");
+                md_json_free(g); md_json_free(r);
+            }
             md_song_free(S2);
         }
         md_song_saved(S);

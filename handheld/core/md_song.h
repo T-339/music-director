@@ -32,6 +32,8 @@ typedef struct {
     int section_bars[8];       /* bars in each, in that order */
     char order[65];            /* the song line, e.g. "ABAC" (sections may repeat) */
     int song_bars;             /* bars the song plays, with the drum arrangement's intro and ending */
+    char cur;                  /* the section chosen (SONG.cur) */
+    int rec_loops;             /* loops a recording takes (st.recLoops), 0 for "until I stop" */
 } MdSongInfo;
 void md_song_info(const MdSong *s, MdSongInfo *out);
 /* The settings the song plays with (st in the web app), ready for md_set_settings. */
@@ -68,7 +70,7 @@ unsigned md_song_changes(const MdSong *s);                          /* goes up w
 
 /* The backup again, with the handheld's changes, for the web app (or the handheld) to load: every other part
  * is written exactly as it was. text: the backup as it was loaded, or as last saved. Only the pads list and
- * the stars on the shelf are written anew; the backup's "saved" time moves on by `seconds` (the time since that
+ * the stars on the shelf (and SONG, when sections were recorded) are written anew; the backup's "saved" time moves on by `seconds` (the time since that
  * text was loaded or saved), so it doesn't depend on the handheld's clock. Returns text to free(), or NULL
  * (err says why). After writing the file, call md_song_saved and keep the new text for the next save. */
 char *md_song_save(const MdSong *s, const char *text, size_t len, double seconds, size_t *outlen, char *err, size_t errlen);
@@ -97,6 +99,30 @@ void md_player_skip(MdPlayer *p, int bars);
  * looks 0.25 s ahead on phones: md_player_run(p, md_time(e) + 0.25) before each md_render works. */
 void md_player_run(MdPlayer *p, double until);
 
+/* Recording pads into a section (the Record button on the web app's Pads and Song tabs). Recording starts at
+ * the next bar line; the take begins at the first bar a pad plays, and every bar after that keeps what each
+ * playing pad is doing. It finishes after the song's number of loops (md_song_set_rec_loops), or when
+ * stopped. section: 'A'..'H', one that exists or a new one. Stops the song if it is playing. */
+int md_player_record(MdPlayer *p, char section);
+/* Finish recording (call it when the state says recording is 3 too, or after playing the song or section,
+ * which stops recording): the bars go on the end of the section, which joins the song line if it isn't in
+ * it, and md_song_save writes them into the backup as the web app does. Returns the bars added (0: no pad
+ * played), or -1 if out of memory. Allocates: call it from the screen's thread, holding the lock. */
+int md_player_record_stop(MdPlayer *p, MdSong *s);
+/* The same in three steps, so the slow part doesn't hold up the sound: md_player_record_take (holding the lock:
+ * it stops recording and hands over what was kept; NULL if no pad played), md_song_take_prepare (without the
+ * lock: writes the take into the song's part of the backup and makes the section again beside the one playing),
+ * then md_song_take_commit (holding the lock: swaps it in; nothing else may change the song in between), and
+ * md_take_free (without the lock). prepare and commit return 0, or -1 if out of memory. */
+typedef struct MdTake MdTake;
+MdTake *md_player_record_take(MdPlayer *p);
+int md_song_take_prepare(MdSong *s, MdTake *take);
+int md_song_take_commit(MdSong *s, MdPlayer *p, MdTake *take);
+void md_take_free(MdTake *take);
+int md_take_bars(const MdTake *take);
+char md_take_section(const MdTake *take);
+void md_song_set_rec_loops(MdSong *s, int loops);   /* 0: until stopped; just on the handheld, not saved */
+
 typedef struct {
     int running;               /* the clock is running */
     int song_on;               /* a song or section is playing */
@@ -109,6 +135,10 @@ typedef struct {
     int pad_start[16];         /* a playing pad: the step it started on (its loop counts from there) */
     int block;                 /* the song line's block being played (0 = the first), -1 for the drums' intro or ending */
     double next_time;          /* when (engine seconds) the clock's next step, `step`, is due */
+    int recording;             /* 0 no, 1 waiting for a pad, 2 recording, 3 finished (call md_player_record_stop) */
+    char rec_section;          /* the section being recorded into */
+    int rec_bars, rec_limit;   /* bars recorded so far, and how many it will take (0: until stopped) */
+    int rec_from;              /* the clock step recording starts on */
 } MdPlayerState;
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
 

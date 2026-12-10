@@ -367,6 +367,31 @@ MdJson *md_json_new(MdJsonType t, const char *key)
     return j;
 }
 
+MdJson *md_json_copy(const MdJson *j, const char *key)
+{
+    MdJson *c, **tail;
+    const MdJson *k;
+    if (!j || !(c = md_json_new(j->type, key))) return NULL;
+    c->num = j->num; c->len = j->len;
+    if (j->str) {
+        if (!(c->str = (char *)malloc(j->len + 1))) { md_json_free(c); return NULL; }
+        memcpy(c->str, j->str, j->len); c->str[j->len] = 0;
+    }
+    for (k = j->child, tail = &c->child; k; k = k->next) {
+        if (!(*tail = md_json_copy(k, k->key))) { md_json_free(c); return NULL; }
+        tail = &(*tail)->next;
+    }
+    return c;
+}
+
+void md_json_append(MdJson *parent, MdJson *c)
+{
+    MdJson **tail;
+    if (!parent || !c) return;
+    for (tail = &parent->child; *tail; tail = &(*tail)->next) {}
+    *tail = c; parent->len++;
+}
+
 int md_json_set_str(MdJson *j, const char *s, size_t len)
 {
     char *b = (char *)malloc(len + 1);
