@@ -287,6 +287,10 @@ then the drum programmer (`js/24-drums.js`). Done when: "Start the band" works o
 - Done when: music plays alongside the band with no crackles, and a converted video plays smoothly with its sound.
 
 **Phase 5: the bespoke system (two or three sessions).**
+*Decided (10 December, Terry): **Phase 5 is wanted.** The goal is the handheld as the Music Director in its own
+package, flashed onto its own card, for the start-up, safer saving and quicker button response. Until then the
+app (`md-app.opk`) on the current firmware carries on as planned. Memory isn't a limit (512 MB; the app uses a small
+part), so the gains are steadiness and response, not playing more at once.*
 - A Buildroot external tree based on the OpenDingux kernel and device tree for the RG280V.
 - No launcher: init starts the Music Director straight away. Read-only system partition, saves on a separate
   partition. Clean power-off (save first). Aim for under 5 seconds from power-on to sound.
