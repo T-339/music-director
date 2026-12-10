@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=MD Engine Test
-Comment=Music Director: times the sound engine, then plays a band
+Name=MD Engine Test 3
+Comment=Music Director: times the sound engine (fixed-point filters), then plays your song or a band
 Exec=md-bench
 Terminal=false
 Type=Application

@@ -32,6 +32,10 @@
 #include <time.h>
 #include "../phase0/font5x7.h"
 
+/* Each build sent to the device says which it is, on screen and in the log, so an old copy left in Apps shows up */
+#define BENCH_VERSION "3"
+#define BENCH_WHAT "fixed-point filters"
+
 #define SCREEN_W 320
 #define SCREEN_H 240
 #define POOL 64            /* voice pool for the live band */
@@ -369,13 +373,13 @@ static void header(const char *what)
 {
     fill(0, 0, SCREEN_W, SCREEN_H, BG);
     fill(0, 0, SCREEN_W, 11, 0xFF26303A);
-    text(1, 0, HI, "MUSIC DIRECTOR - ENGINE TEST");
+    text(1, 0, HI, "MUSIC DIRECTOR - ENGINE TEST %s", BENCH_VERSION);
     text(1, 2, FG, "%s", what);
 }
 
 static void progress(const char *step, int i, int n)
 {
-    header("TIMING THE ENGINE (SILENT, ABOUT 30 SECONDS)");
+    header("TIMING THE ENGINE (SILENT, ABOUT A MINUTE)");
     text(1, 4, DIM, "%s", step);
     fill(10, 48, 300, 8, 0xFF2A333C);
     fill(10, 48, n ? 300 * i / n : 0, 8, 0xFF4CC36A);
@@ -651,7 +655,7 @@ int main(int argc, char **argv)
     band_build();
 
     mhz = read_cpu_mhz();
-    logf_("Music Director engine test. Log: %s", logpath);
+    logf_("Music Director engine test %s (%s). Log: %s", BENCH_VERSION, BENCH_WHAT, logpath);
     logf_("SDL video %s, CPU %d MHz (0 = unknown). Times are microseconds of CPU per sample of sound;", SDL_GetCurrentVideoDriver(), mhz);
     logf_("at 44100 Hz a sample lasts 22.7 us, so half the chip is 11.3 us per sample.");
     check_card();

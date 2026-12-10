@@ -96,7 +96,14 @@ Third run (2026-12-09), with Terry's song (142 bpm, up to 101 notes at once; see
 - **Worst buffers** of 200 to 350% even where the average was moderate, offline too.
 - **The chip:** the same as the second run (float biquad 79 cycles a sample, fixed point 31).
 
+A repeat of the same build (10 December, the old copy was still in Apps) agreed: 71.4% offline at 44.1 kHz. Live at
+44.1 kHz, 0:14 to 0:28 ran at 88 to 99% with 64 or 48 voices. The whole song at 32 kHz with 48 voices: 49 to 56% in the
+lighter parts, 87 to 90% from 1:52 to 2:02 and 2:47 to 3:02, 16 gaps; worst buffers near 200% all through.
+
 So the song needs the engine about 2 to 3 times faster for its busiest parts to sit at half the chip at 44.1 kHz.
+
+Each build now shows its number on screen, in the menu name and on the log's first line (version 3: fixed-point
+filters), so an old copy left in Apps is easy to spot.
 The first step is fixed-point filters (the largest single cost), with B to compare them on the device.
 
 **Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip
