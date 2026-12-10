@@ -25,7 +25,7 @@ It climbs the list as it gets stars. On the device it comes with the next screen
 - `screens.c`: `Catch` gains `made` (higher is newer); `sort_catches()` is a stable insertion sort by stars, then
   `made`, and keeps `S.cat.sel` on the same catch. Run at start, after a star changes, and after a new catch.
 - The mock-up does the same with `sortCatches()`.
-- The phone's Capture shelf order is unchanged (asked Terry whether he wants it there too).
+- The phone's Capture shelf does the same (Terry: yes), on the branch `phone-starred-first`.
 
 ## Checked
 - [x] Desktop build with no warnings; `make shots`: Catches shows 3, 2, 1, 1, 0, 0 stars in that order
@@ -33,4 +33,4 @@ It climbs the list as it gets stars. On the device it comes with the next screen
       Band screen goes after the starred ones, before older unstarred ones; no errors
 
 ## Open questions
-Should the phone's Capture shelf put starred catches first too?
+None.

@@ -244,7 +244,7 @@ sequencer. Measure early and adjust.
   cut the drawing thread from 15% to under 10% of the chip at the song's busiest part (8% on Pads with pads
   playing, 1.5% on Catches), with no sound gaps. That is how the interface draws.*
   *Decided (10 December, Terry): **text is smooth and large** (DejaVu Sans). **Starred catches come first** (most stars
-  first, then newest), on the handheld. **Moving pads on the phone too**: done on the branch `phone-move-pads`
+  first, then newest), on the handheld and on the phone's Capture shelf (branch `phone-starred-first`). **Moving pads on the phone too**: done on the branch `phone-move-pads`
   ("Move this pad…" in a pad's sheet, then tap where it goes), so pad positions can match on both.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
