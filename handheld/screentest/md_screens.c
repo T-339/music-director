@@ -4,13 +4,14 @@
  * be judged in the hand, while your song plays (a backup .json in the home folder, as for the engine test).
  *
  *  1. Speed test, about a minute, by itself: every 1.25 s it opens the screen picker and slides to the next screen,
- *     three ways in turn, each for 20 s with the song started again at its busiest part (1:20 in):
- *       software, on change            the chip draws the whole screen when something on it changes, and for slides
- *       graphics chip                  the chip draws each screen only when it changes; the graphics chip slides
- *                                      and stacks them (and the menu and messages on top)
- *       graphics chip, lower priority  the same, with the drawing thread at a lower priority than the sound
+ *     three ways in turn, each for 20 s with the song started again at its busiest part (1:20 in). All three let
+ *     the graphics chip stack and slide the screens (test 2: the cheapest); they differ in how pictures are sent:
+ *       as test 2                 whole pictures, 0xAARRGGBB, which SDL swaps to the chip's order pixel by pixel
+ *       in the chip's order       whole pictures, already in the order the chip takes (no swapping)
+ *       changed rows only         the same, but only the rows that changed since the picture was last sent
  *     For each: frames a second, how much of the chip the drawing thread used (drawing, sending pictures to the
- *     graphics chip, stacking them, presenting), and the sound's load and gaps. B skips it.
+ *     graphics chip, stacking them, presenting), rows sent a frame, and the sound's load and gaps. B skips it.
+ *     Afterwards the drawing thread runs at a lower priority than the sound (test 2: it costs nothing).
  *  2. Then try it: hold L1 for the screen picker (Terry's design: hold a direction on the D-pad, let go of L1 to go
  *     there; a quick tap of L1 goes back to the last screen). The buttons work as in the mock-up. Select opens the
  *     menu: text style and size, slide length, how it's drawn, the speed test again, a tearing test, quit.
@@ -18,7 +19,8 @@
  *
  * MD_TEST_SECONDS=n quits after n seconds, MD_SPEED_SECONDS=n makes each speed test part n seconds,
  * MD_SHOTS=dir writes a picture of every screen at every text size there and quits, and MD_FRAMES=dir saves the
- * first 600 frames shown (both for checking on a PC).
+ * first 600 frames shown (both for checking on a PC). MD_FORCE_ABGR=1 draws
+ * in the RG280V's colour order on a PC too (SDL swaps it back), to check the colours.
  * Plain C99 with SDL2 (2.0.16 on the device). See README.md in this folder. */
 
 #define _GNU_SOURCE
@@ -39,7 +41,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define TEST_VERSION "2"
+#define TEST_VERSION "3"
 #define W 320
 #define H 240
 
@@ -194,15 +196,22 @@ static void song_keep_going(void)   /* start again from the top when it ends */
 
 /* ------------------------------------------------------------------ settings and state */
 
-static const char *MODE_NAME[3] = { "software, every frame", "software, on change", "graphics chip" };
-static const char *MODE_MENU[3] = { "Software, every frame", "Software, on change", "Graphics chip" };
+/* How it's drawn: mode 0 software every frame, 1 software on change, 2 the graphics chip stacks the layers;
+   fmt 1: pictures in the chip's own colour order; rows 1: send only the rows that changed */
+static const struct { int mode, fmt, rows; const char *name, *menu; } DRAWS[5] = {
+    { 0, 1, 0, "software, every frame", "Software, every frame" },
+    { 1, 1, 0, "software, on change", "Software, on change" },
+    { 2, 0, 0, "graphics chip, as test 2", "Chip, as test 2" },
+    { 2, 1, 0, "graphics chip, in its colour order", "Chip, its colours" },
+    { 2, 1, 1, "graphics chip, changed rows only", "Chip, changed rows" },
+};
 static const int SLIDE_MS[6] = { 0, 100, 150, 200, 300, 500 };
 static const char *SIZE_NAME[3] = { "small", "medium", "large" };
 static const char *BTN_NAME[B_COUNT] = { "Up", "Down", "Left", "Right", "A (Left Ctrl)", "B (Left Alt)", "X (Space)", "Y (Left Shift)",
                                          "L1 (Tab)", "R1 (Backspace)", "L2 (Page Up)", "R2 (Page Down)", "Start (Enter)", "Select (Escape)" };
-/* the speed test's three parts: how it's drawn, and the drawing thread's niceness (higher: lower priority) */
-static const int ST_MODE[3] = { 1, 2, 2 }, ST_NICE[3] = { 0, 0, 10 };
-static const char *ST_NAME[3] = { "Software, on change", "Graphics chip", "Graphics chip, lower priority" };
+/* the speed test's three parts (DRAWS) */
+static const int ST_DRAW[3] = { 2, 3, 4 };
+static const char *ST_NAME[3] = { "Chip, as test 2", "Chip, in its colour order", "Chip, changed rows only" };
 
 /* The screen picker (Terry's sketch, 10 December): where each screen sits, as a D-pad direction */
 static const int PICK_DX[S_COUNT] = { 0, -1, 0, 1, 1, -1, -1, 1 };   /* pads, band, catches, song, compose, drums, settings, media */
@@ -210,7 +219,7 @@ static const int PICK_DY[S_COUNT] = { -1, 0, 1, -1, 0, -1, 1, 1 };
 static int pick_at(int dx, int dy) { int i; for (i = 0; i < S_COUNT; i++) if (PICK_DX[i] == dx && PICK_DY[i] == dy) return i; return -1; }
 
 static struct {
-    int mode, slide_i, style, size, nice;
+    int draw, mode, rows, slide_i, style, size, nice;
     int cur, from, prev, dx, dy;   /* the screen, the slide to it (from which, from which direction), the screen before */
     double slide_t0;               /* -1: not sliding */
     int menu, menu_sel, last_btn, tear;
@@ -221,7 +230,7 @@ static struct {
     int quit;
     /* the speed test: part 0-2, -1 off */
     int st_phase; double st_t0, st_next; double st_len; int st_pick;
-    int st_done; double st_res[3][9];
+    int st_done; double st_res[3][9], st_rows[3];
 } A;
 
 /* ------------------------------------------------------------------ SDL and the layers */
@@ -230,8 +239,13 @@ static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex;                    /* the whole screen, for software drawing */
 static SDL_Texture *g_ltop, *g_lscr[S_COUNT], *g_lpop;   /* the graphics chip's layers */
-static uint32_t g_fb[W * H], g_btop[W * H], g_bscr[S_COUNT][W * H], g_bpop[W * H];
+/* Each layer has two pictures: the one last sent, and the next, drawn whole and then compared row by row */
+static uint32_t g_fb[W * H], g_btop[2][W * H], g_bscr[2][S_COUNT][W * H], g_bpop[2][W * H];
+static int g_itop, g_iscr[S_COUNT], g_ipop;      /* which of the two was sent last */
+static int g_vtop, g_vscr[S_COUNT], g_vpop;      /* 0: the layer's texture is new, send it whole */
 static long g_ktop = -1, g_kscr[S_COUNT], g_kpop = -1;
+static Uint32 g_native = SDL_PIXELFORMAT_ARGB8888; static int g_fmt = -1;
+static long g_soft_key = -3;   /* software on change: what was on the screen last */
 static int g_pop_empty = 1;
 
 /* The panel is 320 x 480 with tall pixels, so the 320 x 240 picture is stretched to the whole output:
@@ -245,11 +259,11 @@ static void fit_output(void)
 }
 
 /* the measures since the last log line (CPU seconds of the drawing thread) */
-static struct { double t0, c0, draw, up, comp, pres; int frames; int gaps0; } M;
+static struct { double t0, c0, draw, up, comp, pres; int frames; int gaps0; long rows; } M;
 
 static void measure_start(void)
 {
-    M.t0 = now_s(); M.c0 = cpu_s(); M.draw = M.up = M.comp = M.pres = 0; M.frames = 0;
+    M.t0 = now_s(); M.c0 = cpu_s(); M.draw = M.up = M.comp = M.pres = 0; M.frames = 0; M.rows = 0;
     if (g_dev) { SDL_LockAudioDevice(g_dev); g_live.win_busy = g_live.win_audio = g_live.win_peak = 0; SDL_UnlockAudioDevice(g_dev); }
     M.gaps0 = g_live.gaps;
 }
@@ -297,7 +311,7 @@ static int menu_rows(Row *r, char v[][48])
     if (SLIDE_MS[A.slide_i]) snprintf(v[n], 48, "%.2g s " UI_LEFT UI_RIGHT, SLIDE_MS[A.slide_i] / 1000.0);
     else snprintf(v[n], 48, "Off " UI_LEFT UI_RIGHT);
     r[n].l = "Slides"; r[n].v = v[n]; n++;
-    snprintf(v[n], 48, "%s " UI_LEFT UI_RIGHT, MODE_MENU[A.mode]); r[n].l = "Drawing"; r[n].v = v[n]; n++;
+    snprintf(v[n], 48, "%s " UI_LEFT UI_RIGHT, DRAWS[A.draw].menu); r[n].l = "Drawing"; r[n].v = v[n]; n++;
     r[n].l = "Speed test again"; r[n].v = NULL; n++;
     r[n].l = "Tearing test"; r[n].v = NULL; n++;
     r[n].l = "Quit"; r[n].v = NULL; n++;
@@ -365,7 +379,7 @@ static void draw_result(UiCanvas *c)
     char s[120];
     scr_box(c, x, y, w, h, "Speed test done");
     for (i = 0; i < 3; i++) {
-        snprintf(s, sizeof s, "%s: %.0f%% of the chip, sound gaps %.0f", ST_NAME[i], A.st_res[i][1], A.st_res[i][8]);
+        snprintf(s, sizeof s, "%s: %.0f%% of the chip, gaps %.0f", ST_NAME[i], A.st_res[i][1], A.st_res[i][8]);
         ui_text_fit(c, x + 6, y + scr_box_title_h() + i * lh, w - 12, th.hint, C_INK, s);
     }
     ui_text_fit(c, x + 6, y + scr_box_title_h() + 3 * lh + 2, w - 12, th.hint, C_DIM, "Details are in md-screens.log.");
@@ -474,6 +488,62 @@ static void save_frame(void)
     free(px);
 }
 
+/* Send a layer's new picture nb to its texture; ob is the picture sent last time. With A.rows, only runs of rows
+   that changed (runs closer than 8 rows are joined, as each send has a cost of its own). */
+static void send_layer(SDL_Texture *tx, const uint32_t *nb, const uint32_t *ob, int h, int *valid)
+{
+    int y = 0;
+    if (!A.rows || !*valid) {
+        SDL_Rect r = { 0, 0, W, h };
+        SDL_UpdateTexture(tx, &r, nb, W * 4);
+        M.rows += h; *valid = 1;
+        return;
+    }
+    while (y < h) {
+        int y0, last;
+        if (!memcmp(nb + y * W, ob + y * W, W * 4)) { y++; continue; }
+        y0 = last = y++;
+        while (y < h && y - last <= 8) { if (memcmp(nb + y * W, ob + y * W, W * 4)) last = y; y++; }
+        {
+            SDL_Rect r = { 0, y0, W, last - y0 + 1 };
+            SDL_UpdateTexture(tx, &r, nb + y0 * W, W * 4);
+            M.rows += last - y0 + 1;
+        }
+    }
+}
+
+/* (Re)make the textures: fmt 0 sends 0xAARRGGBB as tests 1 and 2 did, fmt 1 the order the graphics chip takes */
+static int make_textures(int fmt)
+{
+    Uint32 pf = fmt ? g_native : SDL_PIXELFORMAT_ARGB8888;
+    int i;
+    if (fmt == g_fmt) return 0;
+    if (g_tex) SDL_DestroyTexture(g_tex);
+    if (g_ltop) SDL_DestroyTexture(g_ltop);
+    if (g_lpop) SDL_DestroyTexture(g_lpop);
+    for (i = 0; i < S_COUNT; i++) if (g_lscr[i]) SDL_DestroyTexture(g_lscr[i]);
+    g_tex = SDL_CreateTexture(g_ren, pf, SDL_TEXTUREACCESS_STREAMING, W, H);
+    g_ltop = SDL_CreateTexture(g_ren, pf, SDL_TEXTUREACCESS_STREAMING, W, H);
+    g_lpop = SDL_CreateTexture(g_ren, pf, SDL_TEXTUREACCESS_STREAMING, W, H);
+    for (i = 0; i < S_COUNT; i++) { g_lscr[i] = SDL_CreateTexture(g_ren, pf, SDL_TEXTUREACCESS_STREAMING, W, H); g_vscr[i] = 0; }
+    if (!g_tex || !g_ltop || !g_lpop) { logf_("textures failed: %s", SDL_GetError()); return 1; }
+    SDL_SetTextureBlendMode(g_lpop, SDL_BLENDMODE_BLEND);
+    g_vtop = g_vpop = 0;
+    ui_bgr = pf == SDL_PIXELFORMAT_ABGR8888;
+    g_fmt = fmt;
+    keys_reset();
+    g_soft_key = -3;
+    return 0;
+}
+
+static void set_draw(int d)
+{
+    A.draw = d; A.mode = DRAWS[d].mode; A.rows = DRAWS[d].rows;
+    make_textures(DRAWS[d].fmt);
+    keys_reset();
+    g_soft_key = -3;
+}
+
 static void present(void)
 {
     double c0 = cpu_s();
@@ -497,7 +567,6 @@ static void upload_present_soft(void)
 
 /* ---- one frame; returns 1 if it presented one ---- */
 
-static long g_soft_key = -3;
 static int frame(double t)
 {
     int load = A.load_shown, ox, oy, sliding = slide_off(t, &ox, &oy), changed = 0, i;
@@ -524,10 +593,11 @@ static int frame(double t)
         UiCanvas c;
         if (k != g_ktop) {
             c0 = cpu_s();
-            ui_canvas(&c, g_btop, W, H, W);
+            ui_canvas(&c, g_btop[g_itop ^ 1], W, H, W);
             scr_draw_top(&c, A.cur, load);
             c1 = cpu_s(); M.draw += c1 - c0;
-            { SDL_Rect r = { 0, 0, W, scr_top_h() }; SDL_UpdateTexture(g_ltop, &r, g_btop, W * 4); }
+            send_layer(g_ltop, g_btop[g_itop ^ 1], g_btop[g_itop], scr_top_h(), &g_vtop);
+            g_itop ^= 1;
             M.up += cpu_s() - c1;
             g_ktop = k; changed |= 1;
         }
@@ -536,10 +606,11 @@ static int frame(double t)
             k = scr_ver * 1000003L + scr_anim(i, t) * 31L;
             if (k == g_kscr[i]) continue;
             c0 = cpu_s();
-            ui_canvas(&c, g_bscr[i], W, H, W);
+            ui_canvas(&c, g_bscr[g_iscr[i] ^ 1][i], W, H, W);
             scr_draw(&c, i, t);
             c1 = cpu_s(); M.draw += c1 - c0;
-            { SDL_Rect r = { 0, 0, W, H - scr_top_h() }; SDL_UpdateTexture(g_lscr[i], &r, g_bscr[i], W * 4); }
+            send_layer(g_lscr[i], g_bscr[g_iscr[i] ^ 1][i], g_bscr[g_iscr[i]][i], H - scr_top_h(), &g_vscr[i]);
+            g_iscr[i] ^= 1;
             M.up += cpu_s() - c1;
             g_kscr[i] = k; changed |= 2;
         }
@@ -548,11 +619,12 @@ static int frame(double t)
             g_pop_empty = k == -1;
             if (!g_pop_empty) {
                 c0 = cpu_s();
-                memset(g_bpop, 0, sizeof g_bpop);
-                ui_canvas(&c, g_bpop, W, H, W);
+                memset(g_bpop[g_ipop ^ 1], 0, sizeof g_bpop[0]);
+                ui_canvas(&c, g_bpop[g_ipop ^ 1], W, H, W);
                 draw_top_layer(&c, t);
                 c1 = cpu_s(); M.draw += c1 - c0;
-                SDL_UpdateTexture(g_lpop, NULL, g_bpop, W * 4);
+                send_layer(g_lpop, g_bpop[g_ipop ^ 1], g_bpop[g_ipop], H, &g_vpop);
+                g_ipop ^= 1;
                 M.up += cpu_s() - c1;
             }
             g_kpop = k; changed |= 4;
@@ -583,10 +655,8 @@ static void speed_start(double t, int phase)
 {
     A.st_phase = phase;
     A.st_t0 = t; A.st_next = t + 1.25;
-    A.mode = ST_MODE[phase];
-    if (ST_NICE[phase] != A.nice) set_nice(ST_NICE[phase]);
+    set_draw(ST_DRAW[phase]);
     A.menu = 0; A.pick = 0;
-    keys_reset(); g_soft_key = -3;
     song_from(g_busy_bars);
     measure_start();
 }
@@ -598,13 +668,15 @@ static void speed_end_phase(double t)
     measure_get(r);
     for (i = 0; i < 8; i++) A.st_res[p][i] = r[i];
     A.st_res[p][8] = r[8];
+    A.st_rows[p] = M.frames ? (double)M.rows / M.frames : 0;
     logf_("speed test %d, %s (niceness %d), %.0f s, picker and slide every 1.25 s (slides %d ms): %.1f frames a second; the drawing thread used %.1f%% of the chip "
-          "(drawing %.1f%%, sending to the graphics chip %.1f%%, stacking %.1f%%, presenting %.1f%%); the sound %.1f%% (worst buffer %.0f%%), gaps %.0f",
-          p + 1, ST_NAME[p], A.nice, t - A.st_t0, SLIDE_MS[A.slide_i], r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]);
+          "(drawing %.1f%%, sending to the graphics chip %.1f%%, stacking %.1f%%, presenting %.1f%%), %.0f rows sent a frame; the sound %.1f%% (worst buffer %.0f%%), gaps %.0f",
+          p + 1, DRAWS[ST_DRAW[p]].name, A.nice, t - A.st_t0, SLIDE_MS[A.slide_i], r[0], r[1], r[2], r[3], r[4], r[5], A.st_rows[p], r[6], r[7], r[8]);
     if (p < 2) speed_start(t, p + 1);
     else {
         A.st_phase = -1; A.st_done = 1; A.pick = 0;
-        logf_("speed test done. Now %s, niceness %d; text %s %s", MODE_NAME[A.mode], A.nice, A.style ? "smooth" : "pixel", SIZE_NAME[A.size]);
+        if (A.nice < 10) set_nice(10);
+        logf_("speed test done. Now %s, niceness %d; text %s %s", DRAWS[A.draw].name, A.nice, A.style ? "smooth" : "pixel", SIZE_NAME[A.size]);
         keys_reset();
         song_from(0);
         measure_start();
@@ -653,7 +725,7 @@ static void menu_press(int b, double t)
     if (b == B_LEFT || b == B_RIGHT) {
         if (row == 0) { int k = (A.style * 3 + A.size + d + 6) % 6; A.style = k / 3; A.size = k % 3; set_theme(); }
         else if (row == 1) { A.slide_i = (A.slide_i + d + 6) % 6; logf_("slides: %d ms", SLIDE_MS[A.slide_i]); }
-        else if (row == 2) { A.mode = (A.mode + d + 3) % 3; keys_reset(); g_soft_key = -3; logf_("drawing: %s", MODE_NAME[A.mode]); measure_start(); }
+        else if (row == 2) { set_draw((A.draw + d + 5) % 5); logf_("drawing: %s", DRAWS[A.draw].name); measure_start(); }
         return;
     }
     if (b != B_A) return;
@@ -684,7 +756,7 @@ static void press(int b, double t)
     }
     if (A.st_done == 1) { A.st_done = 2; return; }
     if (A.st_phase >= 0) {
-        if (b == B_B) { logf_("speed test skipped"); A.st_phase = -1; A.pick = 0; A.mode = 2; keys_reset(); measure_start(); }
+        if (b == B_B) { logf_("speed test skipped"); A.st_phase = -1; A.pick = 0; set_draw(4); if (A.nice < 10) set_nice(10); measure_start(); }
         return;
     }
     if (A.pick) {
@@ -715,7 +787,7 @@ static void shots(const char *dir)
     char path[512];
     for (st = 0; st < 2; st++) for (sz = 0; sz < 3; sz++) {
         A.style = st; A.size = sz; scr_theme(st, sz);
-        for (s = 0; s <= S_COUNT + 3; s++) {
+        for (s = 0; s <= S_COUNT + 4; s++) {
             FILE *f;
             double t = 7.3;
             A.menu = 0; A.pick = 0; A.cur = s < S_COUNT ? s : s == S_COUNT ? S_PADS : s == S_COUNT + 1 ? S_CATCHES : S_PADS;
@@ -723,8 +795,15 @@ static void shots(const char *dir)
             if (s == S_COUNT + 1) scr_press(S_CATCHES, B_A, t);
             if (s == S_COUNT + 2) { scr_close_popup(); scr_press(S_PADS, B_X, t); }
             if (s == S_COUNT + 3) { scr_close_popup(); A.pick = 1; A.pick_sel = S_COMPOSE; }
+            if (s == S_COUNT + 4) {   /* pad 8 picked up and held over pad 1 */
+                static const int go[] = { B_RIGHT, B_RIGHT, B_RIGHT, B_DOWN, B_R2, B_UP, B_LEFT, B_LEFT, B_LEFT };
+                unsigned j;
+                A.pick = 0; A.cur = S_PADS;
+                for (j = 0; j < sizeof go / sizeof go[0]; j++) scr_press(S_PADS, go[j], t);
+            }
             draw_soft(g_fb, t, 37);
             if (s == S_COUNT + 2) scr_close_popup();
+            if (s == S_COUNT + 4) { scr_close_popup(); scr_press(S_PADS, B_UP, t); scr_press(S_PADS, B_LEFT, t); scr_press(S_PADS, B_LEFT, t); scr_press(S_PADS, B_LEFT, t); }
             snprintf(path, sizeof path, "%s/%s-%s-%d.ppm", dir, st ? "smooth" : "pixel", SIZE_NAME[sz], s);
             if (!(f = fopen(path, "wb"))) continue;
             fprintf(f, "P6 %d %d 255\n", W, H);
@@ -766,7 +845,7 @@ int main(int argc, char **argv)
     snprintf(logpath, sizeof logpath, "%s/md-screens.log", home ? home : ".");
     if (!shot_dir) g_log = fopen(logpath, "w");
     memset(&A, 0, sizeof A);
-    A.mode = 2; A.slide_i = 3; A.style = 1; A.size = 2;   /* smooth, large: what test 1 ended on */
+    A.draw = 4; A.mode = 2; A.rows = 1; A.slide_i = 3; A.style = 1; A.size = 2;   /* smooth, large: what tests 1 and 2 ended on */
     A.slide_t0 = -1; A.last_btn = -1; A.st_phase = -1; A.prev = S_PADS;
     A.st_len = speed_secs ? atof(speed_secs) : 20;
     if (A.st_len < 2) A.st_len = 2;
@@ -787,12 +866,16 @@ int main(int argc, char **argv)
     SDL_GetRendererInfo(g_ren, &ri);
     fit_output();
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
-    g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
-    g_ltop = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
-    g_lpop = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
-    for (i = 0; i < S_COUNT; i++) g_lscr[i] = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
-    if (!g_tex || !g_ltop || !g_lpop) { logf_("textures failed: %s", SDL_GetError()); return 1; }
-    SDL_SetTextureBlendMode(g_lpop, SDL_BLENDMODE_BLEND);
+    {   /* the colour order the graphics chip takes: SDL converts anything else, pixel by pixel, on every send */
+        int has_argb = 0, has_abgr = 0;
+        for (i = 0; i < (int)ri.num_texture_formats; i++) {
+            if (ri.texture_formats[i] == SDL_PIXELFORMAT_ARGB8888) has_argb = 1;
+            if (ri.texture_formats[i] == SDL_PIXELFORMAT_ABGR8888) has_abgr = 1;
+        }
+        g_native = has_argb || !has_abgr ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_ABGR8888;
+        if (getenv("MD_FORCE_ABGR")) g_native = SDL_PIXELFORMAT_ABGR8888;   /* to check the swapped colours on a PC */
+    }
+    if (make_textures(DRAWS[A.draw].fmt)) return 1;
     SDL_ShowCursor(SDL_DISABLE);
     keys_reset();
 
@@ -800,6 +883,8 @@ int main(int argc, char **argv)
     logf_("SDL %s video, renderer %s, flags 0x%x (accelerated %s, waits for the screen %s), largest texture %dx%d",
           SDL_GetCurrentVideoDriver(), ri.name, ri.flags, ri.flags & SDL_RENDERER_ACCELERATED ? "yes" : "no",
           ri.flags & SDL_RENDERER_PRESENTVSYNC ? "yes" : "no", ri.max_texture_width, ri.max_texture_height);
+    logf_("graphics chip: takes pictures as %s (%s)", SDL_GetPixelFormatName(g_native),
+          g_native == SDL_PIXELFORMAT_ARGB8888 ? "as we draw them, so the colour order changes nothing" : "the other way round to how we draw them, so tests 1 and 2 had SDL swap every pixel");
     logf_("screen: output %d x %d, so the 320 x 240 picture is drawn %g x %g", g_ow, g_oh, (double)g_ow / W, (double)g_oh / H);
     {   /* does presenting wait for the screen? 30 frames as fast as it goes */
         double t0;
@@ -840,15 +925,15 @@ int main(int argc, char **argv)
         if (A.st_phase < 0 && !A.tear && t - last_log >= 5 && now_s() - M.t0 >= 4.5) {
             double r[9];
             measure_get(r);
-            logf_("%s: %.1f frames a second, drawing thread %.1f%% of the chip (drawing %.1f%%, sending %.1f%%, stacking %.1f%%, presenting %.1f%%); sound %.1f%% (worst %.0f%%), gaps %.0f; text %s %s, slides %d ms, screen %s",
-                  MODE_NAME[A.mode], r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], A.style ? "smooth" : "pixel", SIZE_NAME[A.size], SLIDE_MS[A.slide_i], scr_title(A.cur));
+            logf_("%s: %.1f frames a second, drawing thread %.1f%% of the chip (drawing %.1f%%, sending %.1f%%, stacking %.1f%%, presenting %.1f%%), %.0f rows sent a frame; sound %.1f%% (worst %.0f%%), gaps %.0f; text %s %s, slides %d ms, screen %s",
+                  DRAWS[A.draw].name, r[0], r[1], r[2], r[3], r[4], r[5], M.frames ? (double)M.rows / M.frames : 0, r[6], r[7], r[8], A.style ? "smooth" : "pixel", SIZE_NAME[A.size], SLIDE_MS[A.slide_i], scr_title(A.cur));
             measure_start();
             last_log = t;
         }
         if (!frame(t)) SDL_Delay(4);
         else if (!(ri.flags & SDL_RENDERER_PRESENTVSYNC)) SDL_Delay(12);
     }
-    logf_("quit: text %s %s, slides %d ms, drawing %s; sound gaps %d in all", A.style ? "smooth" : "pixel", SIZE_NAME[A.size], SLIDE_MS[A.slide_i], MODE_NAME[A.mode], g_live.gaps);
+    logf_("quit: text %s %s, slides %d ms, drawing %s; sound gaps %d in all", A.style ? "smooth" : "pixel", SIZE_NAME[A.size], SLIDE_MS[A.slide_i], DRAWS[A.draw].name, g_live.gaps);
     if (g_dev) SDL_CloseAudioDevice(g_dev);
     if (g_live.p) md_player_free(g_live.p);
     if (g_live.e) md_destroy(g_live.e);

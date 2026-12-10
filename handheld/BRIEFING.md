@@ -231,6 +231,15 @@ sequencer. Measure early and adjust.
 
   *This adds Settings and Media (music and video files) as screens. In MD Screen Test 2: a quick tap of L1 goes
   back to the screen before, B closes the picker, and the new screen slides in from its side. R1 is free.*
+  *Test 2 results (10 December): full screen works; no sound gaps drawing on change or with the graphics chip. The
+  cost is almost all sending pictures to the graphics chip (SDL's OpenGL ES 1 renderer swaps every pixel to
+  blue-green-red first), not presenting. Test 3 draws in that order and sends only the rows that changed.*
+  *Decided (10 December, Terry): **pads can be moved.** On Pads, R2 picks up the pad, the D-pad moves it, A puts it
+  down and it swaps places with the pad there (B puts it back); also "Move this pad" in the pad's settings. So he
+  can order them by type or however he needs. The phone app can't move pads yet; when the handheld saves its own
+  data, pad positions must stay in step with the phone (anything that refers to a pad by its number moves with it).*
+  *Catches' stars are the phone's 0-5 rating (Capture shelf), for marking the good ones; the handheld shows and sets
+  the same rating.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

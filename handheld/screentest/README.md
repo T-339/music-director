@@ -18,7 +18,7 @@ Your backup should still be in the handheld's **Home** folder from the engine te
 
 1. Connect the RG280V to the PC with the USB-C data cable, open it in File Explorer, open **Apps**, and copy
    `md-screens.opk` into it.
-2. Unplug, find **MD Screen Test 2** in the menu and start it (it replaces Test 1, which you can delete).
+2. Unplug, find **MD Screen Test 3** in the menu and start it (it replaces Tests 1 and 2, which you can delete).
 3. **For the first minute it tests itself**: it opens the picker and slides to the next screen on its own, drawn
    three ways in turn, with a purple banner saying which. Leave it alone (B skips the test). It ends with a box of results: any button
    carries on.
@@ -32,6 +32,8 @@ Your backup should still be in the handheld's **Home** folder from the engine te
    | B, while holding L1 | close the picker and stay where you are |
    | R1 | free for now |
    | D-pad, A, B, X, Y, L2, R2, Start | as in the mock-up on each screen (pads start and stop, lists move, notes go on the Compose timeline). On Media, A plays or pauses, Left/Right skip 10 s, X sets it to play under the band |
+   | R2, on Pads | pick up the pad to move it: the D-pad moves it, **A** puts it down (it swaps places with the pad there, or moves into an empty one), **B** puts it back. Also "Move this pad" in the pad's settings (X) |
+   | X, on Catches | one more star (0 to 5, then none again), the same rating as on the phone |
    | Select | the menu |
 
    The menu (Up/Down pick a row, Left/Right change it, A does it, B closes):
@@ -41,7 +43,7 @@ Your backup should still be in the handheld's **Home** folder from the engine te
    | Part | on Compose only: bass, lead or drums |
    | Text | Pixel or Smooth, small, medium or large (six in all) |
    | Slides | off, 0.1, 0.15, 0.2, 0.3 or 0.5 seconds |
-   | Drawing | software every frame, software on change, or the graphics chip (below) |
+   | Drawing | software every frame, software on change, or the graphics chip three ways (below) |
    | Speed test again | the one-minute test from the start |
    | Tearing test | white bars moving across: if one looks broken or bent part way down, the screen tears |
    | Quit | |
@@ -63,22 +65,22 @@ Your backup should still be in the handheld's **Home** folder from the engine te
 
 ## The speed test
 
-Test 1 showed that drawing every frame in software starves the sound, so Test 2 drops it and compares:
+Test 2 showed the biggest cost is sending pictures to the graphics chip. The graphics chip (through SDL's OpenGL ES 1
+renderer) takes pixels in the order blue, green, red; we drew them red, green, blue, so SDL swapped every pixel of
+every picture before sending it. Test 3 runs the graphics-chip way three times, sending pictures differently:
 
 | Part | What |
 |---|---|
-| 1. Software, on change | the chip draws the whole screen only when something has changed, and every frame during a slide |
-| 2. Graphics chip | the chip draws each screen into its own picture only when it changes; the graphics chip stacks the pictures (top bar, screen, pop-ups and the picker) and slides them |
-| 3. Graphics chip, lower priority | the same, with the drawing thread at a lower priority than the sound, so the sound always goes first |
+| 1. Chip, as test 2 | whole pictures, swapped by SDL |
+| 2. Chip, in its colour order | whole pictures, drawn in the chip's order, so nothing is swapped |
+| 3. Chip, changed rows only | the same, but only the rows that changed since that picture was last sent (on Pads, mostly the progress bars of the pads playing) |
 
 Each runs for 20 seconds, opening the picker and sliding to the next screen every 1.25 seconds, with your song
 started again each time at its busiest part (1:20 in). The log gives, for each: frames a second, how much of the
 chip the drawing thread used, split into drawing, sending pictures to the graphics chip, stacking them, and
-presenting the frame, and the sound's load and gaps. After the test it stays on the graphics chip at the lower
-priority (a program can lower its own priority but can't raise it again); the log notes every 5 seconds what it
-costs as you use it.
-
-Test 2 also asks SDL for its OpenGL ES 2 renderer (Test 1 got OpenGL ES 1) and says in the log which it got.
+presenting the frame, how many rows were sent a frame, and the sound's load and gaps. Afterwards it stays on part
+3, with the drawing thread at a lower priority than the sound (it made no difference to the cost in Test 2, and
+the sound should go first); the log notes every 5 seconds what it costs as you use it.
 
 ## The three ways of drawing
 
@@ -86,9 +88,10 @@ Test 2 also asks SDL for its OpenGL ES 2 renderer (Test 1 got OpenGL ES 1) and s
 |---|---|
 | Software, every frame | the chip draws the whole screen 60 times a second and sends it to the graphics chip to show |
 | Software, on change | the same, but only when something on the screen has changed (a button, the beat, the load meter), and every frame during a slide |
-| Graphics chip | the chip draws each screen into its own picture only when it changes; the graphics chip stacks the pictures (top bar, screen, menu and messages) and slides them, so a slide costs the chip almost nothing |
+| Graphics chip | the chip draws each screen into its own picture only when it changes; the graphics chip stacks the pictures (top bar, screen, menu and messages) and slides them, so a slide costs the chip almost nothing. In the menu three ways: as test 2, in the chip's colour order, and changed rows only |
 
-Software every frame is still in the menu, for comparison.
+The software ways draw in the chip's colour order from Test 3 on. Software every frame is still in the menu, for
+comparison.
 
 ## Building
 
@@ -105,7 +108,8 @@ make opk CROSS=... SDL_INCLUDE=... SDL_LIBDIR=...    # the RG280V, as for ../ben
 
 For testing: `MD_TEST_SECONDS=n` quits after n seconds, `MD_SPEED_SECONDS=n` makes each part of the speed test n
 seconds, `MD_SHOTS=dir` writes pictures of every screen and quits, `MD_FRAMES=dir` saves the first 600 frames
-shown. Under `qemu-mipsel` with SDL's dummy drivers it runs, but its timings mean nothing.
+shown, `MD_FORCE_ABGR=1` draws in the RG280V's colour order on a PC too (SDL swaps it back, so the colours should
+look the same). Under `qemu-mipsel` with SDL's dummy drivers it runs, but its timings mean nothing.
 
 Files: `ui_draw.c` (boxes, dots and text, all in whole numbers: the RG280V's float unit is slow), `screens.c` (the
 eight screens and their buttons, ported from the mock-up), `md_screens.c` (the app: sound, the three ways of drawing,
@@ -129,11 +133,29 @@ busiest part (1:20):
 | Graphics chip | 14 | 11% (drawing 1%, SDL 8%) | 83%, worst buffer 130% | 0 |
 
 - Drawing every frame takes too much: the sound broke up. On change, or the graphics chip, is fine.
-- Most of the cost is SDL presenting the frame, about 6 ms of the chip for each frame shown, even when the graphics
-  chip does the stacking. Our own drawing is cheap. So the fewer frames shown the better, and slides cost what
+- Most of the cost is SDL, about 6 ms of the chip for each frame shown, even when the graphics chip does the
+  stacking (Test 2 found it's sending the pictures, not presenting them). Our own drawing is cheap. So the fewer frames shown the better, and slides cost what
   their frames cost.
 - The tearing test wasn't run.
 
-### Test 2
+### Test 2 (10 December)
+
+The picture filled the screen (1 x 2). SDL had no OpenGL ES 2 renderer on the device, so it used OpenGL ES 1 again.
+All at your song's busiest part, no sound gaps in any:
+
+| Drawing | Frames a second | Drawing thread | Of which sending | Presenting |
+|---|---|---|---|---|
+| Software, on change | 12.6 | 17.0% | 9.2% | 0.6% |
+| Graphics chip | 11.2 | 13.4% | 8.3% | 0.7% |
+| Graphics chip, lower priority | 11.3 | 11.6% | 7.4% | 0.6% |
+
+- Test 1 put the cost down to presenting each frame. Split up, it's almost all **sending pictures** to the graphics
+  chip; presenting is under 1%. Looking at SDL's code: its OpenGL ES 1 renderer only takes blue-green-red pixels,
+  so it was swapping each of ours first. Test 3 measures what that costs.
+- Lower priority for drawing changed nothing measurable, so it's kept (the sound goes first).
+- Afterwards: on Pads with pads playing, 12-14 frames a second and 14-18% of the chip (each pad's progress bar
+  redraws the screen every step); on Catches, 4-5 frames a second and about 4%.
+
+### Test 3
 
 *Waiting for the run on the device.*

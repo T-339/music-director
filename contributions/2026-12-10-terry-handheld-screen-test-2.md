@@ -3,7 +3,7 @@ title: Handheld Phase 2: screen test 2 (full screen, the L1 screen picker, drawi
 who: Terry (T-339)
 ai: Claude Code
 date: 2026-12-10
-status: trying it
+status: ready
 files: handheld/screentest/*, handheld/mockup/index.html, handheld/BRIEFING.md
 idea-board:
 ---
@@ -40,7 +40,7 @@ back, with the text size you liked.
 - [x] Every screen, the picker, Settings and Media drawn to pictures and looked at (`make shots`)
 - [x] Under a virtual X display with OpenGL ES 2: the picker over the dimmed screen, and slides across, up and down
       and diagonally, saved frame by frame and looked at
-- [ ] On the device: full screen, the picker, the speed test's results, and which text size Terry likes
+- [x] On the device (Terry): full screen and the picker work, no sound gaps; results in the README. Followed by Test 3 (`2026-12-10-terry-handheld-screen-test-3.md`)
 
 ## Open questions
 Which text size and typeface. What Settings and Media should really hold. Whether R1 gets a job.

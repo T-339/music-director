@@ -21,6 +21,10 @@
 #define UI_EM     "\x0e"   /* the following text in the highlight colour (yellow, for buttons in the hints) */
 #define UI_EN     "\x0f"   /* back to the normal colour */
 
+/* Set ui_bgr when the picture goes to a graphics chip that takes 0xAABBGGRR (OpenGL ES 1 on the RG280V), so SDL
+   needn't swap every pixel when it sends the picture. Colours are still written 0xAARRGGBB. */
+extern int ui_bgr;
+
 typedef struct { int8_t xo, yo; uint8_t w, h, adv; uint32_t off; } UiGlyph;   /* yo: from the baseline, up is negative */
 typedef struct { const char *style; int size, ascent, descent; const UiGlyph *g; const uint8_t *px; } UiFont;
 

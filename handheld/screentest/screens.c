@@ -72,6 +72,7 @@ static const struct { const char *n, *len; } TRACKS[5] = { { "Sunday tape", "3:4
 
 static struct {
     int sel, rec, pop, popsel;   /* pop: 0 none, 1 pad settings, 2 a catch */
+    int move, move_from;         /* moving a pad (Terry, 10 December): picked up from move_from, now over sel */
     char toast[96]; double toast_t;
     struct { int on, row, style, key, tempo, feel, catch_len, lay_on[L_COUNT], lvl[L_COUNT]; } band;
     struct { int sel, pad; } cat;
@@ -86,7 +87,11 @@ static struct {
 void scr_toast(const char *msg, double t) { snprintf(S.toast, sizeof S.toast, "%s", msg); S.toast_t = t; scr_ver++; }
 int scr_toast_on(double t) { return S.toast[0] && t - S.toast_t < 1.6; }
 int scr_popup_open(void) { return S.pop != 0; }
-void scr_close_popup(void) { if (S.pop) { S.pop = 0; scr_ver++; } }
+void scr_close_popup(void)   /* also puts back a pad being moved */
+{
+    if (S.pop) { S.pop = 0; scr_ver++; }
+    if (S.move) { S.move = 0; S.sel = S.move_from; scr_ver++; }
+}
 
 void scr_init(void)
 {
@@ -249,12 +254,17 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
 
 static void draw_pads(UiCanvas *c, double t)
 {
-    int bh = body_h(), W = 76, H = (bh - 6 - 6) / 4, i, st = stepnow(t), bar = st / 16, beat = (st / 4) % 4;
+    int bh = body_h(), W = 76, H = (bh - 6 - 6) / 4, st = stepnow(t), bar = st / 16, beat = (st / 4) % 4;
     char hb[160];
-    for (i = 0; i < 16; i++) {
-        const Pad *p = &PADS[i];
-        int x = 4 + (i % 4) * (W + 2), y = 3 + (i / 4) * (H + 2), sel = i == S.sel;
-        char num[4];
+    for (int k = 0; k < 16; k++) {
+        /* while a pad is being moved it's drawn last, lifted, over the place it would go; the pad there is shown
+           where it would end up (they swap) */
+        int i = S.move ? (k < 15 ? k + (k >= S.sel) : S.sel) : k;
+        int lifted = S.move && i == S.sel;
+        const Pad *p = &PADS[!S.move ? i : i == S.sel ? S.move_from : i == S.move_from ? S.sel : i];
+        int x = 4 + (i % 4) * (W + 2) - 3 * lifted, y = 3 + (i / 4) * (H + 2) - 3 * lifted, sel = i == S.sel;
+        char num[12];
+        if (lifted) ui_fill(c, x + 5, y + 5, W, H, 0xCC000000u);
         snprintf(num, sizeof num, "%d", i + 1);
         if (!p->n) {
             ui_dashed(c, x, y, W, H, 0xFF394058u);
@@ -276,9 +286,14 @@ static void draw_pads(UiCanvas *c, double t)
             ui_text_fit(c, x + 6, y + H - ui_lh(th.hint) - 2, W - 9, th.hint, p->s == 1 || p->s == 3 ? C_YEL : C_DIM, st2);
             if (on) ui_fill(c, x, y + H - 3, W * (st % (p->bars * 16)) / (p->bars * 16), 3, col);
         }
-        if (sel) ui_frame(c, x, y, W, H, 2, C_YEL);
+        if (sel) ui_frame(c, x, y, W, H, lifted ? 3 : 2, C_YEL);
     }
-    snprintf(hb, sizeof hb, "%s" UI_EM "A" UI_EN " start/stop|" UI_EM "Y" UI_EN " now|" UI_EM "X" UI_EN " settings|" UI_EM "L2" UI_EN " record|bar %d.%d " UI_MID " %d bpm",
+    if (S.move) {
+        snprintf(hb, sizeof hb, UI_EM "D-pad" UI_EN " move|" UI_EM "A" UI_EN " put it here|" UI_EM "B" UI_EN " put it back|Pad %d " UI_ARR " %d", S.move_from + 1, S.sel + 1);
+        hints(c, bh, hb);
+        return;
+    }
+    snprintf(hb, sizeof hb, "%s" UI_EM "A" UI_EN " start/stop|" UI_EM "Y" UI_EN " now|" UI_EM "X" UI_EN " settings|" UI_EM "R2" UI_EN " move|" UI_EM "L2" UI_EN " record|bar %d.%d " UI_MID " %d bpm",
              S.rec ? UI_DOT " REC section D|" : "", bar + 1, beat + 1, BPM);
     hints(c, bh, hb);
 }
@@ -287,17 +302,17 @@ static void draw_padfx(UiCanvas *c)
 {
     static const char *TURN[3] = { "At the end", "Every loop", "Off" }, *ST[3] = { "At the loop", "At the bar", "Straight away" };
     const Pad *p = &PADS[S.sel];
-    Row r[12];
+    Row r[13];
     char ttl[64];
     int bh = body_h();
     r[0] = row_lvl("Volume", p->vol, 0); r[1] = row("Sound", "Saw bass " UI_RIGHT);
     r[2] = row_lvl("Low", p->low + 5, 0); r[3] = row_lvl("Middle", p->mid + 5, 0); r[4] = row_lvl("High", p->high + 5, 0);
     r[5] = row_lvl("Reverb", p->rev, 0); r[6] = row_lvl("Echo", p->echo, 0); r[7] = row_lvl("Pan", p->pan + 5, 0);
     r[8] = row("Turnaround", TURN[p->turn]); r[9] = row("Starts", ST[p->start]);
-    r[10] = row("Fit to another pad" UI_ELL, NULL); r[11] = row("Empty this pad", NULL);
+    r[10] = row("Move this pad", NULL); r[11] = row("Fit to another pad" UI_ELL, NULL); r[12] = row("Empty this pad", NULL);
     snprintf(ttl, sizeof ttl, "Pad %d " UI_MID " %s", S.sel + 1, p->n);
     scr_box(c, 6, 4, 308, bh - 8, ttl);
-    scr_rows(c, r, 12, S.popsel, 11, 4 + scr_box_title_h(), 294, bh - 8 - scr_box_title_h() - 4);
+    scr_rows(c, r, 13, S.popsel, 11, 4 + scr_box_title_h(), 294, bh - 8 - scr_box_title_h() - 4);
     hints(c, bh, UI_EM UI_UP UI_DOWN UI_EN " row|" UI_EM UI_ARL UI_ARR UI_EN " change|" UI_EM "Y" UI_EN " listen|" UI_EM "B" UI_EN " close");
 }
 
@@ -334,7 +349,7 @@ static void draw_catches(UiCanvas *c)
     for (i = 0; i < g_ncatch; i++) {
         Catch *q = &CATCHES[i];
         lab[i][0] = 0;
-        for (k = 0; k < 3; k++) strcat(lab[i], k < q->stars ? UI_STAR : UI_STAR0);
+        for (k = 0; k < 5; k++) strcat(lab[i], k < q->stars ? UI_STAR : UI_STAR0);   /* 0-5, as on the phone */
         strcat(lab[i], " "); strcat(lab[i], q->n);
         snprintf(sub[i], sizeof sub[i], "%d bars", q->bars);
         r[i] = row(lab[i], NULL); r[i].sub = sub[i];
@@ -595,8 +610,8 @@ static void press_pads(int b, double t)
     char m[96];
     if (S.pop == 1) {
         int *k[10] = { &p->vol, NULL, &p->low, &p->mid, &p->high, &p->rev, &p->echo, &p->pan, &p->turn, &p->start };
-        if (b == B_UP) S.popsel = (S.popsel + 11) % 12;
-        else if (b == B_DOWN) S.popsel = (S.popsel + 1) % 12;
+        if (b == B_UP) S.popsel = (S.popsel + 12) % 13;
+        else if (b == B_DOWN) S.popsel = (S.popsel + 1) % 13;
         else if (b == B_LEFT || b == B_RIGHT) {
             int d = b == B_RIGHT ? 1 : -1;
             if (S.popsel == 1) scr_toast("The sound list opens here", t);
@@ -604,10 +619,29 @@ static void press_pads(int b, double t)
             else if (S.popsel >= 2 && S.popsel <= 4) *k[S.popsel] = clamp(*k[S.popsel] + d, -5, 5);
             else if (S.popsel == 7) p->pan = clamp(p->pan + d, -5, 5);
             else if (S.popsel < 10) *k[S.popsel] = clamp(*k[S.popsel] + d, 0, 10);
-        } else if (b == B_A) { if (S.popsel == 10) scr_toast("Pick the pad to fit it to", t); else if (S.popsel == 11) scr_toast("Asks first, then empties it", t); }
+        } else if (b == B_A) {
+            if (S.popsel == 10) { S.pop = 0; S.move = 1; S.move_from = S.sel; }
+            else if (S.popsel == 11) scr_toast("Pick the pad to fit it to", t);
+            else if (S.popsel == 12) scr_toast("Asks first, then empties it", t);
+        }
         else if (b == B_Y) { snprintf(m, sizeof m, "Playing pad %d on its own", S.sel + 1); scr_toast(m, t); }
         else if (b == B_B) S.pop = 0;
         return;
+    }
+    if (S.move) {   /* moving a pad: the D-pad moves it, A (or R2) puts it down, swapping with the pad there */
+        if (b == B_A || b == B_R2) {
+            Pad tmp = PADS[S.move_from];
+            int from = S.move_from;
+            PADS[S.move_from] = PADS[S.sel]; PADS[S.sel] = tmp;
+            S.move = 0;
+            if (from == S.sel) snprintf(m, sizeof m, "Put back");
+            else if (!PADS[from].n) snprintf(m, sizeof m, "Moved to pad %d", S.sel + 1);
+            else snprintf(m, sizeof m, "Pads %d and %d swapped", from + 1, S.sel + 1);
+            scr_toast(m, t);
+            return;
+        }
+        if (b == B_B) { S.move = 0; S.sel = S.move_from; return; }
+        if (b > B_RIGHT) return;
     }
     if (b == B_LEFT) S.sel = S.sel % 4 ? S.sel - 1 : S.sel + 3;
     else if (b == B_RIGHT) S.sel = S.sel % 4 == 3 ? S.sel - 3 : S.sel + 1;
@@ -618,7 +652,7 @@ static void press_pads(int b, double t)
     else if (b == B_X) { if (p->n) { S.pop = 1; S.popsel = 0; } else scr_toast("Nothing on this pad yet", t); }
     else if (b == B_L2) { S.rec = !S.rec; scr_toast(S.rec ? "Recording section D from the next loop" : "Section D saved: 8 bars", t); }
     else if (b == B_START) { int i; for (i = 0; i < 16; i++) if (PADS[i].n && (PADS[i].s == 2 || PADS[i].s == 1)) PADS[i].s = PADS[i].s == 2 ? 3 : 0; scr_toast("Everything stops at the end of the loop", t); }
-    else if (b == B_R2) scr_toast("R2 is free on this screen", t);
+    else if (b == B_R2) { if (p->n) { S.move = 1; S.move_from = S.sel; } else scr_toast("Nothing to move here", t); }
 }
 
 static void press_band(int b, double t)
@@ -676,7 +710,7 @@ static void press_catches(int b, double t)
     else if (b == B_DOWN) S.cat.sel = (S.cat.sel + 1) % g_ncatch;
     else if (b == B_A) { S.pop = 2; S.popsel = 0; }
     else if (b == B_Y) { snprintf(m, sizeof m, "Playing %s", k->n); scr_toast(m, t); }
-    else if (b == B_X) k->stars = (k->stars + 1) % 4;
+    else if (b == B_X) k->stars = (k->stars + 1) % 6;
 }
 
 static void press_song(int b, double t)

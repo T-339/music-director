@@ -83,6 +83,7 @@ kbd{font:600 13px/1 ui-monospace,monospace;border:1px solid var(--rule);border-b
 .tile .pr{position:absolute;left:0;bottom:0;height:3px;background:#fff}
 .tile.sel{outline:2px solid #ffd400;outline-offset:-1px}
 .tile.empty{background:transparent;border:1px dashed #394058;color:#5d6479}
+.tile.lift{outline:3px solid #ffd400;outline-offset:-2px;transform:translate(-3px,-3px);box-shadow:5px 5px 0 rgba(0,0,0,.8);z-index:2}
 .row{display:flex;align-items:center;gap:6px;height:13px;padding:0 4px;border-radius:2px}
 .row.sel{background:#ffd400;color:#000}
 .row .v{margin-left:auto;display:flex;align-items:center;gap:4px}
@@ -192,6 +193,7 @@ const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const DR = ['Kick', 'Snare', 'Hat', 'Open hat'];
 const BTN4 = ['B', 'Y', 'X', 'A'];
 const S = {
+  move: false, moveFrom: 0,   // moving a pad (Terry, 10 December): picked up from moveFrom, now over sel
   scr: 'pads', back: 'pads', sel: 0, ov: null, ovSel: 0, toast: '', toastT: 0, t0: performance.now(),
   band: { on: false, row: 0, style: 0, key: 'D minor', tempo: BPM, feel: 1, catchLen: 4, lay: Object.keys(LN).map((k) => ({ k, on: k !== 'acoustic', lvl: 7 })) },
   cat: { sel: 0, pad: 12 },
@@ -212,16 +214,16 @@ const BACKUPS = [['Backup 9 Dec, 23:00', '412 KB'], ['Backup 2 Dec, 19:10', '388
 /* ---- what each screen is for, and its buttons ---- */
 const INFO = {
   pads: ['Pads', 'Home: your 16 pads from the phone. Start and stop them in time, record sections.',
-    [['D-pad', 'Move between pads'], ['A', 'Start or stop the pad, at the start of the next loop'], ['Y', 'Start or stop it straight away'], ['X', 'The pad’s settings'], ['L2', 'Record a section: starts with the next loop, press again to finish'], ['Start', 'Stop everything at the end of the loop'], ['R2', 'Free'], ['B', 'Nothing (this is the top)']],
+    [['D-pad', 'Move between pads'], ['A', 'Start or stop the pad, at the start of the next loop'], ['Y', 'Start or stop it straight away'], ['X', 'The pad’s settings'], ['L2', 'Record a section: starts with the next loop, press again to finish'], ['Start', 'Stop everything at the end of the loop'], ['R2', 'Pick up the pad to move it: the D-pad moves it, A puts it down (it swaps with the pad there), B puts it back. Decided 10 December: Terry wants to put his pads in any order'], ['B', 'Nothing (this is the top)']],
     ['Should an empty pad open Compose when you press A on it?', 'Is “straight away” on Y handy, or rarely wanted?']],
   padfx: ['Pad settings', 'One pad’s sound, as the long-press sheet on the phone.',
-    [['Up / Down', 'Pick a row'], ['Left / Right', 'Change the value'], ['A', 'Do an action row (fit, empty)'], ['Y', 'Hear the pad on its own while you change it'], ['B', 'Close']],
+    [['Up / Down', 'Pick a row'], ['Left / Right', 'Change the value'], ['A', 'Do an action row (move, fit, empty)'], ['Y', 'Hear the pad on its own while you change it'], ['B', 'Close']],
     ['Too many rows for this screen? Fit to another pad could move to a second page.']],
   band: ['Band', 'Steer the band and catch what you like. Comes alive in Phase 3, when the band brain is ported.',
     [['Start', 'Start or stop the band'], ['Up / Down', 'Pick a row'], ['Left / Right', 'Change style, key, tempo or feel; a layer’s level'], ['A', 'A layer on or off'], ['X', 'Hear that layer alone'], ['R2', 'Catch the last bars'], ['L2', 'How many bars a catch takes: 2, 4, 8 or 16'], ['Y', 'Roll the dice: new sounds and style']],
     ['Feel stands in for the game states (calm to danger). Keep it, or leave the game side to the phone?']],
   catches: ['Catches', 'The shelf: keep the layers you want and put them on a pad.',
-    [['Up / Down', 'Pick a catch'], ['A', 'Open it: layers, save to a pad, edit the notes'], ['Y', 'Listen to it'], ['X', 'Give it a star'], ['B', 'Close what’s open']],
+    [['Up / Down', 'Pick a catch'], ['A', 'Open it: layers, save to a pad, edit the notes'], ['Y', 'Listen to it'], ['X', 'One more star (0 to 5, then none again): the same rating as on the phone’s Capture shelf, to mark the good ones'], ['B', 'Close what’s open']],
     ['Catches come from the band, so until Phase 3 they come from your phone’s backup.']],
   song: ['Song', 'Sections in order, with the drum part each one gets.',
     [['Up / Down', 'Song order or the sections list'], ['Left / Right', 'Move along the song'], ['A', 'Play from here (order) or loop this section (list)'], ['X', 'Change this block to the next section'], ['R2', 'Add a copy after this block'], ['L2', 'Remove this block'], ['Start', 'Play the whole song from the top, or stop']],
@@ -282,8 +284,10 @@ function rows(list, sel, x, y, w) {
 function scrPads() {
   const bar = Math.floor(stepNow() / 16), beat = Math.floor(stepNow() / 4) % 4;
   let h = '', W = 76, H = 49;
-  PADS.forEach((p, i) => {
-    const x = 4 + (i % 4) * (W + 2), y = 3 + Math.floor(i / 4) * (H + 2), sel = i === S.sel ? ' sel' : '';
+  // while a pad is being moved it's lifted over the place it would go, and the pad there shows where it would end up
+  const shown = PADS.map((p, i) => !S.move ? p : i === S.sel ? PADS[S.moveFrom] : i === S.moveFrom ? PADS[S.sel] : p);
+  shown.forEach((p, i) => {
+    const x = 4 + (i % 4) * (W + 2), y = 3 + Math.floor(i / 4) * (H + 2), sel = i === S.sel ? (S.move ? ' sel lift' : ' sel') : '';
     if (!p) { h += `<div class="tile empty${sel}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px"><div class="n">${i + 1}</div><div class="t">Empty</div></div>`; return; }
     const c = LC[p.l], on = p.s === 'on' || p.s === 'stop';
     const bg = on ? `background:color-mix(in srgb,${c} 38%,#1d2232)` : '';
@@ -291,12 +295,13 @@ function scrPads() {
     const wait = p.s === 'wait' ? `<span class="st" style="color:#ffd400">starts in ${4 - (bar % 4)}</span>` : p.s === 'stop' ? `<span class="st" style="color:#ffd400">stops in ${4 - (bar % 4)}</span>` : `<span class="st dim">${p.bars} bars · ${LN[p.l]}</span>`;
     h += `<div class="tile${sel}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px;border-left:3px solid ${c};${bg}"><div class="n">${i + 1}</div><div class="t">${esc(p.n)}</div>${wait}${on ? `<div class="pr" style="width:${prog}%;background:${c}"></div>` : ''}</div>`;
   });
+  if (S.move) return h + hint(`<em>D-pad</em> move <em>A</em> put it here <em>B</em> put it back · pad ${S.moveFrom + 1} → ${S.sel + 1}`);
   const rec = S.rec ? `<span style="color:#ff5d5d">● REC section D</span> ` : '';
-  return h + hint(`${rec}<em>A</em> start/stop <em>Y</em> now <em>X</em> settings <em>L2</em> record · bar ${bar + 1}.${beat + 1} · ${BPM} bpm`);
+  return h + hint(`${rec}<em>A</em> start/stop <em>Y</em> now <em>X</em> settings <em>R2</em> move <em>L2</em> record · bar ${bar + 1}.${beat + 1} · ${BPM} bpm`);
 }
 function scrPadfx() {
   const p = PADS[S.sel], TURN = ['At the end', 'Every loop', 'Off'], ST = ['At the loop', 'At the bar', 'Straight away'];
-  const list = [['Volume', lvl(p.vol, 10)], ['Sound', 'Saw bass ▸'], ['Low', lvl(p.low + 5, 10)], ['Middle', lvl(p.mid + 5, 10)], ['High', lvl(p.high + 5, 10)], ['Reverb', lvl(p.rev, 10)], ['Echo', lvl(p.echo, 10)], ['Pan', lvl(p.pan + 5, 10)], ['Turnaround', TURN[p.turn]], ['Starts', ST[p.start]], ['Fit to another pad…', ''], ['Empty this pad', '']];
+  const list = [['Volume', lvl(p.vol, 10)], ['Sound', 'Saw bass ▸'], ['Low', lvl(p.low + 5, 10)], ['Middle', lvl(p.mid + 5, 10)], ['High', lvl(p.high + 5, 10)], ['Reverb', lvl(p.rev, 10)], ['Echo', lvl(p.echo, 10)], ['Pan', lvl(p.pan + 5, 10)], ['Turnaround', TURN[p.turn]], ['Starts', ST[p.start]], ['Move this pad', ''], ['Fit to another pad…', ''], ['Empty this pad', '']];
   return `<div class="box" style="left:6px;top:4px;right:6px;bottom:4px"><div class="ttl">Pad ${S.sel + 1} · ${esc(p.n)}</div>${rows(list, S.ovSel, 5, 22, 286)}</div>` + hint('<em>↑↓</em> row <em>←→</em> change <em>Y</em> listen <em>B</em> close');
 }
 function scrBand() {
@@ -316,7 +321,7 @@ function scrBand() {
 }
 function scrCatches() {
   const c = S.cat;
-  const list = CATCHES.map((k, i) => [`${'★'.repeat(k.stars)}${'☆'.repeat(3 - k.stars)} ${k.n} <span class="dim">${k.bars} bars</span>`, k.ls.map((l) => `<span class="dot" style="background:${LC[l]}"></span>`).join('')]);
+  const list = CATCHES.map((k, i) => [`${'★'.repeat(k.stars)}${'☆'.repeat(5 - k.stars)} ${k.n} <span class="dim">${k.bars} bars</span>`, k.ls.map((l) => `<span class="dot" style="background:${LC[l]}"></span>`).join('')]);
   let h = rows(list, c.sel, 4, 4, 312);
   h += `<div class="dim" style="position:absolute;left:8px;top:${12 + list.length * 13}px;right:8px">Caught on the band screen (R2), or from your phone's backup.</div>`;
   if (S.ov === 'catch') {
@@ -436,7 +441,7 @@ function hitRow(btn) {
 }
 
 /* ---- the buttons ---- */
-function go(scr) { S.scr = scr; S.ov = null; S.ovSel = 0; if (TABS.includes(scr)) S.back = scr; if (location.hash !== '#' + scr) location.hash = scr; }
+function go(scr) { if (S.move) { S.move = false; S.sel = S.moveFrom; } S.scr = scr; S.ov = null; S.ovSel = 0; if (TABS.includes(scr)) S.back = scr; if (location.hash !== '#' + scr) location.hash = scr; }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function press(b) {
   if (b === 'L1' || b === 'R1') { if (S.ov) S.ov = null; const i = TABS.indexOf(S.back), n = TABS[(i + (b === 'R1' ? 1 : TABS.length - 1)) % TABS.length]; go(n); return; }
@@ -447,6 +452,17 @@ function press(b) {
 }
 function padsPress(b) {
   const p = PADS[S.sel];
+  if (S.move) {   // the D-pad moves the lifted pad, A (or R2) puts it down, swapping with the pad there
+    if (b === 'A' || b === 'R2') {
+      const f = S.moveFrom;
+      [PADS[f], PADS[S.sel]] = [PADS[S.sel], PADS[f]];
+      S.move = false;
+      toast(f === S.sel ? 'Put back' : !PADS[f] ? 'Moved to pad ' + (S.sel + 1) : 'Pads ' + (f + 1) + ' and ' + (S.sel + 1) + ' swapped');
+      return;
+    }
+    if (b === 'B') { S.move = false; S.sel = S.moveFrom; return; }
+    if (!['Up', 'Down', 'Left', 'Right'].includes(b)) return;
+  }
   if (b === 'Left') S.sel = S.sel % 4 ? S.sel - 1 : S.sel + 3;
   else if (b === 'Right') S.sel = S.sel % 4 === 3 ? S.sel - 3 : S.sel + 1;
   else if (b === 'Up') S.sel = (S.sel + 12) % 16;
@@ -456,12 +472,12 @@ function padsPress(b) {
   else if (b === 'X') { if (p) { S.ov = 'padfx'; S.ovSel = 0; } else toast('Nothing on this pad yet'); }
   else if (b === 'L2') { S.rec = !S.rec; toast(S.rec ? 'Recording section D from the next loop' : 'Section D saved: 8 bars'); }
   else if (b === 'Start') { for (const q of PADS) if (q && (q.s === 'on' || q.s === 'wait')) q.s = q.s === 'on' ? 'stop' : 'off'; toast('Everything stops at the end of the loop'); }
-  else if (b === 'R2') toast('R2 is free on this screen');
+  else if (b === 'R2') { if (p) { S.move = true; S.moveFrom = S.sel; } else toast('Nothing to move here'); }
 }
 function padfxPress(b) {
   const p = PADS[S.sel], keys = ['vol', 'snd', 'low', 'mid', 'high', 'rev', 'echo', 'pan', 'turn', 'start'];
-  if (b === 'Up') S.ovSel = (S.ovSel + 11) % 12;
-  else if (b === 'Down') S.ovSel = (S.ovSel + 1) % 12;
+  if (b === 'Up') S.ovSel = (S.ovSel + 12) % 13;
+  else if (b === 'Down') S.ovSel = (S.ovSel + 1) % 13;
   else if (b === 'Left' || b === 'Right') {
     const d = b === 'Right' ? 1 : -1, k = keys[S.ovSel];
     if (!k) return;
@@ -469,7 +485,7 @@ function padfxPress(b) {
     else if (k === 'snd') toast('The sound list opens here');
     else if (k === 'low' || k === 'mid' || k === 'high' || k === 'pan') p[k] = clamp(p[k] + d, -5, 5);
     else p[k] = clamp(p[k] + d, 0, 10);
-  } else if (b === 'A') { if (S.ovSel === 10) toast('Pick the pad to fit it to'); else if (S.ovSel === 11) toast('Asks first, then empties it'); }
+  } else if (b === 'A') { if (S.ovSel === 10) { S.ov = null; S.move = true; S.moveFrom = S.sel; } else if (S.ovSel === 11) toast('Pick the pad to fit it to'); else if (S.ovSel === 12) toast('Asks first, then empties it'); }
   else if (b === 'Y') toast('Playing pad ' + (S.sel + 1) + ' on its own');
   else if (b === 'B') S.ov = null;
 }
@@ -510,7 +526,7 @@ function catPress(b) {
   else if (b === 'Down') c.sel = (c.sel + 1) % CATCHES.length;
   else if (b === 'A') { S.ov = 'catch'; S.ovSel = 0; }
   else if (b === 'Y') toast('Playing ' + k.n);
-  else if (b === 'X') k.stars = (k.stars + 1) % 4;
+  else if (b === 'X') k.stars = (k.stars + 1) % 6;
 }
 function songPress(b) {
   const g = S.song;

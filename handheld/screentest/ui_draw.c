@@ -20,6 +20,11 @@ void ui_clip(UiCanvas *c, int x, int y, int w, int h)
     c->cy1 = y + h > c->h ? c->h : y + h;
 }
 
+int ui_bgr;
+
+/* colours are written 0xAARRGGBB; with ui_bgr set, red and blue swap places as they go into the picture */
+static inline uint32_t order(uint32_t col) { return ui_bgr ? (col & 0xFF00FF00u) | (col >> 16 & 0xFFu) | (col & 0xFFu) << 16 : col; }
+
 uint32_t ui_mix(uint32_t a, uint32_t b, int pct)
 {
     uint32_t r = (((a >> 16) & 255) * pct + ((b >> 16) & 255) * (100 - pct)) / 100;
@@ -55,6 +60,7 @@ void ui_fill(UiCanvas *c, int x, int y, int w, int h, uint32_t col)
 {
     int x0 = x + c->ox, y0 = y + c->oy, x1 = x0 + w, y1 = y0 + h, i, j;
     unsigned a = col >> 24;
+    col = order(col);
     if (x0 < c->cx0) x0 = c->cx0;
     if (y0 < c->cy0) y0 = c->cy0;
     if (x1 > c->cx1) x1 = c->cx1;
@@ -146,6 +152,7 @@ static void draw_glyph(UiCanvas *c, int x, int base, const UiFont *f, unsigned c
     g = &f->g[ch];
     if (!g->w) return;
     src = f->px + g->off;
+    col = order(col);
     gx = x + g->xo + c->ox;
     gy = base + g->yo + c->oy;
     i1 = g->w; j1 = g->h;
