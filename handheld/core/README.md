@@ -214,6 +214,21 @@ to a page stops the program while the system finds one: mid-song, when a part fi
 burst in one buffer (test 4's worst live buffer came as the voices first reached 57). `md_create` now writes to
 every page of its buffers, putting back what is there.
 
+On the device (test 5) the four-at-a-time mixing barely helped (47.7% against 47.9%; 31.9% at 32 kHz, was 34.8%):
+four at a time takes 21 cycles a sample against 26. The waiting is in reading and writing memory, not in the sums,
+so the next step is fewer passes over it.
+
+**Fewer passes.** A note's last step used to be four or five passes over its block: the envelope (read and write the
+note), then into the left and right buses, then into each send, each reading the note again. `voice_out` does it in
+one: the envelope, both buses and up to two sends together, so the note is read once and nothing is written back.
+The same sums in the same order, so the sound is the same, bit for bit. (A note with a dry lowpass, a shaper after
+its envelope, or all three sends takes the old way; Terry's song has none of the first, and 1% of the second.)
+**Plucked strings in a shorter loop.** For nearly all of a plucked note (playing at rate 1, past its first 30 to 40
+samples, still sounding: 99.9% of the samples in Terry's song), each sample out makes exactly one new sample of the
+string, so a short loop does it with none of the general loop's tests, two samples side by side. Its smoothing is
+written as one multiply-add on the last value rather than two steps, so the chip waits one step instead of two; that
+changes the rounding only (Terry's song within one step of 16-bit sound of before, -112 dB).
+
 ## Rules the engine keeps
 
 - No memory is allocated after `md_create`. The voices, string buffers and delay lines are all made up front.

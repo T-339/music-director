@@ -175,6 +175,11 @@ sequencer. Measure early and adjust.
   four samples at a time, runs plucked strings a block at a time, and touches its memory at start-up (64 times real
   time on a PC, was 43). Question for the Phase 2 planning: is 46 to 64 ms of delay between a button and its sound
   acceptable? Pads launch on the beat, scheduled ahead, so only instant sounds would feel it.*
+  *Test 5 (10 December): four-at-a-time mixing barely helped (47.7% at 44.1 kHz, 31.9% at 32 kHz): the chip waits on
+  memory, not sums. Live at 44.1 kHz with 1024 frames the busiest stretch (1:24 to 1:51) sat at about 100%. Terry's
+  answer on composing (step entry) settles the delay question: 2048 frames is fine. Version 6 makes fewer passes over
+  memory per note and gives plucked notes a shorter loop, and the engine test now plays live at 32 kHz with 2048
+  frames, the running plan unless 44.1 kHz comes within reach.*
   - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
     listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*
   - *Voices: the demo song needs up to 45 at once and Terry's song up to 101; plan on 64, not 32.*

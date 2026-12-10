@@ -31,10 +31,10 @@ works as before.
    | Select | quit |
 
    With a backup, the timing takes a little longer (it also times the first 30 seconds of your song twice),
-   and then your song plays from the top, starting again 3 seconds after it ends. The sound buffer starts at
-   1024 frames, the plan since the second test.
+   and then your song plays from the top, starting again 3 seconds after it ends. From version 6 it starts at
+   32 kHz with a 2048-frame buffer (64 ms), the plan now.
 5. Let it play for a minute or so (with a song, let it play right through once: the log notes the load every
-   5 seconds, so it shows which parts are heaviest). If it crackles, try R1 for a bigger buffer, and Start for 32 kHz. Then quit with
+   5 seconds, so it shows which parts are heaviest). If it crackles, try X for fewer voices. Then quit with
    Select.
 6. Plug the cable back in, open **Home**, copy `md-bench.log` and `md-bench-profile.txt` to the PC, and send both to
    Claude.
@@ -50,7 +50,7 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 - **The chip itself** (about 2 seconds): how many clock cycles a floating-point add, a multiply-add, a
   whole-number add, a filter (floating point and fixed point), `powf`, `sinf`, `expf` and a divide take; from
   version 4 also converting float to fixed point and back, mixing one block into another, and a read that misses the
-  cache. Also a
+  cache; from version 6 storing and reading memory on their own. Also a
   multiply on a tiny number (a denormal) with the chip's flush-to-zero bit off and on, and whether the bit stays on
   when set: if it doesn't, each tiny number traps to the kernel, one suspect for the load spikes.
 - **Silence:** what the engine costs with nothing playing.
@@ -62,7 +62,8 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
   cost while music plays.
 - **Your song** (with a backup), 64 voices: the first 30 seconds at 44.1 kHz and at 32 kHz. Each gives the average
   load and the worst buffer of 1024 frames, split into planning the notes (setting up voices) and making the sound;
-  the 44.1 kHz run also lists its six worst buffers, with when in the song they came and how many voices sounded.
+  the 44.1 kHz run also lists its six worst buffers, with when in the song they came and how many voices sounded
+  (from version 6 also how much of each was this program's own time: the rest was taken by something else).
 - **Where the time goes** (version 4 on): during the 44.1 kHz run a sampling profiler notes where the program is
   about every millisecond, into `md-bench-profile.txt`. `python3 tools/profile_map.py md-bench-profile.txt
   bench/md-bench.full` (from `handheld/`) turns that into a list of the engine's functions and source lines by share
@@ -70,7 +71,8 @@ All times are microseconds of CPU per sample of sound. At 44.1 kHz a sample last
 build is reproducible: the same commit and toolchain give the identical binary, so it can be rebuilt to read an old
 profile.
 - **Live:** the load, the peak and the gaps (crackles) while the band plays through the speaker. With a song, every
-  5 seconds: where it is in the song, the load over those 5 seconds, the worst buffer and the voices sounding, with
+  5 seconds: where it is in the song, the load over those 5 seconds, the worst buffer (from version 6 with how much of
+  it was the sound thread's own time) and the voices sounding, with
   which filters and priority. Once, at the start: the sound thread's priority and whether its flush bit is on. The
   screen is redrawn 10 times a second, to leave the chip for the sound.
 
@@ -95,6 +97,11 @@ Second run (2026-12-09), after the rework:
   each; a whole-number add under 2. A float biquad filter costs 79 cycles a sample, the same in fixed point 36
   (2.2 times faster). `powf` 1372 cycles, `sinf` 463, `expf` 417, a divide 45: never per sample.
 
+**Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip
+for the sound; a voice pool of about 32 with stealing. If a busy song needs more, the next speed-ups are fixed-point
+filters (2.2 times faster on the device) and the plucked strings, and trying a real-time priority for the audio
+thread to get back to 512 frames.
+
 Third run (2026-12-09), with Terry's song (142 bpm, up to 101 notes at once; see `../core/README.md`):
 
 - **The song is about four times the band.** Its first 30 s took 71% of the chip at 44.1 kHz (64 voices; 48 voices
@@ -109,9 +116,10 @@ A repeat of the same build (10 December, the old copy was still in Apps) agreed:
 lighter parts, 87 to 90% from 1:52 to 2:02 and 2:47 to 3:02, 16 gaps; worst buffers near 200% all through.
 
 So the song needs the engine about 2 to 3 times faster for its busiest parts to sit at half the chip at 44.1 kHz.
+The first step is fixed-point filters (the largest single cost), with B to compare them on the device.
 
 Each build now shows its number on screen, in the menu name and on the log's first line (version 3: fixed-point
-filters; 4: where the time goes; 5: four samples at a time), so an old copy left in Apps is easy to spot.
+filters; 4: where the time goes; 5: four samples at a time; 6: fewer passes, and 32 kHz), so an old copy left in Apps is easy to spot.
 
 Fourth run (10 December), test 3 with fixed-point filters:
 
@@ -145,12 +153,24 @@ Fifth run (10 December), test 4:
 So version 5 mixes four samples at a time, runs the plucked strings a block at a time, and touches the engine's
 memory at start-up (see `../core/README.md`, Speed). It adds a timing of the four-at-a-time mix and profiles with a
 POSIX timer (1 ms).
-The first step is fixed-point filters (the largest single cost), with B to compare them on the device.
 
-**Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip
-for the sound; a voice pool of about 32 with stealing. If a busy song needs more, the next speed-ups are fixed-point
-filters (2.2 times faster on the device) and the plucked strings, and trying a real-time priority for the audio
-thread to get back to 512 frames.
+Sixth run (10 December), test 5:
+
+- **Mixing four at a time barely helped:** the song's first 30 s took 47.7% of the chip at 44.1 kHz (was 47.9%), and
+  31.9% at 32 kHz (was 34.8%). The chip mixes four at a time in 21 cycles a sample against 26 one at a time: the
+  waiting is in reading and writing memory, not in the sums.
+- **Live at 44.1 kHz, 1024 frames:** 53 to 73% up to 1:20, then about 100% from 1:24 to 1:51 (57 to 64 voices), and
+  4 gaps from single buffers of 215 to 275%.
+- **The profile** (14,331 samples, enough to trust): plucked strings 21%, sending notes to the left and right
+  buses 11%, the filters 10% plus 7% getting into and out of fixed point, the other sources 9%, the reverb 8%, the
+  sends 5%, the envelope 4%.
+- **The worst buffer moves** (6.1 s in test 4, 7.8 s in test 5), so it isn't a particular moment in the song.
+
+So version 6 writes each note into its buses in one pass (envelope, left, right and sends together), and runs the
+usual stretch of a plucked note (rate 1, after its first few samples) in a shorter loop, two samples side by side.
+It also times storing and reading memory on their own, and, for the worst buffers and live, how much of the time was
+the sound thread's own (the rest was taken by something else on the chip). Live now starts at **32 kHz with a
+2048-frame buffer**, Terry's choice: step entry doesn't need a quick response.
 
 ## Building
 

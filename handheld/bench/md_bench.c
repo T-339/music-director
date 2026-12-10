@@ -36,15 +36,15 @@
 #include "../phase0/font5x7.h"
 
 /* Each build sent to the device says which it is, on screen and in the log, so an old copy left in Apps shows up */
-#define BENCH_VERSION "5"
-#define BENCH_WHAT "four samples at a time"
+#define BENCH_VERSION "6"
+#define BENCH_WHAT "fewer passes, and 32 kHz"
 
 #define SCREEN_W 320
 #define SCREEN_H 240
 #define POOL 64            /* voice pool for the live band */
 #define FRAMES 512         /* md-core is given at most this many frames at a time */
 static const int g_bufsizes[3] = { 512, 1024, 2048 };
-static int g_bufi = 1;   /* 1024 frames, the plan since the second engine test */
+static int g_bufi = 2;   /* 2048 frames: Terry's step-entry plan doesn't need quick response (since test 6) */
 
 /* ------------------------------------------------------------------ log */
 
@@ -249,6 +249,27 @@ static void micro(int mhz)
         }
         t = now_s() - t; g_sinkf = mixb[9];
         micro_line("the same, four samples at a time, per sample", t, (double)(N / 64) * 64, mhz);
+        t = now_s();
+        for (r = 0; r < N / 64; r++) {   /* storing only: what writing memory costs on its own */
+            float g = g_kf;
+            float *restrict o = mixb;
+            for (j = 0; j < 64; j += 4) { o[j] = g; o[j + 1] = g; o[j + 2] = g; o[j + 3] = g; }
+            KEEP(r);
+        }
+        t = now_s() - t; g_sinkf = mixb[9];
+        micro_line("storing a block (no reading), per sample", t, (double)(N / 64) * 64, mhz);
+        t = now_s();
+        {
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+            for (r = 0; r < N / 64; r++) {   /* reading only */
+                const float *x = buf;
+                for (j = 0; j < 64; j += 4) { a0 += x[j]; a1 += x[j + 1]; a2 += x[j + 2]; a3 += x[j + 3]; }
+                KEEP(r);
+            }
+            g_sinkf = a0 + a1 + a2 + a3;
+        }
+        t = now_s() - t;
+        micro_line("reading a block (adding it up), per sample", t, (double)(N / 64) * 64, mhz);
     }
     {   /* reading memory the cache does not hold: 4 MB, each read on a new cache line */
         size_t sz = 4u << 20, stride = 32, pos = 0;   /* a cache line apart: each read misses */
@@ -614,7 +635,9 @@ static void prof_stop(const char *home, const char *what)
 /* Time the song offline: `secs` of it from the top, in buffers of 1024 frames, as the live sound would ask.
    fixed: the filters in fixed point (the default) or float; rt: at real-time priority. The worst buffer is split
    into planning the notes (md_player_run: voices set up) and making the sound (md_render). */
-typedef struct { double usps, worst, worst_plan, worst_render; int peak, stolen; double top[6], top_at[6]; int top_v[6]; } SongTime;
+typedef struct { double usps, worst, worst_plan, worst_render; int peak, stolen; double top[6], top_at[6], top_cpu[6]; int top_v[6]; } SongTime;
+/* the CPU time this thread has used (only while it ran: time taken by other programs or the system isn't in it) */
+static double cpu_s(void) { struct timespec ts; return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 ? ts.tv_sec + ts.tv_nsec * 1e-9 : 0; }
 static void song_time(int sr, int voices, double secs, int fixed, SongTime *r)
 {
     int j;
@@ -631,11 +654,12 @@ static void song_time(int sr, int voices, double secs, int fixed, SongTime *r)
     md_player_song(p, 0);
     while (done < frames) {
         int n = frames - done > 1024 ? 1024 : (int)(frames - done);
-        double t0 = now_s(), t1, t2, per = (double)sr / n;
+        double c0 = cpu_s(), t0 = now_s(), t1, t2, c2, per = (double)sr / n;
         md_player_run(p, md_time(e) + 0.25);
         t1 = now_s();
         md_render(e, buf, n);
         t2 = now_s();
+        c2 = cpu_s();
         total += t2 - t0;
         if ((t2 - t0) * per > r->worst) r->worst = (t2 - t0) * per;
         if ((t1 - t0) * per > r->worst_plan) r->worst_plan = (t1 - t0) * per;
@@ -645,8 +669,8 @@ static void song_time(int sr, int voices, double secs, int fixed, SongTime *r)
             if (ld > r->top[5]) {
                 MdStats st;
                 md_stats(e, &st);
-                for (j = 5; j > 0 && r->top[j - 1] < ld; j--) { r->top[j] = r->top[j - 1]; r->top_at[j] = r->top_at[j - 1]; r->top_v[j] = r->top_v[j - 1]; }
-                r->top[j] = ld; r->top_at[j] = (double)done / sr; r->top_v[j] = st.voices_active;
+                for (j = 5; j > 0 && r->top[j - 1] < ld; j--) { r->top[j] = r->top[j - 1]; r->top_at[j] = r->top_at[j - 1]; r->top_v[j] = r->top_v[j - 1]; r->top_cpu[j] = r->top_cpu[j - 1]; }
+                r->top[j] = ld; r->top_at[j] = (double)done / sr; r->top_v[j] = st.voices_active; r->top_cpu[j] = (c2 - c0) * per;
             }
         }
         done += n;
@@ -667,7 +691,8 @@ typedef struct {
     MdPlayer *p;             /* playing the song from the backup, or NULL: the band */
     Sched sc;
     int freq, frames;
-    volatile double win_busy, win_audio, win_peak;   /* since the last log line: CPU seconds, audio seconds, worst buffer */
+    volatile double win_busy, win_audio, win_peak, win_peak_cpu;   /* since the last log line: seconds busy, audio seconds, worst buffer
+                                                                     (and the sound thread's own CPU time in it) */
     float buf[2 * FRAMES];
     volatile double load_avg, load_peak;
     volatile int gaps, callbacks, voices;
@@ -683,6 +708,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
 {
     Live *a = (Live *)ud;
     Uint64 t0 = SDL_GetPerformanceCounter();
+    double c0 = cpu_s();
     Sint16 *out = (Sint16 *)stream;
     int frames = len / 4, done = 0, i;
     if (a->last && a->callbacks > a->freq / frames) {
@@ -712,7 +738,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         double busy = (double)(SDL_GetPerformanceCounter() - t0) / g_pf, load = busy * a->freq / frames;
         MdStats ms;
         a->win_busy += busy; a->win_audio += (double)frames / a->freq;
-        if (load > a->win_peak) a->win_peak = load;
+        if (load > a->win_peak) { a->win_peak = load; a->win_peak_cpu = (cpu_s() - c0) * a->freq / frames; }
         md_stats(a->e, &ms);
         a->voices = ms.voices_active;
         a->load_avg = a->load_avg * 0.9 + load * 0.1;
@@ -801,7 +827,7 @@ int main(int argc, char **argv)
     MdSettings st;
     char logpath[512], name[40];
     const char *home = getenv("HOME"), *test_secs = getenv("MD_TEST_SECONDS");
-    int running = 1, i, steps, step = 0, mhz, rate_hi = 1;
+    int running = 1, i, steps, step = 0, mhz, rate_hi = 0;   /* live at 32 kHz: Terry's choice */
     double fx_worst, band_us, band_dry_us, band_worst, band32_us, band32_worst, lo = 1e9, hi = 0;
     SongTime sgt[2];
     double song_secs = 0, song_t0 = 0, song_end = -1;
@@ -904,12 +930,13 @@ int main(int argc, char **argv)
             if (k == 0) prof_start();
             song_time(srs[k], 64, song_secs, 1, &sgt[k]);
             if (k == 0) {
+                char tb[400];
+                int q, o = 0;
                 prof_stop(home ? home : ".", "the song's first 30 s, 44.1 kHz");
-                logf_("timing: its six worst buffers: %.0f%% at %.1f s (%d voices), %.0f%% at %.1f s (%d), %.0f%% at %.1f s (%d), "
-                      "%.0f%% at %.1f s (%d), %.0f%% at %.1f s (%d), %.0f%% at %.1f s (%d)",
-                      sgt[0].top[0] * 100, sgt[0].top_at[0], sgt[0].top_v[0], sgt[0].top[1] * 100, sgt[0].top_at[1], sgt[0].top_v[1],
-                      sgt[0].top[2] * 100, sgt[0].top_at[2], sgt[0].top_v[2], sgt[0].top[3] * 100, sgt[0].top_at[3], sgt[0].top_v[3],
-                      sgt[0].top[4] * 100, sgt[0].top_at[4], sgt[0].top_v[4], sgt[0].top[5] * 100, sgt[0].top_at[5], sgt[0].top_v[5]);
+                for (q = 0; q < 6 && sgt[0].top[q] > 0; q++)   /* "of which this program" is its own CPU time: the rest went to others */
+                    o += snprintf(tb + o, sizeof tb - o, "%s%.0f%% at %.1f s (%d voices; this program %.0f%%)", q ? ", " : "",
+                                  sgt[0].top[q] * 100, sgt[0].top_at[q], sgt[0].top_v[q], sgt[0].top_cpu[q] * 100);
+                logf_("timing: its six worst buffers: %s", tb);
             }
             logf_("timing: the song's first %.0f s at %d Hz: %.2f us/sample, load %.1f%%, worst buffer (1024) %.1f%% "
                   "(planning notes %.1f%%, sound %.1f%%), peak voices %d, notes stolen %d",
@@ -922,7 +949,7 @@ int main(int argc, char **argv)
 
     /* ---- 2. listening ---- */
     g_song_mode = g_song != NULL;
-    live_open(44100);
+    live_open(32000);
     song_t0 = g_live.e ? md_time(g_live.e) : 0;
     started = SDL_GetTicks();
     while (running) {
@@ -973,10 +1000,10 @@ int main(int argc, char **argv)
             SDL_UnlockAudioDevice(g_dev);
         }
         if (now - last_log > (g_live.p ? 5000u : 10000u)) {
-            double busy, aud, wpk;
+            double busy, aud, wpk, wcpu;
             SDL_LockAudioDevice(g_dev);
-            busy = g_live.win_busy; aud = g_live.win_audio; wpk = g_live.win_peak;
-            g_live.win_busy = g_live.win_audio = g_live.win_peak = 0;
+            busy = g_live.win_busy; aud = g_live.win_audio; wpk = g_live.win_peak; wcpu = g_live.win_peak_cpu;
+            g_live.win_busy = g_live.win_audio = g_live.win_peak = g_live.win_peak_cpu = 0;
             SDL_UnlockAudioDevice(g_dev);
             if (!logged_thread && g_live.callbacks > 0) {
                 logf_("live: the sound thread started with scheduling policy %d (0 normal, 1 real-time FIFO, 2 round robin), priority %d; "
@@ -990,10 +1017,10 @@ int main(int argc, char **argv)
             }
             if (g_live.p) {
                 double at = md_time(g_live.e) - song_t0;
-                logf_("song at %d:%04.1f: %d Hz, buffer %d, %d voices, filters %s, priority %s: load %.1f%% (last 5 s), worst buffer %.1f%%, gaps %d so far, voices now %d",
+                logf_("song at %d:%04.1f: %d Hz, buffer %d, %d voices, filters %s, priority %s: load %.1f%% (last 5 s), worst buffer %.1f%% (the sound itself %.1f%%), gaps %d so far, voices now %d",
                       (int)(at / 60), at - 60 * (int)(at / 60), g_live.freq, g_live.frames, g_song_voices,
                       md_fixed_filters_on() ? "fixed" : "float", g_live.rt_have ? (g_live.rt_err ? "real-time REFUSED" : "real-time") : "normal",
-                      aud > 0 ? 100 * busy / aud : 0, 100 * wpk, g_live.gaps, g_live.voices);
+                      aud > 0 ? 100 * busy / aud : 0, 100 * wpk, 100 * wcpu, g_live.gaps, g_live.voices);
             } else
                 logf_("live: %d Hz, buffer %d, filters %s, priority %s, load avg %.1f%% peak %.1f%%, gaps %d, voices now %d, CPU %d MHz",
                       g_live.freq, g_live.frames, md_fixed_filters_on() ? "fixed" : "float",

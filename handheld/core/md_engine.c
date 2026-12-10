@@ -274,6 +274,59 @@ static void ramp_mul(float *restrict x, float g, float dg, int m)
     for (; i < m; i++) { x[i] *= g0; g0 += dg; }
 }
 
+/* A note's last step in one pass: the envelope (a gain moving in a straight line, as ramp_mul) times the note,
+   into L and R at their pan gains, and into up to two sends. On the RG280V writing memory is the slow part, so
+   doing this in one pass, rather than storing the note back after the envelope and then reading it once per
+   bus, saves most of the time this step took. The same sums as ramp_mul then mix_in2 and mix_in, so the sound is
+   the same. s1/s2 may be NULL. */
+static void voice_out(const float *restrict x, float g, float dg, float *restrict L, float *restrict R, float gl, float gr,
+                      float *restrict s1, float g1, float *restrict s2, float g2, int m)
+{
+    int i = 0;
+    float g0 = g, gg1 = g + dg, gg2 = g + 2.0f * dg, gg3 = g + 3.0f * dg, d4 = 4.0f * dg;
+    if (!s1) {
+        for (; i + 4 <= m; i += 4) {
+            float a0 = x[i] * g0, a1 = x[i + 1] * gg1, a2 = x[i + 2] * gg2, a3 = x[i + 3] * gg3;
+            float l0 = L[i], l1 = L[i + 1], l2 = L[i + 2], l3 = L[i + 3];
+            float r0 = R[i], r1 = R[i + 1], r2 = R[i + 2], r3 = R[i + 3];
+            L[i] = l0 + a0 * gl; L[i + 1] = l1 + a1 * gl; L[i + 2] = l2 + a2 * gl; L[i + 3] = l3 + a3 * gl;
+            R[i] = r0 + a0 * gr; R[i + 1] = r1 + a1 * gr; R[i + 2] = r2 + a2 * gr; R[i + 3] = r3 + a3 * gr;
+            g0 += d4; gg1 += d4; gg2 += d4; gg3 += d4;
+        }
+    } else if (!s2) {
+        for (; i + 4 <= m; i += 4) {
+            float a0 = x[i] * g0, a1 = x[i + 1] * gg1, a2 = x[i + 2] * gg2, a3 = x[i + 3] * gg3;
+            float l0 = L[i], l1 = L[i + 1], l2 = L[i + 2], l3 = L[i + 3];
+            float r0 = R[i], r1 = R[i + 1], r2 = R[i + 2], r3 = R[i + 3];
+            float v0 = s1[i], v1 = s1[i + 1], v2 = s1[i + 2], v3 = s1[i + 3];
+            L[i] = l0 + a0 * gl; L[i + 1] = l1 + a1 * gl; L[i + 2] = l2 + a2 * gl; L[i + 3] = l3 + a3 * gl;
+            R[i] = r0 + a0 * gr; R[i + 1] = r1 + a1 * gr; R[i + 2] = r2 + a2 * gr; R[i + 3] = r3 + a3 * gr;
+            s1[i] = v0 + a0 * g1; s1[i + 1] = v1 + a1 * g1; s1[i + 2] = v2 + a2 * g1; s1[i + 3] = v3 + a3 * g1;
+            g0 += d4; gg1 += d4; gg2 += d4; gg3 += d4;
+        }
+    } else {
+        for (; i + 4 <= m; i += 4) {
+            float a0 = x[i] * g0, a1 = x[i + 1] * gg1, a2 = x[i + 2] * gg2, a3 = x[i + 3] * gg3;
+            float l0 = L[i], l1 = L[i + 1], l2 = L[i + 2], l3 = L[i + 3];
+            float r0 = R[i], r1 = R[i + 1], r2 = R[i + 2], r3 = R[i + 3];
+            L[i] = l0 + a0 * gl; L[i + 1] = l1 + a1 * gl; L[i + 2] = l2 + a2 * gl; L[i + 3] = l3 + a3 * gl;
+            R[i] = r0 + a0 * gr; R[i + 1] = r1 + a1 * gr; R[i + 2] = r2 + a2 * gr; R[i + 3] = r3 + a3 * gr;
+            l0 = s1[i]; l1 = s1[i + 1]; l2 = s1[i + 2]; l3 = s1[i + 3];
+            r0 = s2[i]; r1 = s2[i + 1]; r2 = s2[i + 2]; r3 = s2[i + 3];
+            s1[i] = l0 + a0 * g1; s1[i + 1] = l1 + a1 * g1; s1[i + 2] = l2 + a2 * g1; s1[i + 3] = l3 + a3 * g1;
+            s2[i] = r0 + a0 * g2; s2[i + 1] = r1 + a1 * g2; s2[i + 2] = r2 + a2 * g2; s2[i + 3] = r3 + a3 * g2;
+            g0 += d4; gg1 += d4; gg2 += d4; gg3 += d4;
+        }
+    }
+    for (; i < m; i++) {
+        float a = x[i] * g0;
+        L[i] += a * gl; R[i] += a * gr;
+        if (s1) s1[i] += a * g1;
+        if (s2) s2[i] += a * g2;
+        g0 += dg;
+    }
+}
+
 static void ramp_mix_st(float *restrict L, float *restrict R, const float *restrict sl, const float *restrict sr, float g, float dg, int m)
 {
     int i = 0;
@@ -307,7 +360,44 @@ static void ks_block(MdVoice *v, float rate, float g, float *restrict dst, int m
     case KS_BRIGHT: ca = 0.5f; cl = 0.5f; fade = 30; lc = 0.6f; od = 0.75f; ol = 0.35f; break;
     default: ca = 0.5f; cl = 0.5f; fade = 40; lc = 0.35f; od = 0.6f; ol = 0.7f; break;
     }
-    for (n = 0; n < m; n++) {
+    n = 0;
+    /* The usual case, most of a note: rate 1, past the fade-in, the string still sounding. Then each sample read
+       makes exactly one new sample of the string, so the loop needs none of the general one's tests, and two
+       samples are worked side by side (the string is at least two samples long, so they never touch the same
+       place in it). The same sums as the general loop, but for the smoothing's rounding. */
+    if (rate == 1.0f && gen == k + 1 && gi == gen && (float)gi >= fade) {
+        int run = len - gi, j;
+        float y0, y1, lk = 1.0f - lc;   /* the smoothing written as one multiply-add on the last value, not two steps */
+        if (run > m) run = m;
+        for (j = 0; j + 2 <= run; j += 2) {
+            float c0, c1, o0, o1;
+            int i1 = idx + 1 >= p ? 0 : idx + 1;
+            c0 = ring[idx]; c1 = ring[i1];
+            ring[idx] = (c0 * ca + last * cl) * damp;
+            ring[i1] = (c1 * ca + c0 * cl) * damp;
+            last = c1;
+            idx = i1 + 1 >= p ? 0 : i1 + 1;
+            lp = c0 * lc + lp * lk; o0 = c0 * od + lp * ol;
+            lp = c1 * lc + lp * lk; o1 = c1 * od + lp * ol;
+            y0 = (cur_o + (o0 - cur_o) * f) * g;
+            y1 = (o0 + (o1 - o0) * f) * g;
+            prev = o0; cur_o = o1;
+            if (first) { dst[j] = y0; dst[j + 1] = y1; }
+            else { dst[j] += y0; dst[j + 1] += y1; }
+        }
+        for (; j < run; j++) {
+            float c0 = ring[idx], o0;
+            ring[idx] = (c0 * ca + last * cl) * damp;
+            last = c0;
+            if (++idx >= p) idx = 0;
+            lp = c0 * lc + lp * lk; o0 = c0 * od + lp * ol;
+            y0 = (cur_o + (o0 - cur_o) * f) * g;
+            prev = cur_o; cur_o = o0;
+            dst[j] = first ? y0 : dst[j] + y0;
+        }
+        gi += run; gen += run; k += run; n = run;
+    }
+    for (; n < m; n++) {
         float y = 0.0f;
         if (k < len) {
             while (gen <= k + 1) {   /* the string's next sample (ks_gen) */
@@ -813,9 +903,6 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
             mix_in(A, B, pb, m);
         } else if (pa != 1.0f) for (i = 0; i < m; i++) A[i] *= pa;
     }
-    ramp_mul(A, e0, de, m);
-    if (v->shape_after_env && v->shape.c) shape_block(v->shape, A, m, v->post);
-
     /* into the destination (or the pad's channel strip), and the sends */
     gr_ = &e->g[v->graph];
     if (v->strip >= 0) {
@@ -827,19 +914,28 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
         L = gr_->bufL[v->dest] + s0; R = gr_->bufR[v->dest] + s0;
         gr_->touched[v->dest] = 1;
     }
+    sv *= v->send_scale; sd *= v->send_scale; sg *= v->send_scale;
     {
         float gl = v->dry * v->dry_mul * (v->panned ? v->pan_l : 1.0f), gr = v->dry * v->dry_mul * (v->panned ? v->pan_r : 1.0f);
-        if (v->dry_lp_on) {
-            filter_block(&v->dry_lp, A, P, m);
-            mix_in2(L, R, P, gl, gr, m);
+        float *snd[3], sgn[3];
+        int ns = 0;
+        if (sv != 0.0f) { snd[ns] = gr_->verb_in + s0; sgn[ns++] = sv; gr_->verb_touched = 1; }
+        if (sd != 0.0f) { snd[ns] = gr_->dly_in + s0; sgn[ns++] = sd; gr_->dly_touched = 1; }
+        if (sg != 0.0f) { snd[ns] = gr_->gate_in + s0; sgn[ns++] = sg; gr_->gate_touched = 1; }
+        if (!v->dry_lp_on && !(v->shape_after_env && v->shape.c) && ns < 3) {   /* the usual case: one pass */
+            voice_out(A, e0, de, L, R, gl, gr, ns > 0 ? snd[0] : NULL, ns > 0 ? sgn[0] : 0.0f, ns > 1 ? snd[1] : NULL, ns > 1 ? sgn[1] : 0.0f, m);
         } else {
-            mix_in2(L, R, A, gl, gr, m);
+            ramp_mul(A, e0, de, m);
+            if (v->shape_after_env && v->shape.c) shape_block(v->shape, A, m, v->post);
+            if (v->dry_lp_on) {
+                filter_block(&v->dry_lp, A, P, m);
+                mix_in2(L, R, P, gl, gr, m);
+            } else {
+                mix_in2(L, R, A, gl, gr, m);
+            }
+            for (k = 0; k < ns; k++) mix_in(snd[k], A, sgn[k], m);
         }
     }
-    sv *= v->send_scale; sd *= v->send_scale; sg *= v->send_scale;
-    if (sv != 0.0f) { mix_in(gr_->verb_in + s0, A, sv, m); gr_->verb_touched = 1; }
-    if (sd != 0.0f) { mix_in(gr_->dly_in + s0, A, sd, m); gr_->dly_touched = 1; }
-    if (sg != 0.0f) { mix_in(gr_->gate_in + s0, A, sg, m); gr_->gate_touched = 1; }
     if (v->stop <= bstart + n) v->active = 0;
 }
 

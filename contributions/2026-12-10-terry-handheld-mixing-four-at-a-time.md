@@ -37,8 +37,9 @@ Copy `bench/md-bench.opk` into Apps (it shows as **MD Engine Test 5**) with a ba
 - [x] Terry's song: the same voices stolen, the sound within one step of 16-bit audio of before; 64 times real time
   on a PC, was 43
 - [x] Cross-compiled and run under QEMU: the profiler takes a sample a millisecond
-- [ ] Run on the real RG280V
+- [x] Run on the real RG280V (test 5): barely helped, 47.7% of the chip against 47.9% (31.9% at 32 kHz, was 34.8%);
+  the chip waits on memory, not on the sums
 - [x] Web app files not touched
 
 ## Open questions
-None yet: waiting for test 5's numbers.
+None. The next step, fewer passes over memory, is in `2026-12-10-terry-handheld-fewer-passes.md`.

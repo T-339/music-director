@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=MD Engine Test 5
+Name=MD Engine Test 6
 Comment=Music Director: times the sound engine and where its time goes, then plays your song or a band
 Exec=md-bench
 Terminal=false
