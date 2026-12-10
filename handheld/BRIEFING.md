@@ -169,7 +169,11 @@ sequencer. Measure early and adjust.
   A 2048-frame buffer rides over the spikes: the whole song at 32 kHz with 48 voices played with no gaps, at up to
   90% in the busiest parts. Profiling under QEMU then found the plucked strings making slow 64-bit and double
   conversions every sample; fixed (same sound, about 30% less work under QEMU). Test 4 measures that and profiles
-  the device itself. Question for the Phase 2 planning: is 46 to 64 ms of delay between a button and its sound
+  the device itself.*
+  *Test 4 (10 December): the song's first 30 s down to 48% of the chip at 44.1 kHz (was 70%), 35% at 32 kHz. Its
+  profile showed the plain mixing loops as the largest cost (25 cycles a sample for `o += x * g`); version 5 mixes
+  four samples at a time, runs plucked strings a block at a time, and touches its memory at start-up (64 times real
+  time on a PC, was 43). Question for the Phase 2 planning: is 46 to 64 ms of delay between a button and its sound
   acceptable? Pads launch on the beat, scheduled ahead, so only instant sounds would feel it.*
   - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
     listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*

@@ -39,7 +39,7 @@ Home, run it, and send back `md-bench.log` and `md-bench-profile.txt`. From `han
 - [x] Terry's song renders exactly as before (bit for bit)
 - [x] Cross-compiled and run under QEMU: the profile is written and maps to functions; the song's first 30 s took
   about 30% less time than with the old plucked strings
-- [ ] Run on the real RG280V
+- [x] Run on the real RG280V (10 December): the song's first 30 s at 48% of the chip, was 70%
 - [x] Web app files not touched
 
 ## Open questions

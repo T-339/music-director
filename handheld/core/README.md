@@ -197,6 +197,22 @@ samples plus a float fraction; at the usual rate of exactly 1 the sound is the s
 song's first 30 s took 30% less time. Doubles remain only once per block (note times), where they cost little.
 `make opk` in `../bench/` keeps the symbols in `md-bench.full`, and the engine test (version 4 on) writes a
 profile from the device itself; `tools/profile_map.py` turns it into time by function and source line.
+On the device (test 4) this took the song's first 30 s from 70% of the chip to 48% at 44.1 kHz (35% at 32 kHz); a
+plucked note now costs about 340 cycles a sample, was 700.
+
+**Mixing four samples at a time.** The device's profile then showed the plain mixing loops (a voice into its layer,
+its envelope, its reverb send) as the largest cost, and the chip test agreed: `o += x * g` took 25 cycles a sample,
+each step waiting for the one before, because the compiler can't tell the buffers apart. The kernels at the top of
+the mixing code (`mix_in`, `mix_in2`, `ramp_mul` and the rest) load four samples, work them and store them together,
+with `restrict` buffers; the hot loops in the voices, strips, layers and reverb use them. The same sums in the same
+order, except the envelope ramp, whose four steps run side by side (at most one step of 16-bit sound different).
+The plucked strings run a block at a time with their state in local variables. On a PC Terry's song went from 43
+to 64 times real time.
+
+**Memory is touched at start-up.** Memory from `calloc` only becomes real on its first write, and each first write
+to a page stops the program while the system finds one: mid-song, when a part first uses more voices, that is a
+burst in one buffer (test 4's worst live buffer came as the voices first reached 57). `md_create` now writes to
+every page of its buffers, putting back what is there.
 
 ## Rules the engine keeps
 

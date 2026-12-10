@@ -31,13 +31,13 @@ endif
 desktop: md-bench-desktop
 
 md-bench-desktop: $(SRC) $(HDR)
-	$(CC) $(CFLAGS) $(shell sdl2-config --cflags) -o $@ $(SRC) $(shell sdl2-config --libs) -lpthread -lm
+	$(CC) $(CFLAGS) $(shell sdl2-config --cflags) -o $@ $(SRC) $(shell sdl2-config --libs) -lpthread -lrt -lm
 
 rg280v: md-bench
 
 # md-bench.full keeps the symbols, to match the device's profile (md-bench-profile.txt) to the engine's functions
 md-bench: $(SRC) $(HDR)
-	$(CROSS)gcc $(CFLAGS) -g -march=mips32r2 -DMD_HANDHELD $(RG_SDL_CFLAGS) -o md-bench.full $(SRC) $(RG_SDL_LIBS) -lpthread -lm
+	$(CROSS)gcc $(CFLAGS) -g -march=mips32r2 -DMD_HANDHELD $(RG_SDL_CFLAGS) -o md-bench.full $(SRC) $(RG_SDL_LIBS) -lpthread -lrt -lm
 	$(CROSS)strip -o $@ md-bench.full
 
 opk: md-bench.opk

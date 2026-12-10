@@ -36,8 +36,8 @@
 #include "../phase0/font5x7.h"
 
 /* Each build sent to the device says which it is, on screen and in the log, so an old copy left in Apps shows up */
-#define BENCH_VERSION "4"
-#define BENCH_WHAT "where the time goes"
+#define BENCH_VERSION "5"
+#define BENCH_WHAT "four samples at a time"
 
 #define SCREEN_W 320
 #define SCREEN_H 240
@@ -235,6 +235,20 @@ static void micro(int mhz)
         for (r = 0; r < N / 64; r++) { float g = g_kf; for (j = 0; j < 64; j++) mixb[j] += buf[j] * g; KEEP(r); }
         t = now_s() - t; g_sinkf = mixb[9];
         micro_line("mixing a block into another (x * g + y), per sample", t, (double)(N / 64) * 64, mhz);
+        t = now_s();
+        for (r = 0; r < N / 64; r++) {   /* as md-core's mix_in now: four loaded, worked and stored together */
+            float g = g_kf;
+            float *restrict o = mixb;
+            const float *restrict x = buf;
+            for (j = 0; j < 64; j += 4) {
+                float x0 = x[j], x1 = x[j + 1], x2 = x[j + 2], x3 = x[j + 3];
+                float o0 = o[j], o1 = o[j + 1], o2 = o[j + 2], o3 = o[j + 3];
+                o[j] = o0 + x0 * g; o[j + 1] = o1 + x1 * g; o[j + 2] = o2 + x2 * g; o[j + 3] = o3 + x3 * g;
+            }
+            KEEP(r);
+        }
+        t = now_s() - t; g_sinkf = mixb[9];
+        micro_line("the same, four samples at a time, per sample", t, (double)(N / 64) * 64, mhz);
     }
     {   /* reading memory the cache does not hold: 4 MB, each read on a new cache line */
         size_t sz = 4u << 20, stride = 32, pos = 0;   /* a cache line apart: each read misses */
@@ -496,6 +510,9 @@ static void find_song(const char *dir)
 #define PROF_MAX 65536
 static volatile unsigned g_prof_pc[PROF_MAX], g_prof_ra[PROF_MAX];
 static volatile int g_prof_n;
+static timer_t g_prof_timer;
+static int g_prof_posix;      /* 1: a POSIX timer (fine-grained); 0: setitimer (the kernel's tick, coarser) */
+static double g_prof_t0;
 extern char __executable_start[], etext[];
 
 static void prof_handler(int sig, siginfo_t *si, void *ctx)
@@ -524,10 +541,22 @@ static void prof_start(void)
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, NULL);
-    memset(&it, 0, sizeof it);
-    it.it_interval.tv_usec = 1000; it.it_value.tv_usec = 1000;
     g_prof_n = 0;
-    setitimer(ITIMER_PROF, &it, NULL);
+    g_prof_t0 = now_s();
+    {   /* test 4 got one sample every 40 ms from setitimer (the kernel's tick); a POSIX timer can do 1 ms */
+        struct sigevent sev;
+        struct itimerspec ts;
+        memset(&sev, 0, sizeof sev);
+        sev.sigev_notify = SIGEV_SIGNAL; sev.sigev_signo = SIGPROF;
+        memset(&ts, 0, sizeof ts);
+        ts.it_interval.tv_nsec = 997000; ts.it_value.tv_nsec = 997000;   /* not quite 1 ms, so it doesn't lock to the buffers */
+        g_prof_posix = timer_create(CLOCK_MONOTONIC, &sev, &g_prof_timer) == 0 && timer_settime(g_prof_timer, 0, &ts, NULL) == 0;
+    }
+    if (!g_prof_posix) {
+        memset(&it, 0, sizeof it);
+        it.it_interval.tv_usec = 1000; it.it_value.tv_usec = 1000;
+        setitimer(ITIMER_PROF, &it, NULL);
+    }
 }
 
 static int cmp_uint_desc(const void *a, const void *b)
@@ -560,6 +589,8 @@ static void prof_stop(const char *home, const char *what)
     FILE *f, *m;
     int i, n, inside = 0;
     unsigned lo = (unsigned)(size_t)__executable_start, hi = (unsigned)(size_t)etext;
+    double secs = now_s() - g_prof_t0;
+    if (g_prof_posix) timer_delete(g_prof_timer);
     memset(&it, 0, sizeof it);
     setitimer(ITIMER_PROF, &it, NULL);
     signal(SIGPROF, SIG_IGN);
@@ -576,7 +607,8 @@ static void prof_stop(const char *home, const char *what)
     n = prof_count(g_prof_ra, 1, tab, 8192);   /* outside the program (libm, libc, the kernel's own page): who called */
     for (i = 0; i < n; i++) fprintf(f, "ra %08x %u\n", tab[i][0], tab[i][1]);
     fclose(f);
-    logf_("profile: %d samples (%d in the program itself), written to %s", g_prof_n, inside, path);
+    logf_("profile: %d samples in %.1f s (%s timer, one every %.1f ms; %d in the program itself), written to %s", g_prof_n, secs,
+          g_prof_posix ? "POSIX" : "setitimer", g_prof_n ? 1000.0 * secs / g_prof_n : 0.0, inside, path);
 }
 
 /* Time the song offline: `secs` of it from the top, in buffers of 1024 frames, as the live sound would ask.

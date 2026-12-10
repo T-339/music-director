@@ -202,47 +202,140 @@ static inline float poly_blep(float t, float dt)
     return 0.0f;
 }
 
-/* ================================================================ plucked strings (ksBuffer / ksBufferV, run live) */
+/* ================================================================ mixing, four samples at a time */
+/* The RG280V's chip runs one instruction after another and each floating-point result takes several cycles, so a
+   plain loop (load, multiply-add, store, next) waits on every step: 25 cycles a sample on the device. Four samples
+   loaded together, worked together and stored together let the waits overlap. `restrict` tells the compiler the
+   buffers don't overlap, so it may load the next ones before storing these. Each kernel does what its plain loop did,
+   in the same order, so the sound is the same. */
 
-static float ks_gen(MdVoice *v)
+static void mix_in(float *restrict o, const float *restrict x, float g, int m)   /* o += x * g */
 {
-    float cur, nxt, d, fade;
-    if (v->ks_i >= v->ks_len) return 0.0f;
-    cur = v->ks_ring[v->ks_idx];
-    switch (v->ks_variant) {
-    case KS_SOFT: nxt = (cur * 0.45f + v->ks_last * 0.55f) * v->ks_damp; fade = 30; break;
-    case KS_BRIGHT: nxt = (cur * 0.5f + v->ks_last * 0.5f) * v->ks_damp; fade = 30; break;
-    default: nxt = (cur + v->ks_last) * 0.5f * v->ks_damp; fade = 40; break;
+    int i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        float o0 = o[i], o1 = o[i + 1], o2 = o[i + 2], o3 = o[i + 3];
+        o[i] = o0 + x0 * g; o[i + 1] = o1 + x1 * g; o[i + 2] = o2 + x2 * g; o[i + 3] = o3 + x3 * g;
     }
-    v->ks_last = cur;
-    v->ks_ring[v->ks_idx] = nxt;
-    d = v->ks_i < fade ? cur * ((float)v->ks_i / fade) : cur;
-    if (++v->ks_idx >= v->ks_p) v->ks_idx = 0;
-    v->ks_i++;
-    switch (v->ks_variant) {
-    case KS_SOFT: v->ks_lp += (d - v->ks_lp) * 0.18f; return v->ks_lp * 1.1f;
-    case KS_BRIGHT: v->ks_lp += (d - v->ks_lp) * 0.6f; return d * 0.75f + v->ks_lp * 0.35f;
-    default: v->ks_lp += (d - v->ks_lp) * 0.35f; return d * 0.6f + v->ks_lp * 0.7f;
-    }
+    for (; i < m; i++) o[i] += x[i] * g;
 }
 
-/* Read the string at a playback rate (twang slides up into the note), with linear interpolation. The position is
-   ks_k whole samples plus ks_fr; at the usual rate of exactly 1 only the whole part moves. */
-static inline float ks_next(MdVoice *v, float rate)
+static void mix_in2(float *restrict L, float *restrict R, const float *restrict x, float gl, float gr, int m)   /* a mono source into L and R */
 {
-    int k = v->ks_k;
-    float f = v->ks_fr, y;
-    if (k >= v->ks_len) return 0.0f;
-    while (v->ks_gen <= k + 1) { v->ks_prev_out = v->ks_cur_out; v->ks_cur_out = ks_gen(v); v->ks_gen++; }
-    y = v->ks_prev_out + (v->ks_cur_out - v->ks_prev_out) * f;
-    if (rate == 1.0f) k++;
-    else {
-        f += rate;
-        if (f >= 1.0f) { int w = (int)f; k += w; f -= (float)w; }
-        v->ks_fr = f;
+    int i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        float l0 = L[i], l1 = L[i + 1], l2 = L[i + 2], l3 = L[i + 3];
+        float r0 = R[i], r1 = R[i + 1], r2 = R[i + 2], r3 = R[i + 3];
+        L[i] = l0 + x0 * gl; L[i + 1] = l1 + x1 * gl; L[i + 2] = l2 + x2 * gl; L[i + 3] = l3 + x3 * gl;
+        R[i] = r0 + x0 * gr; R[i + 1] = r1 + x1 * gr; R[i + 2] = r2 + x2 * gr; R[i + 3] = r3 + x3 * gr;
     }
-    v->ks_k = k;
-    return y;
+    for (; i < m; i++) { L[i] += x[i] * gl; R[i] += x[i] * gr; }
+}
+
+static void mix_in_st(float *restrict L, float *restrict R, const float *restrict sl, const float *restrict sr, float g, int m)   /* stereo, one gain */
+{
+    mix_in(L, sl, g, m);
+    mix_in(R, sr, g, m);
+}
+
+static void scale_into(float *restrict o, const float *restrict x, float g, int m)   /* o = x * g */
+{
+    int i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        o[i] = x0 * g; o[i + 1] = x1 * g; o[i + 2] = x2 * g; o[i + 3] = x3 * g;
+    }
+    for (; i < m; i++) o[i] = x[i] * g;
+}
+
+static void add_in(float *restrict o, const float *restrict x, int m)   /* o += x */
+{
+    int i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        float o0 = o[i], o1 = o[i + 1], o2 = o[i + 2], o3 = o[i + 3];
+        o[i] = o0 + x0; o[i + 1] = o1 + x1; o[i + 2] = o2 + x2; o[i + 3] = o3 + x3;
+    }
+    for (; i < m; i++) o[i] += x[i];
+}
+
+/* x *= a gain moving in a straight line from g by dg a sample (the envelope across a block). Four gains step along
+   side by side instead of one waiting on the last: the same line, to within the last bit of rounding. */
+static void ramp_mul(float *restrict x, float g, float dg, int m)
+{
+    int i = 0;
+    float g0 = g, g1 = g + dg, g2 = g + 2.0f * dg, g3 = g + 3.0f * dg, d4 = 4.0f * dg;
+    for (; i + 4 <= m; i += 4) {
+        float x0 = x[i], x1 = x[i + 1], x2 = x[i + 2], x3 = x[i + 3];
+        x[i] = x0 * g0; x[i + 1] = x1 * g1; x[i + 2] = x2 * g2; x[i + 3] = x3 * g3;
+        g0 += d4; g1 += d4; g2 += d4; g3 += d4;
+    }
+    for (; i < m; i++) { x[i] *= g0; g0 += dg; }
+}
+
+static void ramp_mix_st(float *restrict L, float *restrict R, const float *restrict sl, const float *restrict sr, float g, float dg, int m)
+{
+    int i = 0;
+    float g0 = g, g1 = g + dg, g2 = g + 2.0f * dg, g3 = g + 3.0f * dg, d4 = 4.0f * dg;
+    for (; i + 4 <= m; i += 4) {
+        float a0 = sl[i], a1 = sl[i + 1], a2 = sl[i + 2], a3 = sl[i + 3];
+        float l0 = L[i], l1 = L[i + 1], l2 = L[i + 2], l3 = L[i + 3];
+        L[i] = l0 + a0 * g0; L[i + 1] = l1 + a1 * g1; L[i + 2] = l2 + a2 * g2; L[i + 3] = l3 + a3 * g3;
+        a0 = sr[i]; a1 = sr[i + 1]; a2 = sr[i + 2]; a3 = sr[i + 3];
+        l0 = R[i]; l1 = R[i + 1]; l2 = R[i + 2]; l3 = R[i + 3];
+        R[i] = l0 + a0 * g0; R[i + 1] = l1 + a1 * g1; R[i + 2] = l2 + a2 * g2; R[i + 3] = l3 + a3 * g3;
+        g0 += d4; g1 += d4; g2 += d4; g3 += d4;
+    }
+    for (; i < m; i++) { L[i] += sl[i] * g0; R[i] += sr[i] * g0; g0 += dg; }
+}
+
+/* ================================================================ plucked strings (ksBuffer / ksBufferV, run live) */
+
+/* Read the string at a playback rate (twang slides up into the note), with linear interpolation: a block at a time,
+   into dst (times g; added to it unless `first`), with the string's state held in local variables (kept in registers
+   rather than written back to the voice every sample). The position is k whole samples plus fraction f; at the usual
+   rate of exactly 1 only the whole part moves. The same sums as ks_gen, in the same order. */
+static void ks_block(MdVoice *v, float rate, float g, float *restrict dst, int m, int first)
+{
+    float *ring = v->ks_ring;
+    float last = v->ks_last, lp = v->ks_lp, damp = v->ks_damp, prev = v->ks_prev_out, cur_o = v->ks_cur_out, f = v->ks_fr;
+    int idx = v->ks_idx, p = v->ks_p, gi = v->ks_i, len = v->ks_len, k = v->ks_k, gen = v->ks_gen, n;
+    float ca, cl, fade, lc, od, ol;
+    switch (v->ks_variant) {
+    case KS_SOFT: ca = 0.45f; cl = 0.55f; fade = 30; lc = 0.18f; od = 0.0f; ol = 1.1f; break;
+    case KS_BRIGHT: ca = 0.5f; cl = 0.5f; fade = 30; lc = 0.6f; od = 0.75f; ol = 0.35f; break;
+    default: ca = 0.5f; cl = 0.5f; fade = 40; lc = 0.35f; od = 0.6f; ol = 0.7f; break;
+    }
+    for (n = 0; n < m; n++) {
+        float y = 0.0f;
+        if (k < len) {
+            while (gen <= k + 1) {   /* the string's next sample (ks_gen) */
+                float o = 0.0f;
+                if (gi < len) {
+                    float cur = ring[idx], d;
+                    ring[idx] = (cur * ca + last * cl) * damp;
+                    last = cur;
+                    d = gi < fade ? cur * ((float)gi / fade) : cur;
+                    if (++idx >= p) idx = 0;
+                    gi++;
+                    lp += (d - lp) * lc;
+                    o = d * od + lp * ol;
+                }
+                prev = cur_o; cur_o = o; gen++;
+            }
+            y = prev + (cur_o - prev) * f;
+            if (rate == 1.0f) k++;
+            else {
+                f += rate;
+                if (f >= 1.0f) { int w = (int)f; k += w; f -= (float)w; }
+            }
+        }
+        y *= g;
+        dst[n] = first ? y : dst[n] + y;
+    }
+    v->ks_last = last; v->ks_lp = lp; v->ks_prev_out = prev; v->ks_cur_out = cur_o; v->ks_fr = f;
+    v->ks_idx = idx; v->ks_i = gi; v->ks_k = k; v->ks_gen = gen;
 }
 
 void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant)
@@ -497,7 +590,7 @@ static void src_block(MdVoice *v, MdSrc *s, float inc, float rate, float *restri
         return;
     }
     case SRC_KS:
-        for (i = 0; i < m; i++) { y = ks_next(v, rate) * g; dst[i] = first ? y : dst[i] + y; }
+        ks_block(v, rate, g, dst, m, first);
         return;
     default:
         if (first) for (i = 0; i < m; i++) dst[i] = 0.0f;
@@ -645,7 +738,7 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
 {
     int s0 = (int)(v->start - bstart), s1 = (int)(v->stop - bstart), i, k, m, hasA = 0, hasB = 0;
     double t0, t1;
-    float pitch, vibc = 0.0f, inc[MD_MAX_SRC], e0, e1, tr0 = 1, tr1 = 1, sv, sd, sg, rate = 1.0f, de, g;
+    float pitch, vibc = 0.0f, inc[MD_MAX_SRC], e0, e1, tr0 = 1, tr1 = 1, sv, sd, sg, rate = 1.0f, de;
     float A[MD_BLOCK], B[MD_BLOCK], P[MD_BLOCK];
     float *L, *R;
     MdGraph *gr_;
@@ -715,11 +808,12 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
     /* the two routes, the envelope, the shaper after it */
     {
         float pa = v->postA, pb = v->postB;
-        if (hasB) for (i = 0; i < m; i++) A[i] = A[i] * pa + B[i] * pb;
-        else if (pa != 1.0f) for (i = 0; i < m; i++) A[i] *= pa;
+        if (hasB) {
+            if (pa != 1.0f) for (i = 0; i < m; i++) A[i] *= pa;
+            mix_in(A, B, pb, m);
+        } else if (pa != 1.0f) for (i = 0; i < m; i++) A[i] *= pa;
     }
-    g = e0;
-    for (i = 0; i < m; i++) { A[i] *= g; g += de; }
+    ramp_mul(A, e0, de, m);
     if (v->shape_after_env && v->shape.c) shape_block(v->shape, A, m, v->post);
 
     /* into the destination (or the pad's channel strip), and the sends */
@@ -737,15 +831,15 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
         float gl = v->dry * v->dry_mul * (v->panned ? v->pan_l : 1.0f), gr = v->dry * v->dry_mul * (v->panned ? v->pan_r : 1.0f);
         if (v->dry_lp_on) {
             filter_block(&v->dry_lp, A, P, m);
-            for (i = 0; i < m; i++) { L[i] += P[i] * gl; R[i] += P[i] * gr; }
+            mix_in2(L, R, P, gl, gr, m);
         } else {
-            for (i = 0; i < m; i++) { L[i] += A[i] * gl; R[i] += A[i] * gr; }
+            mix_in2(L, R, A, gl, gr, m);
         }
     }
     sv *= v->send_scale; sd *= v->send_scale; sg *= v->send_scale;
-    if (sv != 0.0f) { float *o = gr_->verb_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sv; gr_->verb_touched = 1; }
-    if (sd != 0.0f) { float *o = gr_->dly_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sd; gr_->dly_touched = 1; }
-    if (sg != 0.0f) { float *o = gr_->gate_in + s0; for (i = 0; i < m; i++) o[i] += A[i] * sg; gr_->gate_touched = 1; }
+    if (sv != 0.0f) { mix_in(gr_->verb_in + s0, A, sv, m); gr_->verb_touched = 1; }
+    if (sd != 0.0f) { mix_in(gr_->dly_in + s0, A, sd, m); gr_->dly_touched = 1; }
+    if (sg != 0.0f) { mix_in(gr_->gate_in + s0, A, sg, m); gr_->gate_touched = 1; }
     if (v->stop <= bstart + n) v->active = 0;
 }
 
@@ -849,14 +943,14 @@ static void verb_block(struct MdVerb *r, const float *in, const float *in_r, int
         if (pk > peak) peak = pk;
         if (!st) {
             float gl = (r->upmix ? r->ul[k] : r->pl[k]) * r->out, gr = (r->upmix ? r->ur[k] : r->pr[k]) * r->out;
-            for (i = 0; i < n; i++) { L[i] += y[i] * gl; R[i] += y[i] * gr; }
+            mix_in2(L, R, y, gl, gr, n);
         } else {
             const float *m = r->sm[k];
             float ll = m[0] * r->out, lr = m[1] * r->out, rl = m[2] * r->out, rr = m[3] * r->out;
             pos = r->pos[k];
             pk = verb_line(r->line_r[k], &r->lp_r[k], r->fb[k], &pos, r->len[k], r->size[k], xr, yr, n);
             if (pk > peak) peak = pk;
-            for (i = 0; i < n; i++) { L[i] += y[i] * ll + yr[i] * rl; R[i] += y[i] * lr + yr[i] * rr; }
+            for (i = 0; i < n; i++) { L[i] += y[i] * ll + yr[i] * rl; R[i] += y[i] * lr + yr[i] * rr; }   /* (rare: a pad strip's stereo send) */
         }
         r->pos[k] = pos;
     }
@@ -1067,6 +1161,35 @@ static int graph_init(MdGraph *g, int sr)
     return g->dly_line ? 0 : -1;
 }
 
+/* Memory from calloc isn't really there until first written: the first write to each 4 KB page stops the program
+   while the system finds one. Mid-song, when a part first uses more voices, that is a burst of stops in one buffer.
+   So write to every page now, putting back the byte that is there (some already hold settings). */
+static void prefault(void *mem, size_t bytes)
+{
+    volatile char *c = (volatile char *)mem;
+    size_t i;
+    if (!mem || !bytes) return;
+    for (i = 0; i < bytes; i += 4096) c[i] = c[i];
+    c[bytes - 1] = c[bytes - 1];
+}
+
+static void prefault_all(MdEngine *e)
+{
+    int k, i;
+    prefault(e, sizeof *e);
+    prefault(e->voices, sizeof(MdVoice) * (size_t)e->nvoices);
+    prefault(e->ks_pool, sizeof(float) * (size_t)e->nvoices * MD_KS_MAX);
+    for (i = 0; i < MD_NGRAPH; i++) prefault(e->g[i].dly_line, sizeof(float) * ((size_t)e->sr * 2 + 1));
+    for (k = 0; k < 4; k++) {
+        prefault(e->verb.line[k], sizeof(float) * (size_t)e->verb.size[k]);
+        prefault(e->verb.line_r[k], sizeof(float) * (size_t)e->verb.size[k]);
+        prefault(e->gate_verb.line[k], sizeof(float) * (size_t)e->gate_verb.size[k]);
+        prefault(e->gate_verb.line_r[k], sizeof(float) * (size_t)e->gate_verb.size[k]);
+    }
+    prefault(e->comp.dl, sizeof(float) * (size_t)e->comp.dlen); prefault(e->comp.dr, sizeof(float) * (size_t)e->comp.dlen);
+    prefault(e->lim.dl, sizeof(float) * (size_t)e->lim.dlen); prefault(e->lim.dr, sizeof(float) * (size_t)e->lim.dlen);
+}
+
 MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
 {
     MdEngine *e = (MdEngine *)calloc(1, sizeof(MdEngine));
@@ -1104,6 +1227,7 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
 
     md_default_settings(&s);
     md_set_settings(e, &s);
+    prefault_all(e);
     return e;
 }
 
@@ -1157,7 +1281,7 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
         float gl = cosf(pan * PI_F * 0.5f), gr = sinf(pan * PI_F * 0.5f);
         for (i = 0; i < n; i++) { float l = s->L[i] * vol, r = s->R[i] * vol; s->L[i] = l * gl; s->R[i] = r + l * gr; }
     }
-    for (i = 0; i < n; i++) { ol[i] += s->L[i]; or_[i] += s->R[i]; }
+    add_in(ol, s->L, n); add_in(or_, s->R, n);
     g->touched[s->dest] = 1;
     /* the echo takes a mono input here (the web app's runs in stereo: the same level, a little less width) */
     /* its reverb send is stereo, so the reverb runs in stereo while the strip is in use (even at 0) */
@@ -1166,7 +1290,7 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
         else { memset(g->verb_in, 0, sizeof(float) * n); memset(g->verb_in_r, 0, sizeof(float) * n); }
         g->verb_stereo = 1;
     }
-    if (rev != 0.0f) for (i = 0; i < n; i++) { g->verb_in[i] += s->L[i] * rev; g->verb_in_r[i] += s->R[i] * rev; }
+    if (rev != 0.0f) mix_in_st(g->verb_in, g->verb_in_r, s->L, s->R, rev, n);
     g->verb_touched = 1;
     if (del != 0.0f) { for (i = 0; i < n; i++) g->dly_in[i] += (s->L[i] + s->R[i]) * 0.5f * del; g->dly_touched = 1; }
     memset(s->L, 0, sizeof(float) * n); memset(s->R, 0, sizeof(float) * n);
@@ -1187,7 +1311,7 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
         const float *sl = g->bufL[src], *sr = g->bufR[src];
         float *ol = g->bufL[dst], *or_ = g->bufR[dst];
         if (!g->touched[src]) continue;
-        for (i = 0; i < n; i++) { ol[i] += sl[i] * gg; or_[i] += sr[i] * gg; gg += dg; }
+        ramp_mix_st(ol, or_, sl, sr, gg, dg, n);
         g->touched[dst] = 1;
     }
     /* guitar: drive, cabinet, presence (mono); keeps running a little after the last note for the tail */
@@ -1202,7 +1326,7 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
             fl[0] = &g->cab; fl[1] = &g->cab2;
             filters_series(fl, 2, x, n);
         }
-        for (i = 0; i < n; i++) { ol[i] += x[i]; or_[i] += x[i]; }
+        add_in(ol, x, n); add_in(or_, x, n);
         g->touched[MD_LAY_GUITAR] = 1;
         g->guitar_hold -= n;
     }
@@ -1216,8 +1340,8 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
         /* the layer strip's StereoPanner, centred: a stereo input passes through; a mono one (no panned note in
            the layer just now) comes out at cos(pi/4) on each side, 3 dB down */
         if (g->lay_strips && !g->lay_stereo[lays[k]]) gg *= 0.70710678f;
-        if (k == 0) for (i = 0; i < n; i++) { L[i] = sl[i] * gg; R[i] = sr[i] * gg; }
-        else for (i = 0; i < n; i++) { L[i] += sl[i] * gg; R[i] += sr[i] * gg; }
+        if (k == 0) { scale_into(L, sl, gg, n); scale_into(R, sr, gg, n); }
+        else mix_in_st(L, R, sl, sr, gg, n);
     }
 
     /* the echo returns to the same bus */
@@ -1340,7 +1464,7 @@ static void render_block(MdEngine *e, float *out, int n)
     if (band_any && e->warmL.gain_db != 0.0f) { filter_block(&e->warmL, L, L, n); filter_block(&e->warmR, R, R, n); }
     band_any = comp_path(e, &e->comp, &gb->quiet, band_any, L, R, n);
     if (!band_any) for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
-    if (pad_any) for (i = 0; i < n; i++) { L[i] += PL[i]; R[i] += PR[i]; }
+    if (pad_any) { add_in(L, PL, n); add_in(R, PR, n); }
     /* -> limiter */
     comp_block(&e->lim, L, R, n, 1.0f);
     for (i = 0; i < n; i++) { out[2 * i] = L[i]; out[2 * i + 1] = R[i]; }

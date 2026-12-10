@@ -111,7 +111,7 @@ lighter parts, 87 to 90% from 1:52 to 2:02 and 2:47 to 3:02, 16 gaps; worst buff
 So the song needs the engine about 2 to 3 times faster for its busiest parts to sit at half the chip at 44.1 kHz.
 
 Each build now shows its number on screen, in the menu name and on the log's first line (version 3: fixed-point
-filters; 4: where the time goes), so an old copy left in Apps is easy to spot.
+filters; 4: where the time goes; 5: four samples at a time), so an old copy left in Apps is easy to spot.
 
 Fourth run (10 December), test 3 with fixed-point filters:
 
@@ -129,6 +129,22 @@ Fourth run (10 December), test 3 with fixed-point filters:
 Then, profiling under QEMU found the plucked strings converting 64-bit numbers and doubles every sample: library
 calls on this 32-bit chip. Fixed in version 4 (the same sound, bit for bit; under QEMU the song's first 30 s took
 30% less time). Version 4 measures what that does on the device, and profiles the device itself.
+
+Fifth run (10 December), test 4:
+
+- **The plucked strings fix landed:** the song's first 30 s took **48% of the chip at 44.1 kHz** (was 70%) and 35% at
+  32 kHz. Plucked notes cost half what they did (pluck 344 cycles a sample, was 697; nylon 334, was 679).
+- **Live at 44.1 kHz with a 1024-frame buffer:** 58 to 75% through to 1:20 (it was over 90% at 0:15 to 0:28), but
+  still a few gaps from spikes of about 250%.
+- **The chip:** converting float to fixed point and back costs 31 cycles a sample, which is why fixed-point
+  filters barely helped; mixing one block into another (`o += x * g`) costs 25 cycles a sample, a read that misses
+  the cache 63.
+- **The profile** had only 343 samples (setitimer ticks every 40 ms or so there), but clear: the plain mixing loops
+  were the largest cost, then the plucked strings (17%), then the filters (15% with their conversions).
+
+So version 5 mixes four samples at a time, runs the plucked strings a block at a time, and touches the engine's
+memory at start-up (see `../core/README.md`, Speed). It adds a timing of the four-at-a-time mix and profiles with a
+POSIX timer (1 ms).
 The first step is fixed-point filters (the largest single cost), with B to compare them on the device.
 
 **Decisions from it:** run at 44.1 kHz with a 1024-frame buffer (23 ms) for now; aim for at most about half the chip
