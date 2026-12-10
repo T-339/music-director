@@ -2,7 +2,7 @@
 # build_card_system.sh: the Music Director system (Phase 5). Takes the OpenDingux system file (rootfs.squashfs) from
 # a card, adds the Music Director so the handheld starts straight into it, and writes the result as the firmware's
 # own update files. Nothing here is flashed: the handheld's start-up program (mininit) installs update_r.bin itself
-# on the next start, after checking it against update_r.bin.sha1, and keeps the old system as rootfs.squashfs.bak.
+# on the next start (it doesn't check update_r.bin.sha1; that is for checking the copy by hand), and keeps the old system as rootfs.squashfs.bak.
 #
 #   sh build_card_system.sh --rootfs path/to/rootfs.squashfs --app ../app/md-app --keyheld path/to/md-keyheld --out dir
 #
