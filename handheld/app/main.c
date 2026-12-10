@@ -40,7 +40,7 @@
 #include "screens.h"
 #include "media.h"
 
-#define BUILD "4"
+#define BUILD "5"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"

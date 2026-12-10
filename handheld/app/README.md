@@ -1,4 +1,4 @@
-# MD Build 4: your song on the RG280V, and a music and video player
+# MD Build 5: your song on the RG280V, the band, and a music and video player
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -16,13 +16,15 @@ The handheld app itself. It plays your song from the phone with md-core:
   (alone or with a pad), and saves it to a free pad as a new catch the phone can load.
 - **Media** (new in Build 4) plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and
   the song if you like. Videos take the whole screen; make them on the PC with `tools/to_handheld_video`.
+- **Band** (new in Build 5) is the phone's band: it makes up music in your song's key, scale and tempo, with the
+  phone's band brain (sections, fills, instruments that take turns), and you set its energy, groove, feel and
+  fills and each part's level. **R2 catches the last bars it played**, as the phone's Catch button does.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
 "Load a backup file…" button. Everything else in the backup is written back exactly as it was.
 
-**Band and Drums are still the mock-up** from the screen tests. They're marked "mock-up" at the
-top and play nothing; they come in later phases.
+**Drums is still the mock-up** from the screen tests. It's marked "mock-up" at the top and plays nothing.
 
 ## Running it
 
@@ -30,7 +32,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 4** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 5** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -109,6 +111,17 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | Left/Right | back or forward 10 seconds |
 | | L2/R2 | quieter or louder |
 | | B or Y | stop, back to the list. The bar along the bottom shows for a moment after each button, and while paused |
+| Band | Start | start or stop the band. It plays with the pads; playing the song or a catch alone stops it, as on the phone |
+| | Up/Down | pick a row |
+| | Left/Right on "Energy" | the phone's energy slider, in steps of 5%. The name (Calm, Build, Battle, Full assault) is the phone's |
+| | Y | the next energy: 20%, 45%, 72%, 95% |
+| | Left/Right on "Groove" | Straight, Laid back, Pushing, Swung, Shuffle (as the phone's groove buttons) |
+| | Left/Right on "Human feel" and "Fills" | the phone's two sliders |
+| | A on "Band brain" | on: the band arranges itself (sections, fills, instruments taking turns, as on the phone). Off: it plays steadily at the energy you set |
+| | Left/Right on a part | its level (Lead, Guitar, Arp, Acoustic, Pad, Bass, Drums) |
+| | A on a part | turn it off or on |
+| | X on a part | hear it alone; X again for all of them |
+| | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -175,6 +188,27 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5: the band (Phase 3)
+
+The Band screen plays the phone's band: md-core has a port of the phone's composer, its band brain and its catch
+(`core/md_band.c`). It uses your song's key, scale, tempo, chords, lead list, instruments and mix, and the band's
+own channel strips (each part's EQ, drive, tone, pan, reverb and echo), all from the backup.
+
+- The top shows the last two bars as the band played them, a line per part, and under it the chord, the section
+  the band is in (Calm, Build, Battle, Full assault, or an acoustic moment), which instrument has the lead and which is coming in.
+- What you change on this screen lasts until the app closes. It isn't saved in the backup (the phone keeps its own
+  settings), except catches, which are saved like any other change.
+- Catches made here are named by the time ("Catch 21:04:15") and go on the first empty pad, as on the phone. If
+  every pad is full, the catch is only on the shelf; put it on a pad from Catches.
+- Checked against the phone in Chromium on your backup: the notes match (the parts that don't depend on chance
+  match exactly), and the sound is within about 1 dB, part by part. What's different:
+  - The phone's General MIDI lead instruments (the "gm:" ones in your lead list) and its guitar-tone setting play
+    as the synth lead here; the handheld has no General MIDI sounds.
+  - At low energy, when only the kick is left, the drums are about 3 dB quieter than on the phone.
+  - The phone's game mode isn't here.
+- The band costs about as much as your song does (the sound thread, at full energy with every part). It plays
+  under the media player too.
 
 ## Build 4: the media player (Phase 4)
 

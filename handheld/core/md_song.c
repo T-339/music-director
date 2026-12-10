@@ -1,5 +1,6 @@
 /* md_song.c: the song player (see md_song.h). Each part names the web app function it follows. */
 #include "md_song.h"
+#include "md_band.h"
 #include "md_internal.h"
 #include "md_json.h"
 
@@ -113,6 +114,8 @@ struct MdSong {
     struct FitState *fit;      /* a fitting being listened to, or NULL */
     int scratch;               /* the composition being written (its place in clips), or -1 */
     char scale[16];            /* st.scale */
+    MdBandSet band;            /* the band's settings (st) */
+    MdPadFx lay_fx[8];         /* st.layFx: each band layer's channel strip */
 };
 
 /* ================================================================ names and sounds */
@@ -504,6 +507,60 @@ static int part_index(const char *p)
     return i;
 }
 
+/* the band's settings (st: the composer's and the band brain's) */
+static void name_into(char *dst, size_t n, const MdJson *st, const char *k)
+{
+    const char *v = md_json_str(md_json_get(st, k));
+    if (v) snprintf(dst, n, "%s", v);
+}
+static void load_band(MdSong *s, const MdJson *st)
+{
+    static const char *const rhy[] = { "chug", "gallop", "sustain", "bossa", "twang", "off" };
+    static const char *const bass[] = { "pulse", "octave", "sub", "pick", "upright", "grit" };
+    /* LEADS in order: js/00-core.js, then js/01-audio.js, then the General MIDI ones st.leads has (js/26-samples.js) */
+    static const char *const leads[12] = { "synth", "guitar", "square", "brass", "pluck", "bell", "supersaw", "organ", "nylon", "twang", "lofi", "choir" };
+    static const int lead_on[12] = { 1, 1, 0, 1, 0, 0 };
+    static const char *const scales[] = { "aeolian", "harmonic", "phrygian", "dorian", "mixolydian", "ionian" };
+    MdBandSet *b = &s->band;
+    const MdJson *x, *feel = md_json_get(st, "feel");
+    int i;
+    md_band_default(b);
+    {   /* st.layFx[k]: Object.assign(padFxDefault(), ...) */
+        static const char *mixk[8] = { "drums", "bass", "pad", "arp", "guitar", "lead", "rise", "acoustic" };
+        const MdJson *lf = md_json_get(st, "layFx");
+        for (i = 0; i < 8; i++) {
+            const MdJson *f = md_json_is(lf, MDJ_OBJ) ? md_json_get(lf, mixk[i]) : NULL;
+            if (md_json_is(f, MDJ_OBJ)) load_fx(f, &s->lay_fx[i]); else md_pad_fx_default(&s->lay_fx[i]);
+        }
+    }
+    b->key = s->key; b->bpm = s->bpm; b->brain = s->brain; b->groove = s->groove; b->swing = s->swing; b->human = s->human;
+    i = find_name(scales, 6, s->scale); b->scale = i < 0 ? 0 : i;
+    for (i = 0; i < 8; i++) b->mix[i] = s->set.mix[i];
+    if (md_json_is(x = md_json_get(st, "inten"), MDJ_NUM)) b->inten = (float)x->num;
+    if (md_json_is(x = md_json_get(st, "evo"), MDJ_NUM)) b->evo = (int)x->num;
+    if (md_json_is(x = md_json_get(st, "acFreq"), MDJ_NUM)) b->ac_freq = (float)x->num;
+    if (md_json_is(x = md_json_get(st, "progEvo"), MDJ_NUM)) b->prog_evo = (float)x->num;
+    if (md_json_is(feel, MDJ_OBJ)) b->fills = fnum(feel, "fills", b->fills);
+    x = md_json_get(st, "leads");   /* Object.assign onto the defaults; leadRotation keeps the ones that are on */
+    b->nleads = 0;
+    for (i = 0; i < 12; i++) {
+        const MdJson *l = md_json_is(x, MDJ_OBJ) ? md_json_get(x, leads[i]) : NULL;
+        if (l ? md_json_truthy(l) : lead_on[i]) snprintf(b->leads[b->nleads++], sizeof b->leads[0], "%s", leads[i]);
+    }
+    if (md_json_is(x, MDJ_OBJ)) {
+        const MdJson *l;
+        for (l = x->child; l && b->nleads < MD_BAND_LEADS; l = l->next)
+            if (l->key && !strncmp(l->key, "gm:", 3) && md_json_truthy(l)) snprintf(b->leads[b->nleads++], sizeof b->leads[0], "%s", l->key);
+    }
+    if ((i = find_name(rhy, 6, md_json_str(md_json_get(st, "rhythmInst")))) >= 0) b->rhythm = i;
+    if ((i = find_name(bass, 6, md_json_str(md_json_get(st, "bassInst")))) >= 0) b->bass = i;
+    name_into(b->kit, sizeof b->kit, st, "drumKit"); name_into(b->pad, sizeof b->pad, st, "padInst");
+    name_into(b->arp, sizeof b->arp, st, "arpInst"); name_into(b->ac, sizeof b->ac, st, "acInst");
+    name_into(b->bass_name, sizeof b->bass_name, st, "bassInst"); name_into(b->tone, sizeof b->tone, st, "gtrTone");
+    b->arp_inst = md_inst_from_name(b->arp); if (b->arp_inst < 0) b->arp_inst = MD_INST_SQUARE;   /* INST[x] || square */
+    b->ac_inst = md_inst_from_name(b->ac); if (b->ac_inst < 0) b->ac_inst = MD_INST_PLUCK;
+}
+
 /* the stored settings (st in js/00-core.js; only names st already has are read back, as the web app does) */
 static void load_settings(MdSong *s, const MdJson *st)
 {
@@ -542,6 +599,7 @@ static void load_settings(MdSong *s, const MdJson *st)
     if ((i = kit_of(md_json_str(md_json_get(st, "drumKit")))) >= 0) s->set.kit = (MdKit)i;
     s->set.bpm = s->bpm;
     s->set.filter = 0.5f;   /* state.filter: the game moves it; it rests at 0.5 */
+    load_band(s, st);
 }
 
 /* a value from data, which the backup holds as JSON text */
@@ -987,6 +1045,7 @@ struct MdPlayer {
     int rec_on, rec_done, rec_started, rec_from, rec_limit; char rec_sec;
     RecEntry *rec_x; int rec_nx, rec_capx;
     int *rec_bar; int rec_nbars, rec_capb;   /* entries in each recorded bar */
+    MdBand *band; int band_on, band_wanted;  /* the band (state.bandOn, bandWanted) */
 };
 
 static float prand(MdPlayer *p)
@@ -1354,10 +1413,12 @@ static void clip_step(MdPlayer *p, double t)
 void md_player_run(MdPlayer *p, double until)
 {
     while (p->running && p->next_time < until) {
+        md_route_band(p->e);
+        md_band_step(p->band, p->e, p->next_time, p->step % 16, p->bar, p->band_on);   /* playStep */
         clip_step(p, p->next_time);
         p->next_time += step_len(p);
         p->step++;
-        if (p->step % 16 == 0) p->bar++;
+        if (p->step % 16 == 0) { p->bar++; md_band_bar(p->band, p->bar); }   /* barTick */
     }
 }
 
@@ -1367,6 +1428,7 @@ static void start_clock(MdPlayer *p)
     p->step = 0; p->bar = 0;
     p->next_time = md_time(p->e) + 0.12;
     p->running = 1;
+    md_band_reset(p->band);
 }
 /* rephaseClock(true): put the clock on a fresh bar so whatever starts now sits on the bar */
 static void rephase(MdPlayer *p) { p->bar += 1; p->step = p->bar * 16; }
@@ -1374,7 +1436,7 @@ static void rephase(MdPlayer *p) { p->bar += 1; p->step = p->bar * 16; }
 static int nothing_running(const MdPlayer *p)
 {
     int i;
-    if (p->sp_on || p->live >= 0) return 0;
+    if (p->sp_on || p->live >= 0 || p->band_on) return 0;
     for (i = 0; i < NPAD; i++) if (p->pads[i].playing || p->pads[i].queued) return 0;
     return 1;
 }
@@ -1431,6 +1493,7 @@ static void play_list(MdPlayer *p, int loop, int what)
     if (p->rec_on) p->rec_done = 1;   /* playing the song stops recording */
     for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
     p->live = -1;
+    p->band_on = p->band_wanted = 0;   /* quietForSong */
     if (!p->running) start_clock(p); else rephase(p);
     drum_plan(p, what == 0);
     p->sp_on = 1; p->sp_loop = loop; p->sp_what = what; p->sp_start = abs_step(p); p->sp_idx = -1;
@@ -1529,6 +1592,7 @@ void md_player_listen(MdPlayer *p, int c)
     const MdSong *S = p->s;
     int others;
     if ((c = c == MD_SCRATCH ? S->scratch : cat_clip(S, c)) < 0) { p->live = -1; return; }
+    p->band_on = p->band_wanted = 0;   /* playing alone: the band stops */
     if (!p->running) start_clock(p);
     if (p->sp_on) { p->sp_on = 0; p->sp_idx = -1; }   /* stopSong */
     p->live = -1;
@@ -1550,9 +1614,47 @@ void md_player_stop(MdPlayer *p)
 {
     int i;
     p->sp_on = 0; p->sp_idx = -1; p->live = -1;
+    p->band_on = p->band_wanted = 0;
     if (p->rec_on) p->rec_done = 1;
     for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
     p->running = 0;
+}
+
+/* the band's own switch (the top button in js/19-start.js): the clock starts if it isn't running; stopping the band
+   stops the clock if nothing else is playing */
+void md_player_band(MdPlayer *p, int on)
+{
+    if (on) {
+        p->band_wanted = p->band_on = 1;
+        if (!p->running) start_clock(p);
+    } else {
+        p->band_wanted = p->band_on = 0;
+        if (nothing_running(p)) p->running = 0;
+    }
+}
+int md_player_band_on(const MdPlayer *p) { return p->band_on; }
+void md_player_band_levels(MdPlayer *p, const float *mix)
+{
+    MdSettings set = *md_settings(p->e);
+    int i;
+    for (i = 0; i < 8; i++) set.mix[i] = mix[i] < 0 ? 0 : mix[i];
+    md_set_settings(p->e, &set);
+}
+MdBand *md_player_band_get(MdPlayer *p) { return p->band; }
+const MdBandSet *md_song_band(const MdSong *s) { return &s->band; }
+
+int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int *pad, char *err, size_t errlen)
+{
+    size_t n;
+    char *j;
+    int ci;
+    if (pad) *pad = -1;
+    if (!p->running) { snprintf(err, errlen, "Start the band first"); return -1; }
+    if (!(j = md_band_catch(p->band, bars, p->bar, name, &n, err, errlen))) return -1;
+    ci = md_song_add_catch(s, p, j, n, pad);
+    free(j);
+    if (ci < 0) snprintf(err, errlen, "Couldn't keep the catch (out of memory)");
+    return ci;
 }
 
 /* room for the longest list: the whole song line, or the longest section, with intro and ending */
@@ -1578,8 +1680,10 @@ MdPlayer *md_player_new(MdEngine *e, const MdSong *s, uint32_t seed)
     if (!p) return NULL;
     p->e = e; p->s = s; p->rng = seed ? seed : 1; p->live = -1;
     for (i = 0; i < 8; i++) prand(p);
-    if (player_fit(p)) { free(p); return NULL; }
+    if (player_fit(p) || !(p->band = md_band_new((seed ? seed : 1) * 2654435761u + 12345))) { free(p->list); free(p); return NULL; }
+    md_band_set(p->band, &s->band);
     md_set_settings(e, &s->set);
+    for (i = 0; i < 8; i++) md_set_layer_fx(e, (MdLayer)i, &s->lay_fx[i]);
     md_set_pad_volume(e, 1.0f);   /* st.padVol isn't read back by the web app after a reload, so it's 1 */
     md_route_band(e);
     return p;
@@ -1589,6 +1693,7 @@ void md_player_free(MdPlayer *p)
 {
     if (!p) return;
     free(p->list); free(p->rec_x); free(p->rec_bar);
+    md_band_free(p->band);
     free(p);
 }
 
@@ -1596,7 +1701,7 @@ void md_player_state(const MdPlayer *p, MdPlayerState *o)
 {
     int i;
     memset(o, 0, sizeof *o);
-    o->running = p->running; o->song_on = p->sp_on; o->step = abs_step(p);
+    o->running = p->running; o->song_on = p->sp_on; o->step = abs_step(p); o->band_on = p->band_on;
     o->item = p->sp_idx; o->items = p->nlist; o->listening = p->live >= 0 && p->live == p->s->scratch ? MD_SCRATCH : clip_cat(p->s, p->live);
     o->block = p->sp_on && p->sp_what == 0 && p->sp_idx >= 0 && p->sp_idx < p->nlist ? p->list[p->sp_idx].chip : -1;
     o->next_time = p->next_time;

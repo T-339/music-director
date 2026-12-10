@@ -4,8 +4,8 @@
 #   make test       render the test scores and compare them with the web version's renders
 #   make test-api   check the song calls the handheld's screens use (md_song_test, on the demo backup)
 #   make test-song  play a backup's song, sections and pads both ways and compare them (BACKUP=file.json, optional)
-CORE    = core/md_engine.c core/md_inst.c core/md_song.c core/md_json.c
-HDRS    = core/md_core.h core/md_internal.h core/md_song.h core/md_json.h
+CORE    = core/md_engine.c core/md_inst.c core/md_song.c core/md_band.c core/md_json.c
+HDRS    = core/md_core.h core/md_internal.h core/md_song.h core/md_band.h core/md_json.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Icore
 LDLIBS  = -lm
 

@@ -3,10 +3,12 @@
  *   md_play backup.json out.wav                 the song (Song tab, "Play the song")
  *   md_play backup.json out.wav -what section:A  one section, once
  *   md_play backup.json out.wav -pads 0,3,5 -bars 8   pads started together, for 8 bars
+ *   md_play backup.json out.wav -what band -bars 32 -energy 0.7   the band (with -pads too: the band and the pads)
  * Options: -rate 44100, -seconds N (default: the whole song plus 4 s of tail), -human X (the band brain's
  * timing wobble, 0..1; the backup's own if not given), -seed N, -voices N (default 32), -speed (report timing),
  * -float (filters in floating point, as before: to compare),
- * -info (say what's in the backup). */
+ * -info (say what's in the backup), -log (the band: what it does each bar), -energy X (the band's energy, 0..1),
+ * -brain 0|1, -catch N file.json (the band: catch the last N bars at the end, and write the catch). */
 #include "md_core.h"
 #include "md_song.h"
 
@@ -36,7 +38,9 @@ int main(int argc, char **argv)
 {
     const char *what = "song", *pads = NULL;
     int rate = 44100, voices = 32, speed = 0, info = 0, i, bars = 0;
-    double seconds = 0, human = -1, pad_end = 0;
+    double seconds = 0, human = -1, pad_end = 0, energy = -1;
+    int log = 0, brain = -1, catch_bars = 0, last_bar = -1;
+    const char *catch_out = NULL;
     unsigned seed = 12345;
     char err[200], *text;
     size_t len;
@@ -61,6 +65,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-speed")) speed = 1;
         else if (!strcmp(argv[i], "-float")) md_fixed_filters(0);
         else if (!strcmp(argv[i], "-info")) info = 1;
+        else if (!strcmp(argv[i], "-log")) log = 1;
+        else if (!strcmp(argv[i], "-energy") && i + 1 < argc) energy = atof(argv[++i]);
+        else if (!strcmp(argv[i], "-brain") && i + 1 < argc) brain = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-catch") && i + 2 < argc) { catch_bars = atoi(argv[++i]); catch_out = argv[++i]; }
         else { fprintf(stderr, "md_play: don't know %s\n", argv[i]); return 2; }
     }
     text = read_file(argv[1], &len);
@@ -83,7 +91,16 @@ int main(int argc, char **argv)
     {
         double step = 60.0 / inf.bpm / 4;
         int nb = 0;
-        if (pads) {
+        if (!strcmp(what, "band")) {
+            MdBandSet bs = *md_song_band(song);
+            if (energy >= 0) bs.inten = (float)energy;
+            if (brain >= 0) bs.brain = brain;
+            md_band_set(md_player_band_get(p), &bs);
+            md_player_band(p, 1);
+            nb = bars > 0 ? bars : 16;
+            if (pads) { const char *s = pads; while (*s) { md_player_pad(p, atoi(s)); while (*s && *s != ',') s++; if (*s) s++; } }
+            pads = "band";   /* play nb bars, then let it ring out */
+        } else if (pads) {
             const char *s = pads;
             while (*s) { md_player_pad(p, atoi(s)); while (*s && *s != ',') s++; if (*s) s++; }
             nb = bars > 0 ? bars : 4;
@@ -110,6 +127,17 @@ int main(int argc, char **argv)
         double until = md_time(e) + 0.25;   /* the web app plans 0.25 s ahead on phones */
         if (pads && until > pad_end) until = pad_end;   /* the pads play for that many bars, then ring out */
         md_player_run(p, until);
+        if (log) {
+            MdPlayerState ps; MdBandInfo bi;
+            md_player_state(p, &ps);
+            md_band_info(md_player_band_get(p), &bi);
+            if (ps.step / 16 != last_bar) {
+                last_bar = ps.step / 16;
+                printf("bar %3d  %-4s %-15s energy %.2f arranged %.2f  layers %03x  fill %d  lead %s  rise %s %.2f%s%s\n", last_bar, bi.chord, bi.section,
+                       bi.energy, bi.arranged, bi.layers, bi.fill, bi.lead, bi.rise, bi.rise_level,
+                       bi.msgs ? "  | " : "", bi.msgs ? bi.msg : "");
+            }
+        }
         md_render(e, buf, n);
         for (i = 0; i < 2 * n; i++) {
             float x = buf[i] * 32767.0f;
@@ -125,6 +153,30 @@ int main(int argc, char **argv)
         MdStats s; md_stats(e, &s);
         printf("rendered %.2f s of audio in %.3f s (%.1fx real time), peak voices %d, stolen %u, dropped %u\n",
                seconds, secs, secs > 0 ? seconds / secs : 0, s.voices_peak, s.voices_stolen, s.notes_dropped);
+    }
+    if (log && !strcmp(what, "band")) {   /* notes per layer and kind, in the bars played (as web_song.js counts them) */
+        static MdBandNote nt[16384];
+        int n = md_band_notes(md_player_band_get(p), 0, nt, 16384), k, j, cnt[8][16] = { { 0 } };
+        for (k = 0; k < n; k++) if (nt[k].abs < bars * 16) cnt[nt[k].lane][nt[k].kind]++;
+        printf("notes:");
+        for (k = 0; k < 8; k++) for (j = 0; j < 16; j++) if (cnt[k][j]) printf(" %s/%s=%d", md_layer_name((MdLayer)k), md_band_kind_name(j), cnt[k][j]);
+        printf("\n");
+    }
+    if (catch_out) {
+        int pad, ci;
+        MdCatchInfo ci_info;
+        ci = md_player_band_catch(p, song, catch_bars, "Catch", &pad, err, sizeof err);
+        if (ci < 0) { fprintf(stderr, "catch: %s\n", err); return 1; }
+        md_song_catch(song, ci, &ci_info);
+        printf("caught %d bars (catch %d, %s), on pad %d, layers %03x\n", ci_info.bars, ci, ci_info.name, pad, ci_info.layers);
+        {   /* the backup with it, for the phone */
+            char *t2; size_t l2, l1;
+            char *t1 = read_file(argv[1], &l1);
+            t2 = t1 ? md_song_save(song, t1, l1, 60, &l2, err, sizeof err) : NULL;
+            if (!t2) { fprintf(stderr, "save: %s\n", err); return 1; }
+            { FILE *f = fopen(catch_out, "wb"); if (!f) { perror(catch_out); return 1; } fwrite(t2, 1, l2, f); fclose(f); }
+            free(t1); free(t2);
+        }
     }
     md_player_free(p);
     md_song_free(song);

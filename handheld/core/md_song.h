@@ -11,6 +11,7 @@
 
 #include <stddef.h>
 #include "md_core.h"
+#include "md_band.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -275,8 +276,25 @@ typedef struct {
     int rec_bars, rec_limit;   /* bars recorded so far, and how many it will take (0: until stopped) */
     int rec_from;              /* the clock step recording starts on */
     int listen_from;           /* the catch playing alone: the clock step its loop counts from */
+    int band_on;               /* the band is playing (md_player_band) */
 } MdPlayerState;
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
+
+/* The band (md_band.h: the composer and band brain), on the player's clock, so it plays in time with the pads. Start or
+ * stop it (the clock starts with it; it stops with the band if nothing else plays). Playing the song or a section, a
+ * catch alone, or md_player_stop stop the band, as in the web app. md_player_band_get: its settings (md_band_set) and
+ * what it is doing (md_band_info, md_band_notes); hold the player's lock. md_song_band: the settings the backup has. */
+void md_player_band(MdPlayer *p, int on);
+int md_player_band_on(const MdPlayer *p);
+/* The band's layer levels as heard (the mixer: st.mix, or 0 for a layer switched off or not soloed), drums to acoustic. The
+ * band's own st.mix (md_band_set) decides which parts play at all, as in the web app. */
+void md_player_band_levels(MdPlayer *p, const float *mix);
+MdBand *md_player_band_get(MdPlayer *p);
+const MdBandSet *md_song_band(const MdSong *s);
+/* "Catch the last n bars" of the band: a new catch on the shelf, and on the first empty pad (*pad, or -1), as composing
+ * does. Returns its md_song_catch index, or -1 (err says why: nothing played, not a whole bar yet...). Allocates: hold
+ * the lock, on the screen's thread. */
+int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int *pad, char *err, size_t errlen);
 
 #ifdef __cplusplus
 }

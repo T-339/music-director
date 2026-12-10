@@ -557,6 +557,7 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
         if (st->hold < hold) st->hold = hold;
         v->send_scale *= e->ctx_fx.vol;   /* the strip's sends (r.sends) carry the pad's volume */
     }
+    if (e->ctx_pan_on) md_voice_pan(e, v, 0);   /* md_note_pan: the note goes through a panner of its own */
     if (e->ctx_dry_lp > 0.0f) {
         v->dry_lp_on = 1;
         md_filter_init(&v->dry_lp, FT_LOWPASS, e->ctx_dry_lp, 1.0f);   /* a BiquadFilterNode's Q starts at 1 */
@@ -596,6 +597,7 @@ void md_voice_pan(MdEngine *e, MdVoice *v, float p)
 {
     float x = p * e->st.width, xx;   /* st.fx.width of the note's sound path */
     if (!v) return;
+    if (e->ctx_pan_on) x += e->ctx_pan * e->st.width;   /* and md_note_pan's panner after the sound's own */
     if (x < -1) x = -1;
     if (x > 1) x = 1;
     xx = (x + 1.0f) * 0.5f;                  /* StereoPanner, mono in: equal power */
@@ -1223,7 +1225,31 @@ void md_set_pad_volume(MdEngine *e, float v)
 }
 
 void md_note_dry(MdEngine *e, float gain, float lowpass_hz) { e->ctx_dry = gain; e->ctx_dry_lp = lowpass_hz; }
+void md_note_pan(MdEngine *e, int on, float pan) { e->ctx_pan_on = on; e->ctx_pan = pan; }
 void md_note_sends(MdEngine *e, float gain) { e->ctx_send = gain; }
+
+/* st.layFx: a band layer's channel strip (applyLayFx). Its volume stays on the mixer. */
+void md_set_layer_fx(MdEngine *e, MdLayer lay, const MdPadFx *fx)
+{
+    MdStrip *s;
+    MdPadFx d;
+    int c;
+    if ((int)lay < 0 || (int)lay >= 8) return;
+    s = &e->lay_strip[lay];
+    md_pad_fx_default(&d);
+    if (fx) { d = *fx; d.vol = 1; }
+    if (!s->used) {
+        s->used = 1; s->drv_on = 0; s->drv_amt = -1.0f;
+        for (c = 0; c < 2; c++) {
+            md_filter_init(&s->low[c], FT_LOWSHELF, 220, 1.0f);
+            md_filter_init(&s->mid[c], FT_PEAKING, 1000, 0.9f);
+            md_filter_init(&s->high[c], FT_HIGHSHELF, 3500, 1.0f);
+            md_filter_init(&s->tone[c], FT_LOWPASS, 20000, 0.7f);
+        }
+    }
+    strip_apply(e, s, &d);
+    e->lay_fx_on[lay] = md_pad_fx_on(&d);
+}
 
 void md_pad_fx_default(MdPadFx *f)
 {
@@ -1305,7 +1331,7 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
     for (i = 0; i < MD_NGRAPH; i++) if (graph_init(&e->g[i], sample_rate)) { md_destroy(e); return NULL; }
     e->g[MD_GRAPH_BAND].lay_strips = 1;   /* the pads' path has no layer strips (29-padbus.js) */
     e->cur = MD_GRAPH_BAND;
-    e->ctx_strip_owner = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_send = 1.0f;
+    e->ctx_strip_owner = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_pan_on = 0; e->ctx_pan = 0; e->ctx_send = 1.0f;
     md_pad_fx_default(&e->ctx_fx);
 
     make_drive(e->grit_tab, 2048, 0.85f); e->grit_curve.c = e->grit_tab; e->grit_curve.n = 2048;
@@ -1393,6 +1419,56 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
     s->touched = 0; s->stereo = 0;
 }
 
+/* A band layer through its channel strip (buildLayerStrips: the layer's fader, then EQ -> drive -> tone -> pan into the
+   bus, and the reverb and echo sends after the panner). first: L/R are set rather than added to. */
+static void lay_strip_block(MdEngine *e, MdGraph *g, MdStrip *s, const float *sl, const float *sr, int stereo, float gain,
+                            float *L, float *R, int first, int n)
+{
+    float pan = s->fx.pan < -1 ? -1 : (s->fx.pan > 1 ? 1 : s->fx.pan), rev = s->fx.reverb * 0.9f, del = s->fx.delay * 0.8f;
+    int c, i, nc = stereo ? 2 : 1;
+    (void)e;
+    for (i = 0; i < n; i++) { s->L[i] = sl[i] * gain; s->R[i] = sr[i] * gain; }
+    for (c = 0; c < nc; c++) {
+        float *x = c ? s->R : s->L;
+        MdFilter *fl[4];
+        int nf = 0;
+        if (s->fx.low != 0.0f) fl[nf++] = &s->low[c];
+        if (s->fx.mid != 0.0f) fl[nf++] = &s->mid[c];
+        if (s->fx.high != 0.0f) fl[nf++] = &s->high[c];
+        if (s->drv_on) {
+            MdCurve cv; cv.c = s->drv_tab; cv.n = 2048;
+            filters_series(fl, nf, x, n);
+            shape_block(cv, x, n, 1.0f);
+            nf = 0;
+        }
+        fl[nf++] = &s->tone[c];
+        filters_series(fl, nf, x, n);
+    }
+    if (!stereo) {   /* a mono input: equal-power panning; the right channel's filters kept in step */
+        float xx = (pan + 1.0f) * 0.5f, gl = cosf(xx * PI_F * 0.5f), gr = sinf(xx * PI_F * 0.5f);
+        s->low[1] = s->low[0]; s->mid[1] = s->mid[0]; s->high[1] = s->high[0]; s->tone[1] = s->tone[0];
+        for (i = 0; i < n; i++) { float x = s->L[i]; s->L[i] = x * gl; s->R[i] = x * gr; }
+    } else if (pan <= 0.0f) {
+        float xx = pan + 1.0f, gl = cosf(xx * PI_F * 0.5f), gr = sinf(xx * PI_F * 0.5f);
+        for (i = 0; i < n; i++) { float l = s->L[i], r = s->R[i]; s->L[i] = l + r * gl; s->R[i] = r * gr; }
+    } else {
+        float gl = cosf(pan * PI_F * 0.5f), gr = sinf(pan * PI_F * 0.5f);
+        for (i = 0; i < n; i++) { float l = s->L[i], r = s->R[i]; s->L[i] = l * gl; s->R[i] = r + l * gr; }
+    }
+    if (first) { memcpy(L, s->L, sizeof(float) * n); memcpy(R, s->R, sizeof(float) * n); }
+    else { add_in(L, s->L, n); add_in(R, s->R, n); }
+    if (rev != 0.0f) {   /* the reverb's input is stereo already (the layer strips) */
+        if (!g->verb_stereo) {
+            if (g->verb_touched) memcpy(g->verb_in_r, g->verb_in, sizeof(float) * n);
+            else { memset(g->verb_in, 0, sizeof(float) * n); memset(g->verb_in_r, 0, sizeof(float) * n); }
+            g->verb_stereo = 1;
+        }
+        mix_in_st(g->verb_in, g->verb_in_r, s->L, s->R, rev, n);
+        g->verb_touched = 1;
+    }
+    if (del != 0.0f) { for (i = 0; i < n; i++) g->dly_in[i] += (s->L[i] + s->R[i]) * 0.5f * del; g->dly_touched = 1; }
+}
+
 /* One sound path's layers, ducks, guitar and echo, mixed into L/R. Returns 1 if anything reached it. */
 static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
 {
@@ -1435,6 +1511,10 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
         float gg = g->lay_gain[lays[k]];
         /* the layer strip's StereoPanner, centred: a stereo input passes through; a mono one (no panned note in
            the layer just now) comes out at cos(pi/4) on each side, 3 dB down */
+        if (g->lay_strips && lays[k] < 8 && e->lay_fx_on[lays[k]]) {   /* st.layFx: the strip shapes it */
+            lay_strip_block(e, g, &e->lay_strip[lays[k]], sl, sr, g->lay_stereo[lays[k]], g->lay_gain[lays[k]], L, R, k == 0, n);
+            continue;
+        }
         if (g->lay_strips && !g->lay_stereo[lays[k]]) gg *= 0.70710678f;
         if (k == 0) { scale_into(L, sl, gg, n); scale_into(R, sr, gg, n); }
         else mix_in_st(L, R, sl, sr, gg, n);

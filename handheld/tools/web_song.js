@@ -5,6 +5,8 @@
 //
 //   node tools/web_song.js render backup.json out.wav [--what song|section:A] [--human X] [--seconds N] [--seed N]
 //   node tools/web_song.js render backup.json out.wav --pads 0,3 --bars 8     pads started together
+//   node tools/web_song.js render backup.json out.wav --what band --energy 0.7 --bars 32   the band in steady mode
+//                                          (its notes per layer go in out.wav.json)
 //   ... --eval 'G0.comp.ratio.value = 1'   for experiments: runs in the page once the sound is set up; anything it
 //                                          puts in window.__dbg is printed after the render
 //   node tools/web_song.js demo backup.json        make a test backup with the app's own band (see makeDemo)
@@ -52,7 +54,12 @@ async function renderInPage(opts) {
   seedRandom(opts.seed || 12345);
   if (opts.human != null) st.feel = Object.assign(feel(), { human: opts.human });
   let list, what = 'song';
-  const pads = opts.pads ? opts.pads.split(',').map(Number) : null;
+  const band = opts.what === 'band';
+  const pads = opts.pads ? opts.pads.split(',').map(Number) : band ? [] : null;
+  if (band) {   // steady mode: the energy set by hand; the app's updateState runs once a step (its timer is still here)
+    st.mode = 'steady'; st.inten = opts.energy; st.gameFx = false;
+    const ps = playStep; playStep = function (t) { updateState(60 / st.bpm / 4); ps(t); };
+  }
   if (pads) list = [];
   else if (opts.what && opts.what.startsWith('section:')) {
     const k = opts.what.slice(8); what = 'section'; SONG.cur = k;
@@ -78,16 +85,27 @@ async function renderInPage(opts) {
   let started = false;
   if (pads) { const cs = clipStep; clipStep = function (t) { if (absStep() < bars * 16) cs(t); }; }   // the pads play for that many bars
   ac.suspend(at(PRE)).then(() => {
-    if (pads) for (const i of pads) togglePad(i); else playList(list, false, what);
+    if (band) { bandWanted = true; state.bandOn = true; startMusic(at(PRE)); clearInterval(timer); }
+    else if (pads) for (const i of pads) togglePad(i); else playList(list, false, what);
     started = true;
     clearInterval(timer); scheduler(); realResume.call(ac);
   });
   for (let t = at(PRE) + 8 * Q; t < secs - 0.05; t += 8 * Q) {   // the app's scheduler runs every 25 ms; this is every 23
-    ac.suspend(at(t)).then(() => { if (started && playing && (SP.on || pads)) scheduler(); realResume.call(ac); });
+    ac.suspend(at(t)).then(() => { if (started && playing && (SP.on || pads) && (!band || absStep() < bars * 16)) scheduler(); realResume.call(ac); });
   }
   const full = await ac.startRendering();
   const skip = Math.round(PRE * rate);
   const enc = (a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+  if (band) {
+    const n = {}, mel = {};
+    for (const e of CAP.ev) if (e.abs < bars * 16) {
+      const k = e.lane + '/' + e.kind; n[k] = (n[k] || 0) + 1;
+      if (e.kind === 'mel') { const q = mel[e.lane + ' ' + e.inst] = mel[e.lane + ' ' + e.inst] || { n: 0, m: 0, v: 0, lo: 999, hi: 0 }; q.n++; q.m += e.m; q.v += e.v; q.lo = Math.min(q.lo, e.m); q.hi = Math.max(q.hi, e.m); }
+    }
+    for (const k in mel) { mel[k].m = +(mel[k].m / mel[k].n).toFixed(1); mel[k].v = +(mel[k].v / mel[k].n).toFixed(2); }
+    const kicks = CAP.ev.filter((e) => e.kind === 'kick' && e.abs >= 64).slice(0, 10).map((e) => [e.abs, +e.v.toFixed(3)]);
+    window.__dbg = Object.assign(window.__dbg || {}, { notes: n, mel, bars, kicks });
+  }
   return { dbg: window.__dbg, rate, bars, l: enc(full.getChannelData(0).subarray(skip)), r: enc(full.getChannelData(1).subarray(skip)) };
 }
 
@@ -162,7 +180,7 @@ async function makeDemoInPage() {
     await page.addInitScript(initPage, b.data);
     await page.goto('file://' + APP);
     const human = opt('human'), seconds = opt('seconds');
-    const res = await page.evaluate(renderInPage, { what: opt('what', 'song'), pads: opt('pads'), bars: +opt('bars', 4), human: human == null ? null : +human, seconds: seconds ? +seconds : 0, seed: +opt('seed', 12345), evalAfterBuild: opt('eval') });
+    const res = await page.evaluate(renderInPage, { what: opt('what', 'song'), pads: opt('pads'), bars: +opt('bars', 4), energy: +opt('energy', 0.5), human: human == null ? null : +human, seconds: seconds ? +seconds : 0, seed: +opt('seed', 12345), evalAfterBuild: opt('eval') });
     const dec = (b64) => { const x = Buffer.from(b64, 'base64'); return new Float32Array(x.buffer, x.byteOffset, x.length / 4); };
     fs.writeFileSync(args[1], wavFloat(dec(res.l), dec(res.r), res.rate));
     console.log(args[1] + ': ' + res.bars + ' bars, ' + (dec(res.l).length / res.rate).toFixed(1) + ' s');

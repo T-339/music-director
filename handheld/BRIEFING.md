@@ -316,6 +316,19 @@ sequencer. Measure early and adjust.
 
 **Phase 3: the band brain (a few sessions).** Port the composer and brain (`js/02-composer.js`, `js/03-brain.js`),
 then the drum programmer (`js/24-drums.js`). Done when: "Start the band" works on the handheld.
+***MD Build 5 (10 December): the band.** md-core has the composer, the band brain and the catch, ported from
+`js/02-composer.js`, `js/03-brain.js` and `js/05-capture.js` (`core/md_band.c`), with the band layers' own channel
+strips (EQ, drive, tone, pan, reverb and echo). The app's Band screen is real: start and stop, energy, groove, human
+feel, fills, the brain on or off, each part's level, off and alone, and R2 catches the last 1 to 16 bars (on the
+first empty pad, as the phone). Checked against the web app in Chromium on Terry's backup: the parts that don't
+depend on chance play exactly the same notes, and the rest the same numbers of notes; the sound is within about
+1 dB overall and part by part (bass, pad, drums at 0.1 to 0.3 dB). It costs about as much as Terry's song. The
+saved catches load on the phone (phone_load_check, save_check); clean under ASan; the MIPS build gives the same
+sound under QEMU. Known differences: the phone's General MIDI leads ("gm:") and guitar tone play as the synth lead;
+at low energy, with only the kick left, the drums are about 3 dB quieter (the phone's hat panners seem to keep the
+drum layer stereo after the hats stop); band settings changed on the handheld last until the app closes; game mode
+isn't ported. Still to do: the drum programmer (`js/24-drums.js`, the Drums screen), and timing the band on the
+RG280V (the sound thread's share is in md-app.log).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

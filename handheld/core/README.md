@@ -17,6 +17,7 @@ Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 | `md_engine.c` | The building blocks: Web Audio-style parameter ramps, oscillators, filters, plucked strings, the mix and effects |
 | `md_inst.c` | The instruments, drums, pads, bass and guitar chords, each one a port of its JavaScript recipe |
 | `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement. Also what the handheld's screens use: pad and catch details, moving pads, pad sound settings, stars, play now, stop all pads, a catch played alone, and saving those changes back as a backup the phone loads (`md_song_save`). Recording pads into a section (`md_player_record`, `md_player_record_stop`, or the three steps `md_player_record_take`, `md_song_take_prepare` and `md_song_take_commit` so the sound isn't held up), saved into the backup's song as the web app writes it. Putting a catch on a pad and emptying pads (`md_song_put_on_pad`, `md_song_empty_pad`, `md_player_pad_cleared`), keeping or leaving out a catch's layers (`md_song_set_keep`), the song line (`md_song_line_insert`, `md_song_line_remove`) and undoing a section's last take (`md_song_takes`, `md_song_undo_take`). Build 3.1: a pad's turnaround (`md_song_set_turn`), a section's single bars (`md_song_bar_entries`, `md_song_bar_repeat`, `md_song_bar_delete`, `md_player_section_from`), clearing a section (`md_song_section_clear`), and the ready-made song lines (`md_song_line_pattern`, `md_song_line_clear`). Build 3.2: the grid of single pads in a section's bars (`md_song_cell_rows`, `md_song_cell_grid`, and `md_song_cells_mark`, `_delete`, `_add`, `_swap`, `_turn`, `_undo`). All saved as the web app writes them |
+| `md_band.h`, `md_band.c` | The band (Phase 3): a port of the web app's composer (`js/02-composer.js`), its band brain (`js/03-brain.js`) and the catch (`js/05-capture.js`). It plays each step through the engine with the song's key, scale, chords, lead list, instruments and mix; it keeps the last notes it played so the last bars can be caught as a catch the phone loads. The song player runs it (`md_player_band`, `md_player_band_get`, `md_player_band_levels`, `md_player_band_catch`); the engine adds the band's layer strips (`md_set_layer_fx`) and a note's pan (`md_note_pan`) |
 | `md_json.h`, `md_json.c` | A small JSON reader for the backup file, and a writer that gives what `JSON.stringify` would |
 
 The tools that test it are in `handheld/tools/`:
@@ -56,7 +57,13 @@ build/md_play backup.json song.wav                  # the song
 build/md_play backup.json a.wav -what section:A     # one section
 build/md_play backup.json p.wav -pads 0,3 -bars 8   # pads 1 and 4 (counted from 0), for 8 bars
 build/md_play backup.json x.wav -info               # what's in it
+build/md_play backup.json b.wav -what band -energy 0.7 -seconds 60   # the band (Build 5)
 ```
+
+For the band: `-energy X` (0 to 1), `-brain 0` (play steadily at that energy), `-log` (each bar's chord, section,
+energy, parts and instruments, then how many notes each part played), `-catch N c.json` (catch the last N bars at
+the end and save the backup with the catch in it to `c.json`). `node tools/web_song.js render backup.json out.wav
+--what band --energy X` plays the phone's band the same way, in steady mode.
 
 Other options: `-human X` (timing feel, 0 to 1; the backup's own by default), `-seed N`, `-voices N` (default 32),
 `-seconds N`, `-speed`. `node tools/web_song.js render backup.json out.wav` takes the same choices

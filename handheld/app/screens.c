@@ -5,6 +5,7 @@
 #include "app.h"
 #include "media.h"
 #include <math.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,8 +45,6 @@ static int stepnow(double t) { return (int)(t / STEP); }
 static const char *BTN4[4] = { "B", "Y", "X", "A" };   /* the face buttons, lowest note first */
 static const char *DSTYLES[10] = { "Rock", "Hard rock", "Metal", "Synthwave", "Pop", "Four on the floor", "Industrial", "Hip hop", "Funk", "Bossa nova" };
 static const char *KITS[5] = { "Gated", "Tight", "Heavy", "Brushes", "Industrial" };
-static const char *BSTYLES[8] = { "Synthwave", "Industrial", "Trance", "Bossa nova", "Country", "Cinematic", "Lo-fi", "Heavy rock" };
-static const char *FEELS[4] = { "Calm", "Steady", "Tense", "Danger" };
 static const char *PARTS[3] = { "Bass", "Lead", "Drums" };
 
 static struct {
@@ -61,7 +60,7 @@ static struct {
     struct { int pad, ref, len_i; } fit;   /* the fitting sheet (popup 10): the pad, the pad it fits to (-1: not picked) */
     int move, move_from;         /* moving a pad (Terry, 10 December): picked up from move_from, now over sel */
     char toast[160]; double toast_t;
-    struct { int on, row, style, key, tempo, feel, catch_len, lay_on[L_COUNT], lvl[L_COUNT]; } band;
+    struct { int inited, row, catch_len, off[8], solo; float mix[8]; unsigned msgs; } band;   /* Band: mix, off and solo by MdLayer */
     struct { int sel; } cat;
     struct { int area, sel, ssel; char loop; } song;   /* loop: the section looping, 0 for the song */
     struct { int part, cur, oct, len, flash; double ft; } comp;   /* Compose: the part, the cursor (a step), octave, note length */
@@ -107,16 +106,16 @@ void scr_close_popup(void)   /* also puts back a pad being moved, and ends a fit
     S.sure = 0;
     if (S.move) { S.move = 0; S.sel = S.move_from; scr_ver++; }
 }
-int scr_is_mockup(int s) { return s == S_BAND || s == S_DRUMS; }
+int scr_is_mockup(int s) { return s == S_DRUMS; }
 
 static void real_init(void);
+static void no_song(UiCanvas *c, int bh);
+static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static MdSongInfo g_inf;
 void scr_init(void)
 {
-    int i;
     memset(&S, 0, sizeof S);
-    S.band.style = 0; S.band.key = 0; S.band.tempo = BPM; S.band.feel = 1; S.band.catch_len = 4;
-    for (i = 0; i < L_COUNT; i++) { S.band.lay_on[i] = i != L_ACOUSTIC; S.band.lvl[i] = 7; }
+    S.band.catch_len = 4; S.band.solo = -1;
     S.comp.cur = 0; S.comp.len = 2; S.comp.flash = -1;
     CP.bars = 4; CP.with = -1; CP.snd[1] = 5;   /* 4 bars, a plucked lead */
     S.dm.style = 3; S.dm.intro = 1; S.dm.part = "Stopped"; S.dm.next = ""; S.dm.verse = "Verse A";
@@ -328,28 +327,90 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
 
 /* ------------------------------------------------------------------ the mock-up screens */
 
+/* ------------------------------------------------------------------ Band: the composer and band brain (md_band.h) */
+
+static const int LMAP[L_COUNT] = { MD_LAY_LEAD, MD_LAY_RISE, MD_LAY_GUITAR, MD_LAY_ARP, MD_LAY_ACOUSTIC, MD_LAY_PAD, MD_LAY_BASS, MD_LAY_DRUMS };
+static const char *GROOVE_NAME[MD_GROOVE_COUNT] = { "Straight", "Laid back", "Pushing", "Swung", "Shuffle" };
+static const float GROOVE_SWING[MD_GROOVE_COUNT] = { 0, 0.12f, 0, 0.5f, 0.95f };
+enum { BR_ENERGY, BR_GROOVE, BR_HUMAN, BR_FILLS, BR_BRAIN, BR_LAYERS };
+
+/* the levels heard: st.mix, 0 for a part switched off, or every other part when one plays alone (layerLevel) */
+static void band_levels(void)
+{
+    float m[8];
+    int k;
+    for (k = 0; k < 8; k++) m[k] = S.band.off[k] || (S.band.solo >= 0 && S.band.solo != k) ? 0 : S.band.mix[k];
+    md_player_band_levels(app.player, m);
+}
+static void band_init(void)
+{
+    MdBandSet bs;
+    int k;
+    if (S.band.inited || !app.player) return;
+    app_lock(); md_band_get(md_player_band_get(app.player), &bs); app_unlock();
+    for (k = 0; k < 8; k++) { S.band.mix[k] = bs.mix[k]; S.band.off[k] = 0; }
+    S.band.solo = -1; S.band.inited = 1;
+}
+static const char *energy_name(float e) { return e < 0.3f ? "Calm" : e < 0.55f ? "Build" : e < 0.8f ? "Battle" : "Full assault"; }
+
 static void draw_band(UiCanvas *c, double t)
 {
-    int bh = body_h(), rollh = 44 - 8 * g_size, lh = (rollh - 4) / 8, st = stepnow(t), r, k, n = 0;
-    Row rw[4 + L_COUNT];
-    char v[4][40], hb[200];
+    static MdBandNote nt[600];
+    int bh = body_h(), rollh = 56 - 8 * g_size, lh, r, n = 0, k, nn = 0, on = S.have && S.ps.band_on, infoh = ui_lh(th.hint) + 2;
+    Row rw[BR_LAYERS + L_COUNT];
+    char v[5][48], info[160], hb[220];
+    MdBandSet bs;
+    MdBandInfo bi;
+    double heard = S.heard, from;
+    (void)t;
+    if (!app.player) { no_song(c, bh); return; }
+    band_init();
+    app_lock();
+    md_band_get(md_player_band_get(app.player), &bs);
+    md_band_info(md_player_band_get(app.player), &bi);
+    from = heard - 32;
+    if (on) nn = md_band_notes(md_player_band_get(app.player), (int)from - 16, nt, 600);
+    app_unlock();
+    if (bi.msgs != S.band.msgs) { if (on && bi.msg[0] && S.band.msgs) scr_toast(bi.msg, t); S.band.msgs = bi.msgs; }
+    /* the notes of the last two bars, a row for each part */
+    lh = (rollh - 4) / L_COUNT;
     ui_fill(c, 0, 0, 320, rollh, 0xFF0B0D13u);
-    if (S.band.on) for (r = 0; r < L_COUNT; r++) for (k = 0; k < 40; k++) {
-        unsigned s = (unsigned)(st - 39 + k), h = (s * 2654435761u) ^ ((unsigned)r * 2246822519u);
-        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-        if ((h & 1023) < (unsigned)(r == L_DRUMS ? 600 : 290))
-            ui_fill(c, 4 + k * 78 / 10, 2 + r * lh, 6, lh - 1 > 1 ? lh - 1 : 1, S.band.lay_on[r] ? lc(r) : ui_mix(lc(r), 0xFF0B0D13u, 25));
+    for (k = 0; k <= 2; k++) { int bx = 4 + (int)((((int)from / 16 + k) * 16 - from) * 312 / 32); if (bx >= 4 && bx < 316) ui_fill(c, bx, 0, 1, rollh, 0xFF1C2030u); }
+    for (k = 0; k < nn; k++) {
+        const MdBandNote *e = &nt[k];
+        double x0 = (e->abs - from) * 312 / 32, w = e->lane == MD_LAY_DRUMS ? 3 : e->d * 312 / 32;
+        if (e->abs > heard || e->abs + (e->lane == MD_LAY_DRUMS ? 1 : e->d) < from) continue;
+        for (r = 0; r < L_COUNT && LMAP[r] != e->lane; r++) {}
+        if (r == L_COUNT) continue;
+        if (x0 < 0) { w += x0; x0 = 0; }
+        if (x0 + w > 312) w = 312 - x0;
+        if (w < 2) w = 2;
+        ui_fill(c, 4 + (int)x0, 2 + r * lh, (int)w, lh - 1 > 1 ? lh - 1 : 1,
+                S.band.off[e->lane] || (S.band.solo >= 0 && S.band.solo != e->lane) ? ui_mix(lc(r), 0xFF0B0D13u, 25) : lc(r));
     }
-    if (!S.band.on) ui_text(c, 4, rollh - ui_lh(th.hint) - 1, th.hint, C_DIM, "The band is stopped");
-    snprintf(v[0], 40, "%s " UI_LEFT UI_RIGHT, BSTYLES[S.band.style]);
-    snprintf(v[1], 40, "%s " UI_LEFT UI_RIGHT, S.band.key ? "E minor" : "D minor");
-    snprintf(v[2], 40, "%d bpm " UI_LEFT UI_RIGHT, S.band.tempo);
-    snprintf(v[3], 40, "%s " UI_LEFT UI_RIGHT, FEELS[S.band.feel]);
-    rw[n++] = row("Style", v[0]); rw[n++] = row("Key", v[1]); rw[n++] = row("Tempo", v[2]); rw[n++] = row("Feel", v[3]);
-    for (r = 0; r < L_COUNT; r++) { rw[n] = row_lvl(LN[r], S.band.lvl[r], lc(r)); rw[n].dot = S.band.lay_on[r] ? 1 : 2; n++; }
-    scr_rows(c, rw, n, S.band.row, 4, rollh + 3, 308, bh - rollh - 5);
-    snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM "R2" UI_EN " catch %d bars|" UI_EM "A" UI_EN " layer on/off|" UI_EM "X" UI_EN " alone|" UI_EM "Y" UI_EN " dice",
-             S.band.on ? "stop" : "start", S.band.catch_len);
+    if (!on) ui_text(c, 4, rollh - ui_lh(th.hint) - 1, th.hint, C_DIM, "The band is stopped: Start plays it");
+    /* what it is doing */
+    if (on) snprintf(info, sizeof info, "%s " UI_MID " %s " UI_MID " lead %s, rising %s %d%%", bi.chord, bi.section, bi.lead, bi.rise, (int)(bi.rise_level * 100 + 0.5f));
+    else snprintf(info, sizeof info, "Lead %s, rising %s " UI_MID " key from your song", bi.lead, bi.rise);
+    ui_text_fit(c, 4, rollh + 1, 312, th.hint, C_HINT, info);
+    snprintf(v[0], 48, "%s %d%% " UI_LEFT UI_RIGHT, energy_name(bs.inten), (int)(bs.inten * 100 + 0.5f));
+    snprintf(v[1], 48, "%s " UI_LEFT UI_RIGHT, bs.groove >= 0 && bs.groove < MD_GROOVE_COUNT ? GROOVE_NAME[bs.groove] : "Straight");
+    snprintf(v[2], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(bs.human * 100 + 0.5f));
+    snprintf(v[3], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(bs.fills * 100 + 0.5f));
+    snprintf(v[4], 48, "%s", bs.brain ? "On" : "Off (robot band)");
+    rw[n++] = row("Energy", v[0]); rw[n++] = row("Groove", v[1]); rw[n++] = row("Human feel", v[2]); rw[n++] = row("Fills", v[3]); rw[n++] = row("Band brain", v[4]);
+    for (r = 0; r < L_COUNT; r++) {
+        int l = LMAP[r];
+        rw[n] = row_lvl(LN[r], (int)(S.band.mix[l] * 10 + 0.5f), lc(r));
+        rw[n].dot = S.band.off[l] || (S.band.solo >= 0 && S.band.solo != l) ? 2 : 1;
+        if (S.band.solo == l) rw[n].sub = "alone";
+        else if (S.band.off[l]) rw[n].sub = "off";
+        else if (on && !(bi.layers & (1u << l))) rw[n].sub = "resting";
+        n++;
+    }
+    scr_rows(c, rw, n, S.band.row, 4, rollh + infoh + 2, 308, bh - rollh - infoh - 4);
+    snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM "R2" UI_EN " catch %d bars|" UI_EM "L2" UI_EN " length|" UI_EM "Y" UI_EN " next energy|" UI_EM "A" UI_EN " part on/off|" UI_EM "X" UI_EN " alone",
+             on ? "stop" : "start", S.band.catch_len);
     hints(c, bh, hb);
 }
 
@@ -496,31 +557,78 @@ static void media_poll(double t)
 /* ------------------------------------------------------------------ buttons on the mock-up screens */
 
 static int clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
-static const char *lname(int l) { return LN[l]; }
 
 static void press_band(int b, double t)
 {
-    int n = 4 + L_COUNT, d = b == B_RIGHT ? 1 : -1;
-    char m[96];
-    if (b == B_UP) S.band.row = (S.band.row + n - 1) % n;
-    else if (b == B_DOWN) S.band.row = (S.band.row + 1) % n;
-    else if (b == B_LEFT || b == B_RIGHT) {
-        if (S.band.row == 0) S.band.style = (S.band.style + d + 8) % 8;
-        else if (S.band.row == 1) S.band.key = !S.band.key;
-        else if (S.band.row == 2) S.band.tempo = clamp(S.band.tempo + d * 2, 60, 200);
-        else if (S.band.row == 3) S.band.feel = clamp(S.band.feel + d, 0, 3);
-        else S.band.lvl[S.band.row - 4] = clamp(S.band.lvl[S.band.row - 4] + d, 0, 10);
-    } else if (b == B_A && S.band.row >= 4) {
-        int l = S.band.row - 4;
-        S.band.lay_on[l] = !S.band.lay_on[l];
-        snprintf(m, sizeof m, "%s %s", lname(l), S.band.lay_on[l] ? "back in" : "stopped"); scr_toast(m, t);
-    } else if (b == B_X && S.band.row >= 4) { snprintf(m, sizeof m, "Listening to %s alone", lname(S.band.row - 4)); scr_toast(m, t); }
-    else if (b == B_START) { S.band.on = !S.band.on; scr_toast(S.band.on ? "The band starts" : "The band stops", t); }
-    else if (b == B_R2) {
-        if (!S.band.on) { scr_toast("Start the band first", t); return; }
-        snprintf(m, sizeof m, "Catching %d bars comes with the band (Phase 3)", S.band.catch_len); scr_toast(m, t);
-    } else if (b == B_L2) { S.band.catch_len = S.band.catch_len == 16 ? 2 : S.band.catch_len * 2; snprintf(m, sizeof m, "Catches take %d bars", S.band.catch_len); scr_toast(m, t); }
-    else if (b == B_Y) { S.band.style = (S.band.style + 3) % 8; snprintf(m, sizeof m, "New sounds: %s", BSTYLES[S.band.style]); scr_toast(m, t); }
+    static const float PRESET[4] = { 0.2f, 0.45f, 0.72f, 0.95f };   /* Calm, Build, Battle, Full assault (the phone's buttons) */
+    int n = BR_LAYERS + L_COUNT, d = b == B_RIGHT ? 1 : -1, row = S.band.row, k;
+    char m[128];
+    MdBand *B;
+    MdBandSet bs;
+    if (!app.player) return;
+    band_init();
+    B = md_player_band_get(app.player);
+    if (b == B_UP) { S.band.row = (row + n - 1) % n; return; }
+    if (b == B_DOWN) { S.band.row = (row + 1) % n; return; }
+    app_lock(); md_band_get(B, &bs); app_unlock();
+    if (b == B_LEFT || b == B_RIGHT) {
+        if (row == BR_ENERGY) bs.inten = clampf(roundf(bs.inten * 20 + d) / 20, 0, 1);
+        else if (row == BR_GROOVE) { bs.groove = ((bs.groove < 0 ? 0 : bs.groove) + d + MD_GROOVE_COUNT) % MD_GROOVE_COUNT; bs.swing = GROOVE_SWING[bs.groove]; }
+        else if (row == BR_HUMAN) bs.human = clampf(roundf(bs.human * 20 + d) / 20, 0, 1);
+        else if (row == BR_FILLS) bs.fills = clampf(roundf(bs.fills * 20 + d) / 20, 0, 1);
+        else if (row == BR_BRAIN) bs.brain = !bs.brain;
+        else { int l = LMAP[row - BR_LAYERS]; S.band.mix[l] = clampf(roundf(S.band.mix[l] * 20 + d) / 20, 0, 1); bs.mix[l] = S.band.mix[l]; }
+        app_lock(); md_band_set(B, &bs); band_levels(); app_unlock();
+        return;
+    }
+    if (b == B_A && row == BR_BRAIN) {
+        bs.brain = !bs.brain;
+        app_lock(); md_band_set(B, &bs); app_unlock();
+        scr_toast(bs.brain ? "Band brain on: feel, phrasing and a conductor" : "Band brain off: the old robot band, for comparing", t);
+    } else if (b == B_A && row >= BR_LAYERS) {
+        int l = LMAP[row - BR_LAYERS];
+        S.band.off[l] = !S.band.off[l];
+        app_lock(); band_levels(); app_unlock();
+        snprintf(m, sizeof m, "%s %s", LN[row - BR_LAYERS], S.band.off[l] ? "off" : "back in"); scr_toast(m, t);
+    } else if (b == B_X && row >= BR_LAYERS) {
+        int l = LMAP[row - BR_LAYERS];
+        S.band.solo = S.band.solo == l ? -1 : l;
+        app_lock(); band_levels(); app_unlock();
+        if (S.band.solo >= 0) snprintf(m, sizeof m, "%s alone (X again: everything)", LN[row - BR_LAYERS]); else snprintf(m, sizeof m, "Everything back in");
+        scr_toast(m, t);
+    } else if (b == B_Y) {
+        for (k = 0; k < 4 && PRESET[k] <= bs.inten + 0.01f; k++) {}
+        bs.inten = PRESET[k % 4];
+        app_lock(); md_band_set(B, &bs); app_unlock();
+        snprintf(m, sizeof m, "Energy: %s (%d%%)", energy_name(bs.inten), (int)(bs.inten * 100 + 0.5f)); scr_toast(m, t);
+    } else if (b == B_START) {
+        int was;
+        app_lock(); was = md_player_band_on(app.player); md_player_band(app.player, !was); band_levels(); app_unlock();
+        scr_toast(was ? "The band stops" : "The band starts", t);
+        app_log("band: %s (energy %.2f)", was ? "stopped" : "started", bs.inten);
+    } else if (b == B_R2) {
+        char name[40], err[96];
+        int pad = -1, ci;
+        time_t now = time(NULL);
+        struct tm *tm = localtime(&now);
+        if (!(S.have && S.ps.band_on)) { scr_toast("Start the band first", t); return; }
+        if (tm) strftime(name, sizeof name, "Catch %H:%M:%S", tm); else snprintf(name, sizeof name, "Catch");
+        app_lock();
+        md_song_set_clock(app.song, app_clock());
+        ci = md_player_band_catch(app.player, app.song, S.band.catch_len, name, &pad, err, sizeof err);
+        md_song_info(app.song, &g_inf);
+        app_unlock();
+        if (ci < 0) { scr_toast(err, t); return; }
+        real_init();
+        if (pad >= 0) snprintf(m, sizeof m, "Caught the last %d bars, on pad %d", S.band.catch_len, pad + 1);
+        else snprintf(m, sizeof m, "Caught the last %d bars: in Catches (no free pad)", S.band.catch_len);
+        scr_toast(m, t);
+        if (pad >= 0) app_log("band: caught %d bars as %s, on pad %d", S.band.catch_len, name, pad + 1);
+        else app_log("band: caught %d bars as %s, in Catches (no free pad)", S.band.catch_len, name);
+    } else if (b == B_L2) {
+        S.band.catch_len = S.band.catch_len >= 16 ? 1 : S.band.catch_len * 2;
+        snprintf(m, sizeof m, "Catches take the last %d bar%s", S.band.catch_len, S.band.catch_len == 1 ? "" : "s"); scr_toast(m, t);
+    }
 }
 
 static void press_drums(int b, double t)
@@ -2366,7 +2474,7 @@ int scr_anim(int s, double t)
     case S_CATCHES: return S.have ? S.ps.listening + 1 : -1;
     case S_SONG: return S.have && S.ps.song_on ? S.ps.item * 2 + 1 : 0;
     case S_SETTINGS: return S.pop == 3 ? -1 : (int)(t / 30);   /* the battery */
-    case S_BAND: return S.band.on ? st : -1;
+    case S_BAND: return S.have && S.ps.band_on ? (int)floor(S.heard * 2) : -1;   /* the notes scroll by half steps */
     case S_COMPOSE: return (S.have && S.ps.listening == MD_SCRATCH ? (int)floor(S.heard) + 1 : 0) * 2 + (S.comp.flash >= 0);
     case S_DRUMS: return S.dm.on ? st : -1;
     case S_MEDIA: { MediaState ms; media_state(&ms); return ms.on ? (int)(ms.pos * 2) * 8 + ms.paused * 4 + ms.seeking * 2 + ms.error + ms.index * 7919 : ms.error; }
