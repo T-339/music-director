@@ -128,6 +128,15 @@ writes "stuck for 6 s while: (the step)" to the log and closes itself. The save 
 starts, so nothing is lost. A normal quit still ends with "quit: closed". (All the places that hold the sound
 still while changing it let go again on every path, so that isn't the cause.)
 
+Build 2.2 froze again, and the log stopped at "quit: closing the sound" with no "stuck" line: the timer signal
+never reached the app. So Build 2.3 drops the signal. A separate thread watches the quitting, and after 6 s it
+writes the step and one line for each of the app's threads (its name, its state, what it's waiting in inside the
+system, and which system call), then ends the app. State D means stuck inside the system itself (most likely the
+sound driver), which no app can break out of. Pausing the sound is now its own step before closing it, the log's
+"sound:" line names SDL's sound driver, and a "signals:" line says whether the app started with the timer signal
+blocked. Checked on the PC with a copy of the app made to hang while pausing, and started with that signal
+blocked: the watcher still wrote the step and the threads, and ended it.
+
 ## Building
 
 ```

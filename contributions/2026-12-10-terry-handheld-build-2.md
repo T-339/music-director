@@ -62,6 +62,15 @@ place that holds the sound still lets go on every path; on the PC a forced hang 
 right step named; the RG280V build in the emulator recorded 5 bars into B, saved and ended "quit: closed".
 - [ ] On the RG280V itself (Terry): record, quit, send md-app.log
 
+## Build 2.3 (same day)
+Terry's 2.2 log ended at "quit: closing the sound", with no "stuck" line, so the timer signal never reached the
+app (blocked when the app started, or the app stuck inside the system where signals wait). Build 2.3 watches with a
+thread instead, and when quitting is stuck it logs every thread's state, kernel wait and system call before ending
+the app; pausing the sound is its own step; the log names the sound driver and the blocked signals at the start.
+- [x] PC: a copy made to hang while pausing, started with the timer signal blocked, was caught and ended after 6 s
+- [x] PC and the RG280V build in the emulator: a normal quit ends "quit: closed"
+- [ ] On the RG280V itself (Terry): quit, send md-app.log
+
 ## Open questions
 - Does the handheld allow real-time priority for the sound? The log's "sound thread:" line will say.
 - If the worst moments are still high with "its own work" low, the waiting is the cause; if its own work is high,

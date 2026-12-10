@@ -20,6 +20,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <errno.h>
 #include <math.h>
 #include <stdarg.h>
@@ -38,7 +39,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "2.2"
+#define BUILD "2.3"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -63,18 +64,70 @@ static void on_crash(int sig)
     }
     _exit(1);
 }
-/* Quitting that takes too long (Terry, 10 December: Build 2 froze on quitting, after saving): say where, and end */
-static void on_stuck(int sig)
+/* Quitting that takes too long (Terry, 10 December: Build 2 froze on quitting, after saving). Build 2.2 used a
+   timer signal, but on the RG280V it never went off: the log stopped at "closing the sound". So a separate thread
+   watches instead (no signal needed): after 6 s it writes the step, and what each thread is waiting for, then ends
+   the app. */
+static volatile int g_watch_on;
+static void watch_write(int fd, const char *s) { ssize_t r = write(fd, s, strlen(s)); (void)r; }
+static void watch_file(const char *path, char *out, int n)   /* the first line of a small /proc file */
 {
-    (void)sig;
+    int fd = open(path, O_RDONLY), k = 0;
+    out[0] = 0;
+    if (fd < 0) return;
+    k = (int)read(fd, out, (size_t)n - 1);
+    close(fd);
+    if (k < 0) k = 0;
+    out[k] = 0;
+    for (k = 0; out[k]; k++) if (out[k] == '\n') { out[k] = 0; break; }
+}
+static void watch_threads(int fd)
+{
+    DIR *d = opendir("/proc/self/task");
+    struct dirent *e;
+    if (!d) return;
+    while ((e = readdir(d)) != NULL) {
+        char path[300], st[320], wchan[96], sys[160], line[1000], *name, *close_p, state = '?';
+        if (e->d_name[0] == '.') continue;
+        snprintf(path, sizeof path, "/proc/self/task/%s/stat", e->d_name); watch_file(path, st, sizeof st);
+        snprintf(path, sizeof path, "/proc/self/task/%s/wchan", e->d_name); watch_file(path, wchan, sizeof wchan);
+        snprintf(path, sizeof path, "/proc/self/task/%s/syscall", e->d_name); watch_file(path, sys, sizeof sys);
+        { char *sp = strchr(sys, ' '); if (sp) *sp = 0; }   /* just the call's number: what it was doing */
+        name = strchr(st, '('); close_p = strrchr(st, ')');
+        if (name && close_p && close_p > name) { *close_p = 0; name++; if (close_p[1] == ' ') state = close_p[2]; } else name = st;
+        snprintf(line, sizeof line, "  thread %s (%s): state %c, waiting in %s, system call %s\n", e->d_name, name, state,
+                 wchan[0] ? wchan : "-", sys[0] ? sys : "-");
+        watch_write(fd, line);
+    }
+    closedir(d);
+}
+static void *watch_quit(void *arg)
+{
+    int i;
+    (void)arg;
+    for (i = 0; i < 60; i++) {
+        struct timespec ts = { 0, 100000000 };
+        nanosleep(&ts, NULL);
+        if (!g_watch_on) return NULL;
+    }
     if (g_log) {
         int fd = fileno(g_log);
-        const char *a = "stuck for 6 s while: ", *b = " (so the app closed itself)\n";
-        ssize_t r = write(fd, a, strlen(a));
-        r = write(fd, (const char *)g_step, strlen((const char *)g_step)); r = write(fd, b, strlen(b)); (void)r;
+        watch_write(fd, "stuck for 6 s while: "); watch_write(fd, (const char *)g_step); watch_write(fd, " (so the app closed itself)\n");
+        watch_threads(fd);
         fsync(fd);
     }
     _exit(0);
+    return NULL;
+}
+static void watch_start(void)
+{
+    pthread_t th;
+    pthread_attr_t at;
+    g_watch_on = 1;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&th, &at, watch_quit, NULL) != 0) g_watch_on = 0;
+    pthread_attr_destroy(&at);
 }
 void app_log(const char *fmt, ...);
 static void quit_step(const char *s) { g_step = s; app_log("%s", s); }
@@ -268,7 +321,8 @@ static void live_open(void)
     if (!g_live.e || !(app.player = md_player_new(g_live.e, app.song, 1u))) { app_log("sound: could not start the engine"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return; }
     md_set_pad_volume(g_live.e, app.pad_vol);
     app.rate = have.freq; app.buffer = have.samples; app.voices = 64;
-    app_log("sound: %d Hz, buffer %d frames, 64 voices", have.freq, have.samples);
+    app_log("sound: %d Hz, buffer %d frames, 64 voices, SDL sound driver %s", have.freq, have.samples,
+            SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
     SDL_PauseAudioDevice(g_dev, 0);
 }
 
@@ -818,6 +872,19 @@ int main(int argc, char **argv)
                        showed the sound still waiting while the screen drew, and the system won't raise the sound itself, so 19 */
     app_log("text %s %s, slides %d ms, pads volume %.0f%%, drawing thread niceness %d", app.style ? "smooth" : "pixel", SIZE_NAME[app.size],
             SLIDE_MS[app.slide_i], app.pad_vol * 100, A.nice);
+    {   /* Build 2.2's quit timer never went off on the RG280V: was the timer signal blocked when the app started? */
+        sigset_t m;
+        FILE *f = fopen("/proc/self/status", "r");
+        char l[160], blk[40] = "?", ign[40] = "?";
+        pthread_sigmask(SIG_BLOCK, NULL, &m);
+        while (f && fgets(l, sizeof l, f)) {
+            if (!strncmp(l, "SigBlk:", 7)) sscanf(l + 7, "%39s", blk);
+            if (!strncmp(l, "SigIgn:", 7)) sscanf(l + 7, "%39s", ign);
+        }
+        if (f) fclose(f);
+        app_log("signals: timer signal blocked %s, quit signal blocked %s (blocked %s, ignored %s)",
+                sigismember(&m, SIGALRM) ? "yes" : "no", sigismember(&m, SIGTERM) ? "yes" : "no", blk, ign);
+    }
 
     g_t0 = now_s();
     measure_start();
@@ -863,10 +930,14 @@ int main(int argc, char **argv)
     }
     if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
     app_log("quit: sound gaps %d in all", g_live.gaps);
-    signal(SIGALRM, on_stuck);
-    alarm(6);   /* the rest should take well under a second */
-    quit_step("quit: closing the sound");
-    if (g_dev) SDL_CloseAudioDevice(g_dev);
+    watch_start();   /* the rest should take well under a second */
+    if (!g_watch_on) app_log("quit: (couldn't start the watcher)");
+    if (g_dev) {
+        quit_step("quit: pausing the sound");   /* waits only for the sound to finish the buffer it's making */
+        SDL_PauseAudioDevice(g_dev, 1);
+        quit_step("quit: closing the sound");   /* waits for the sound thread to end, then closes the device */
+        SDL_CloseAudioDevice(g_dev);
+    }
     /* The song, the player and the engine are only given back one by one on a PC check (MD_TEST_SECONDS, or
        MD_FREE_AT_EXIT=1), where the memory checker can look at it. On the handheld the system takes all of it
        back at once when the app ends, which is quicker and can't go wrong. */
@@ -884,7 +955,7 @@ int main(int argc, char **argv)
     SDL_DestroyWindow(g_win);
     quit_step("quit: closing SDL");
     SDL_Quit();
-    alarm(0);
+    g_watch_on = 0;
     app_log("quit: closed");
     if (g_log) fclose(g_log);
     g_log = NULL;
