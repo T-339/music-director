@@ -209,6 +209,8 @@ sequencer. Measure early and adjust.
   draw every screen at the real 320 x 240 size, make a table of what each button does on each screen, and build a
   clickable mock-up he can try on a PC or phone and change. Build only once he is happy with it. The list below is a
   starting point for that session, not a decision.
+  *Draft 1 (10 December): `handheld/mockup/index.html`, a clickable mock-up of every screen at 320 x 240 with the
+  button table for each and the questions to settle. Waiting on Terry's changes.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

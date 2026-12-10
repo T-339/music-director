@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Handheld screens and buttons</title>
+<meta name="claude:search" content="A clickable mock-up of a music app on a small handheld games console with a D-pad and four face buttons. Press the drawn buttons or keyboard keys to move between screens: pads, band, catches, song, step-entry composing and a drum machine. Beside the console, a table lists what each button does on the screen shown, with questions to settle before building.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700&family=Pixelify+Sans:wght@400;600&display=swap">
+<style>
+/* VOICE everyday planning tool: plain, exact, a little playful because it's an instrument
+   IDEA the RG280V itself on a desk, switched on, beside a printed sheet of what each button does
+   PICTURE the console, drawn in charcoal with its real button layout, its 320 x 240 screen live and pressable
+   COLOUR a yellow desk band (the screen's own selection colour) behind the console; white sheet; lane colours from the web app
+   TYPE Pixelify Sans on the screen (stand-in for the bitmap font), Hanken Grotesk for the sheet
+   LAYOUT laptop: console left, sheet right in the yellow band; below, the rules and questions. Phone: title, console, sheet */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141414);--ink:light-dark(#141414,#ececec);--dim:light-dark(#5b5b5b,#a9a9a9);--rule:light-dark(#dcdcdc,#333);--desk:#ffd400;--card:light-dark(#ffffff,#1d1d1d)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;text-wrap:balance;color:#141414}
+h2{font-size:24px;line-height:1.15;margin:0 0 10px;letter-spacing:-.01em}
+.band{padding:clamp(24px,4vw,52px) max(5vw,16px)}
+.desk{background:var(--desk);color:#141414}
+.lede{margin:0 0 22px;max-width:62ch}
+.lede small{display:block;color:#4a3f00;font-size:14px}
+.top{display:grid;grid-template-columns:minmax(0,470px) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:start;max-width:1240px}
+@media(max-width:860px){.top{grid-template-columns:minmax(0,1fr)}}
+.dev{background:linear-gradient(#34353a,#232428);border-radius:26px 26px 46px 46px;padding:16px 18px 26px;box-shadow:0 18px 0 -8px rgba(0,0,0,.18),inset 0 2px 0 rgba(255,255,255,.12);max-width:470px;margin-inline:auto;width:100%}
+.sh{display:flex;justify-content:space-between;gap:8px;margin:0 6px 10px}
+.sh div{display:flex;gap:8px}
+.bez{background:#0b0b0d;border-radius:10px;padding:12px 12px 8px;box-shadow:inset 0 0 0 2px #000}
+.scr{position:relative;aspect-ratio:4/3;overflow:hidden;background:#11131a;border-radius:2px}
+.brand{color:#7b7d85;font:600 11px/1 "Hanken Grotesk",sans-serif;text-align:center;margin-top:7px;letter-spacing:.02em}
+.ctl{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px;margin-top:20px}
+.pad3{display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(3,46px);justify-content:center}
+.ss{display:flex;flex-direction:column;gap:12px;align-items:center;padding-top:60px}
+button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.k{border:0;color:#d9dadf;background:#45474e;box-shadow:inset 0 -3px 0 rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.18);font:700 14px/1 "Hanken Grotesk",sans-serif}
+.k:focus-visible{outline:3px solid var(--desk);outline-offset:2px}
+.k.on,.k:active{transform:translateY(2px);box-shadow:inset 0 -1px 0 rgba(0,0,0,.35);background:#5a5c64}
+.dp{border-radius:4px;background:#1b1c20;font-size:13px}
+.dpc{background:#1b1c20;border-radius:0}
+.fb{width:46px;height:46px;border-radius:50%;background:#2e2f34;font-size:16px}
+.pill{height:24px;min-width:64px;border-radius:12px;font-size:11px;padding:0 10px}
+.shb{height:30px;min-width:58px;border-radius:10px 10px 4px 4px;font-size:12px;background:#3b3d43}
+.sheet{background:var(--card);color:var(--ink);border-radius:10px;padding:clamp(18px,2.5vw,28px);box-shadow:0 12px 0 -6px rgba(0,0,0,.15)}
+.sheet h2{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
+.sheet h2 span{font-size:14px;font-weight:600;color:var(--dim)}
+.why{margin:0 0 14px;color:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:7px 8px 7px 0;border-bottom:1px solid var(--rule)}
+th{font-size:13px;color:var(--dim);font-weight:600}
+td:first-child{white-space:nowrap;font-weight:700;width:6.5em}
+tr.hit td{background:color-mix(in srgb,var(--desk) 35%,transparent)}
+.q{margin:16px 0 0;padding:12px 14px;border-left:4px solid var(--desk);background:color-mix(in srgb,var(--desk) 12%,transparent)}
+.q h3{margin:0 0 4px;font-size:15px}
+.q ul{margin:0;padding-left:18px}
+.nav{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.nav button{border:1px solid #141414;background:transparent;color:#141414;border-radius:999px;padding:8px 14px;min-height:40px;font-weight:600;font-size:14px}
+.nav button[aria-current=true]{background:#141414;color:var(--desk)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:clamp(20px,4vw,48px);max-width:1240px}
+.cols p{margin:0 0 10px}
+kbd{font:600 13px/1 ui-monospace,monospace;border:1px solid var(--rule);border-bottom-width:2px;border-radius:4px;padding:2px 5px;white-space:nowrap}
+.scroll{overflow-x:auto}
+/* ---- the 320 x 240 screen ---- */
+.lcd{position:absolute;left:0;top:0;width:320px;height:240px;transform-origin:0 0;font:10px/1.2 "Pixelify Sans",ui-monospace,monospace;color:#e6e7ea;background:#11131a;overflow:hidden}
+.bar{position:absolute;left:0;right:0;top:0;height:15px;background:#1c2030;display:flex;align-items:center;padding:0 4px;gap:5px;font-size:8px;color:#8c93a6}
+.bar b{font-weight:400;padding:1px 3px;border-radius:2px}
+.bar b.cur{background:#ffd400;color:#000}
+.meter{margin-left:auto;display:flex;align-items:center;gap:3px;color:#e6e7ea}
+.meter i{display:block;width:30px;height:5px;background:#30364a;position:relative}
+.meter i u{position:absolute;inset:0 auto 0 0;background:#7dd9a8}
+.hint{position:absolute;left:0;right:0;bottom:0;height:13px;background:#1c2030;font-size:8px;line-height:13px;padding:0 4px;color:#aeb4c4;white-space:nowrap;overflow:hidden}
+.hint em{font-style:normal;color:#ffd400}
+.body{position:absolute;left:0;right:0;top:15px;bottom:13px;padding:4px}
+.tile{position:absolute;border-radius:3px;background:#1d2232;padding:3px 4px 3px 6px;overflow:hidden}
+.tile .n{font-size:8px;color:#8c93a6}
+.tile .t{font-size:10px;line-height:11px;margin-top:1px}
+.tile .st{position:absolute;left:6px;bottom:3px;font-size:8px}
+.tile .pr{position:absolute;left:0;bottom:0;height:3px;background:#fff}
+.tile.sel{outline:2px solid #ffd400;outline-offset:-1px}
+.tile.empty{background:transparent;border:1px dashed #394058;color:#5d6479}
+.row{display:flex;align-items:center;gap:6px;height:13px;padding:0 4px;border-radius:2px}
+.row.sel{background:#ffd400;color:#000}
+.row .v{margin-left:auto;display:flex;align-items:center;gap:4px}
+.lvl{display:inline-block;width:46px;height:4px;background:#30364a;position:relative}
+.lvl u{position:absolute;inset:0 auto 0 0;background:currentColor}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%}
+.box{position:absolute;background:#262c40;border:1px solid #4a536f;border-radius:4px;padding:5px;box-shadow:0 4px 0 rgba(0,0,0,.4)}
+.ttl{font-size:13px;line-height:15px;margin:0 0 3px}
+.big{font-size:16px;line-height:18px}
+.dim{color:#8c93a6}
+.toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:#ffd400;color:#000;padding:2px 6px;border-radius:3px;font-size:10px;white-space:nowrap}
+.chip{display:inline-block;width:26px;height:22px;border-radius:3px;background:#1d2232;text-align:center;line-height:22px;font-size:13px;margin-right:3px}
+.chip.sel{outline:2px solid #ffd400;outline-offset:-1px}
+.chip.now{background:#6f86c9}
+.dia{position:relative;width:72px;height:60px}
+.dia span{position:absolute;width:30px;height:18px;border-radius:9px;background:#262c40;text-align:center;line-height:18px;font-size:9px}
+.dia span.hot{background:#ffd400;color:#000}
+@media(prefers-reduced-motion:reduce){.k.on{transform:none}}
+</style>
+</head>
+<body>
+<section class="band desk">
+  <div style="max-width:1240px">
+    <h1>Handheld screens and buttons</h1>
+    <p class="lede">The first draft for planning Phase 2: every screen at the RG280V's real size (320 × 240), and what each button does. Press the buttons on the drawing, or use the keys listed below. Nothing here is decided: change anything.
+      <small>The pads, catches and songs are made-up examples, not your backup. The mock-up makes no sound.</small></p>
+    <div class="nav" id="nav" aria-label="Screens"></div>
+  </div>
+  <div class="top">
+    <div class="dev" aria-label="The RG280V">
+      <div class="sh"><div><button class="k shb" data-b="L2">L2</button><button class="k shb" data-b="L1">L1</button></div><div><button class="k shb" data-b="R1">R1</button><button class="k shb" data-b="R2">R2</button></div></div>
+      <div class="bez"><div class="scr" id="scr"><div class="lcd" id="lcd" role="img" aria-label="The handheld's screen"></div></div><div class="brand">RG280V</div></div>
+      <div class="ctl">
+        <div class="pad3">
+          <span></span><button class="k dp" data-b="Up" aria-label="Up">▲</button><span></span>
+          <button class="k dp" data-b="Left" aria-label="Left">◀</button><span class="k dpc"></span><button class="k dp" data-b="Right" aria-label="Right">▶</button>
+          <span></span><button class="k dp" data-b="Down" aria-label="Down">▼</button><span></span>
+        </div>
+        <div class="ss"><button class="k pill" data-b="Select">SELECT</button><button class="k pill" data-b="Start">START</button></div>
+        <div class="pad3">
+          <span></span><button class="k fb" data-b="X">X</button><span></span>
+          <button class="k fb" data-b="Y">Y</button><span></span><button class="k fb" data-b="A">A</button>
+          <span></span><button class="k fb" data-b="B">B</button><span></span>
+        </div>
+      </div>
+    </div>
+    <div class="sheet" id="sheet" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="cols">
+    <div>
+      <h2>The same on every screen</h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Button</th><th>Does</th></tr></thead>
+        <tbody>
+          <tr><td>L1 / R1</td><td>The previous or next screen: Pads, Band, Catches, Song, Compose, Drums. The strip along the top shows where you are.</td></tr>
+          <tr><td>Start</td><td>Play or stop what this screen plays (the band, the song, your timeline, the drum machine). On Pads, stop everything at the end of the loop.</td></tr>
+          <tr><td>Select</td><td>The menu: load and save, music and video, settings, turn off.</td></tr>
+          <tr><td>A</td><td>Do the thing under the cursor.</td></tr>
+          <tr><td>B</td><td>Back, or close what's open. Not on Compose and Drums: there the face buttons play.</td></tr>
+          <tr><td>D-pad</td><td>Move. Left and right change a value when a row has one.</td></tr>
+          <tr><td>Volume</td><td>The system's own volume, as now.</td></tr>
+          <tr><td>Top right</td><td>The load meter, always: how much of the chip the sound is using.</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div>
+      <h2>Questions for you</h2>
+      <p><b>The order of the screens.</b> Pads first, as the screen it opens on? Should Catches and Song swap, or Drums sit next to Pads?</p>
+      <p><b>Notes on the face buttons.</b> The draft gives the four buttons the notes of the chord in that bar (it always fits, and Up/Down move an octave). The other way is four neighbouring notes of the scale, with Up/Down sliding along it: more freedom, more wrong notes. Which, or both with a switch?</p>
+      <p><b>Which button is which note.</b> Here B is the lowest, then Y, X, A going round the diamond. For drums: B kick, Y snare, X hat, A open hat. Does that feel right in your hands?</p>
+      <p><b>Text size.</b> The lists use text 10 pixels high, hints 8. On a 2.8-inch screen that's small: I can put these screens on the device as a test app before anything else is built.</p>
+      <p><b>The band.</b> Its screen is here so the plan is whole, but the band brain comes in Phase 3. Until then it would be Pads, Catches (from the phone), Song, Compose and Drums.</p>
+    </div>
+    <div>
+      <h2>Keys on a PC</h2>
+      <p>Either the easy keys or the RG280V's own (the desktop build will use the device's).</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Button</th><th>Easy</th><th>Device</th></tr></thead>
+        <tbody>
+          <tr><td>D-pad</td><td><kbd>arrows</kbd></td><td><kbd>arrows</kbd></td></tr>
+          <tr><td>A / B</td><td><kbd>X</kbd> / <kbd>Z</kbd></td><td><kbd>Ctrl</kbd> / <kbd>Alt</kbd></td></tr>
+          <tr><td>X / Y</td><td><kbd>S</kbd> / <kbd>A</kbd></td><td><kbd>Space</kbd> / <kbd>Shift</kbd></td></tr>
+          <tr><td>L1 / R1</td><td><kbd>Q</kbd> / <kbd>W</kbd></td><td><kbd>Tab</kbd> / <kbd>Backspace</kbd></td></tr>
+          <tr><td>L2 / R2</td><td><kbd>1</kbd> / <kbd>2</kbd></td><td><kbd>Page Up</kbd> / <kbd>Page Down</kbd></td></tr>
+          <tr><td>Start / Select</td><td><kbd>Enter</kbd> / <kbd>Esc</kbd></td><td><kbd>Enter</kbd> / <kbd>Esc</kbd></td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+const LC = { lead: '#ff4fa3', rise: '#c58cff', guitar: '#ff8a1f', arp: '#35e6ff', acoustic: '#e9d29a', pad: '#6f86c9', bass: '#7dd9a8', drums: '#b7bfd9' };
+const LN = { lead: 'Lead', rise: 'Rising', guitar: 'Guitar', arp: 'Arp', acoustic: 'Acoustic', pad: 'Pad', bass: 'Bass', drums: 'Drums' };
+const TABS = ['pads', 'band', 'catches', 'song', 'compose', 'drums'];
+const TNAME = { pads: 'PADS', band: 'BAND', catches: 'CATCHES', song: 'SONG', compose: 'COMPOSE', drums: 'DRUMS', files: 'LOAD', media: 'MEDIA', setup: 'SETTINGS' };
+const BPM = 142, STEP = 60 / BPM / 4;
+const PADS = [['Night drive bass', 'bass', 4], ['Four on the floor', 'drums', 2], ['Glass arp', 'arp', 4], ['Warm chords', 'pad', 4], ['Lead hook', 'lead', 8], ['Power chords', 'guitar', 2], ['Rising line', 'rise', 8], ['Nylon picking', 'acoustic', 4], ['Broken beat', 'drums', 2], ['Sub pulse', 'bass', 2], ['Choir swell', 'pad', 8], ['Bell answer', 'lead', 4], null, null, ['Twang riff', 'guitar', 4], null]
+  .map((p, i) => p && { n: p[0], l: p[1], bars: p[2], s: i === 0 || i === 1 || i === 3 ? 'on' : 'off', vol: 7, low: 0, mid: 0, high: 1, rev: 3, echo: 2, pan: 0, turn: 0, start: 0 });
+const CATCHES = [['Catch 12', 4, ['drums', 'bass', 'lead'], 2], ['Catch 11', 8, ['pad', 'arp'], 0], ['Catch 10', 2, ['drums'], 1], ['Catch 9', 4, ['bass', 'guitar'], 3], ['Catch 8', 16, ['lead', 'rise', 'pad'], 0], ['Catch 7', 4, ['acoustic', 'bass'], 1]]
+  .map((c) => ({ n: c[0], bars: c[1], ls: c[2], keep: c[2].map(() => true), stars: c[3] }));
+const SECT = [{ k: 'A', bars: 8, what: 'Night drive bass, Four on the floor, Warm chords' }, { k: 'B', bars: 8, what: 'Glass arp, Lead hook, Sub pulse' }, { k: 'C', bars: 4, what: 'Choir swell, Rising line' }];
+const DPARTS = { A: 'Verse A', B: 'Verse B', C: 'Fill' };
+const CHORDS = [['Dm', 50, 'm'], ['Bb', 46, ''], ['F', 53, ''], ['C', 48, '']];
+const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const DR = ['Kick', 'Snare', 'Hat', 'Open hat'];
+const BTN4 = ['B', 'Y', 'X', 'A'];
+const S = {
+  scr: 'pads', back: 'pads', sel: 0, ov: null, ovSel: 0, toast: '', toastT: 0, t0: performance.now(),
+  band: { on: false, row: 0, style: 0, key: 'D minor', tempo: BPM, feel: 1, catchLen: 4, lay: Object.keys(LN).map((k) => ({ k, on: k !== 'acoustic', lvl: 7 })) },
+  cat: { sel: 0, pad: 12 },
+  song: { order: ['A', 'A', 'B', 'A', 'C', 'B'], area: 0, sel: 0, ssel: 0, play: false, from: 0 },
+  comp: { part: 0, cur: 10, oct: 0, len: 1, play: false, p0: 0, flash: -1, notes: [[0, 50, 2, 0], [2, 50, 1, 0], [4, 57, 2, 2], [6, 53, 2, 1], [8, 62, 1, 3]].map((n) => ({ s: n[0], p: n[1], len: n[2], b: n[3] })), drums: [[0, 0], [4, 1], [8, 0], [12, 1], [2, 2], [6, 2], [10, 2], [14, 2]].map((n) => ({ s: n[0], d: n[1] })) },
+  dm: { on: false, part: 'Stopped', next: '', row: 0, style: 3, kit: 0, intro: true, verse: 'Verse A', fillEnd: -1 },
+  media: { sel: 1, play: true, under: true },
+  setup: { row: 0 }, files: { sel: 0 }
+};
+const DSTYLES = ['Rock', 'Hard rock', 'Metal', 'Synthwave', 'Pop', 'Four on the floor', 'Industrial', 'Hip hop', 'Funk', 'Bossa nova'];
+const KITS = ['Gated', 'Tight', 'Heavy', 'Brushes', 'Industrial'];
+const BSTYLES = ['Synthwave', 'Industrial', 'Trance', 'Bossa nova', 'Country', 'Cinematic', 'Lo-fi', 'Heavy rock'];
+const FEELS = ['Calm', 'Steady', 'Tense', 'Danger'];
+const PARTS = ['Bass', 'Lead', 'Drums'];
+const TRACKS = [['Sunday tape', '3:41'], ['Harbour lights', '4:12'], ['Ghost signal', '2:58'], ['Low tide', '5:05'], ['Video: Rooftop jam', '1:47']];
+const BACKUPS = [['Backup 9 Dec, 23:00', '412 KB'], ['Backup 2 Dec, 19:10', '388 KB'], ['Backup 25 Nov, 21:45', '301 KB']];
+
+/* ---- what each screen is for, and its buttons ---- */
+const INFO = {
+  pads: ['Pads', 'Home: your 16 pads from the phone. Start and stop them in time, record sections.',
+    [['D-pad', 'Move between pads'], ['A', 'Start or stop the pad, at the start of the next loop'], ['Y', 'Start or stop it straight away'], ['X', 'The pad’s settings'], ['L2', 'Record a section: starts with the next loop, press again to finish'], ['Start', 'Stop everything at the end of the loop'], ['R2', 'Free'], ['B', 'Nothing (this is the top)']],
+    ['Should an empty pad open Compose when you press A on it?', 'Is “straight away” on Y handy, or rarely wanted?']],
+  padfx: ['Pad settings', 'One pad’s sound, as the long-press sheet on the phone.',
+    [['Up / Down', 'Pick a row'], ['Left / Right', 'Change the value'], ['A', 'Do an action row (fit, empty)'], ['Y', 'Hear the pad on its own while you change it'], ['B', 'Close']],
+    ['Too many rows for this screen? Fit to another pad could move to a second page.']],
+  band: ['Band', 'Steer the band and catch what you like. Comes alive in Phase 3, when the band brain is ported.',
+    [['Start', 'Start or stop the band'], ['Up / Down', 'Pick a row'], ['Left / Right', 'Change style, key, tempo or feel; a layer’s level'], ['A', 'A layer on or off'], ['X', 'Hear that layer alone'], ['R2', 'Catch the last bars'], ['L2', 'How many bars a catch takes: 2, 4, 8 or 16'], ['Y', 'Roll the dice: new sounds and style']],
+    ['Feel stands in for the game states (calm to danger). Keep it, or leave the game side to the phone?']],
+  catches: ['Catches', 'The shelf: keep the layers you want and put them on a pad.',
+    [['Up / Down', 'Pick a catch'], ['A', 'Open it: layers, save to a pad, edit the notes'], ['Y', 'Listen to it'], ['X', 'Give it a star'], ['B', 'Close what’s open']],
+    ['Catches come from the band, so until Phase 3 they come from your phone’s backup.']],
+  song: ['Song', 'Sections in order, with the drum part each one gets.',
+    [['Up / Down', 'Song order or the sections list'], ['Left / Right', 'Move along the song'], ['A', 'Play from here (order) or loop this section (list)'], ['X', 'Change this block to the next section'], ['R2', 'Add a copy after this block'], ['L2', 'Remove this block'], ['Start', 'Play the whole song from the top, or stop']],
+    ['Editing bar by bar (the phone’s grid) would need a screen of its own. Wanted here, or leave it to the phone?']],
+  compose: ['Compose', 'Step entry, as you described: each face button puts a note on the timeline and moves on. Start plays it back.',
+    [['A B X Y', 'Put a note here and move on (you hear it)'], ['Left / Right', 'Move along; Right leaves a rest'], ['Up / Down', 'The four notes an octave up or down'], ['L2', 'Undo the last note'], ['R2', 'Note length: 1/16, 1/8, 1/4, 1/2'], ['Start', 'Play the timeline, or stop'], ['Select', 'Part (bass, lead, drums), clear a bar, save to a pad']],
+    ['The four notes follow the chord in each bar (shown above the timeline). Or four neighbouring notes of the scale?', 'Chords as a part: one press puts the whole chord?']],
+  drums: ['Drums', 'The live drum machine. The face buttons play the parts, so you can perform with it.',
+    [['Start', 'Start (with its intro) or play the ending'], ['A', 'Verse A from the next bar'], ['Y', 'Verse B from the next bar'], ['X', 'A fill, then back to the verse'], ['B', 'The ending, then stop'], ['Up / Down', 'Pick style, kit or intro'], ['Left / Right', 'Change it']],
+    ['Should a fill pressed early in a bar play in that same bar, as on the phone?']],
+  menu: ['Menu', 'Select opens it from any screen.',
+    [['Up / Down', 'Pick'], ['A', 'Do it'], ['B or Select', 'Close']],
+    ['Music and video here, or a seventh screen on L1/R1?']],
+  files: ['Load a backup', 'Backups on the storage card, newest first. Copy them over USB from the phone.',
+    [['Up / Down', 'Pick a backup'], ['A', 'Load it (asks first, and it can be undone)'], ['B', 'Back']],
+    ['Add from a backup (pick some catches or pads) instead of replacing everything?']],
+  media: ['Music and video', 'Phase 4: plays files from the storage card, under the band if you like.',
+    [['Up / Down', 'Pick a track'], ['A', 'Play or pause'], ['Left / Right', 'Back or forward 10 seconds'], ['X', 'Play under the band, on or off'], ['B', 'Back']],
+    ['Videos take the whole screen while they play; B stops them.']],
+  setup: ['Settings', 'The handheld’s own settings.',
+    [['Up / Down', 'Pick a row'], ['Left / Right', 'Change it'], ['B', 'Back']],
+    ['Anything else you’d want here?']]
+};
+
+/* ---- the clock ---- */
+const now = () => (performance.now() - S.t0) / 1000;
+const stepNow = () => Math.floor(now() / STEP);
+let lastBar = -1;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+const toast = (m) => { S.toast = m; S.toastT = performance.now(); };
+const playing = () => PADS.filter((p) => p && (p.s === 'on' || p.s === 'stop')).length;
+function load() {
+  const j = Math.sin(now() * 3.1) * 2 + Math.sin(now() * 7.3) * 1.5;
+  let l = 6 + playing() * 7 + (S.band.on ? 22 : 0) + (S.dm.on ? 5 : 0) + (S.song.play ? 30 : 0) + (S.comp.play ? 6 : 0) + (S.media.play && S.media.under ? 3 : 0);
+  return Math.max(2, Math.min(99, Math.round(l + j)));
+}
+function onBar(bar) {
+  if (bar % 4 === 0) for (const p of PADS) if (p) { if (p.s === 'wait') p.s = 'on'; else if (p.s === 'stop') p.s = 'off'; }
+  const d = S.dm;
+  if (d.on) {
+    if (d.part === 'Ending') { d.on = false; d.part = 'Stopped'; d.next = ''; }
+    else if (d.next) { d.part = d.next; d.next = d.part === 'Fill' ? d.verse : d.part === 'Intro' ? d.verse : ''; if (d.part === 'Ending') d.next = ''; }
+  }
+}
+
+/* ---- drawing the screen ---- */
+function topbar() {
+  const tabs = TABS.map((t) => `<b class="${t === S.scr ? 'cur' : ''}">${TNAME[t]}</b>`).join('');
+  const extra = TABS.includes(S.scr) ? '' : `<b class="cur">${TNAME[S.scr]}</b>`;
+  const l = load(), c = l < 50 ? '#7dd9a8' : l < 75 ? '#ffd400' : '#ff5d5d';
+  return `<div class="bar">${extra || tabs}<span class="meter">${l}%<i><u style="width:${l}%;background:${c}"></u></i></span></div>`;
+}
+const hint = (h) => `<div class="hint">${h}</div>`;
+const lvl = (v, max, col) => `<span class="lvl" style="color:${col || '#e6e7ea'}"><u style="width:${Math.round(100 * v / max)}%"></u></span>`;
+function rows(list, sel, x, y, w) {
+  return `<div style="position:absolute;left:${x}px;top:${y}px;width:${w}px">` + list.map((r, i) => `<div class="row${i === sel ? ' sel' : ''}">${r[0]}<span class="v">${r[1] || ''}</span></div>`).join('') + '</div>';
+}
+function scrPads() {
+  const bar = Math.floor(stepNow() / 16), beat = Math.floor(stepNow() / 4) % 4;
+  let h = '', W = 76, H = 49;
+  PADS.forEach((p, i) => {
+    const x = 4 + (i % 4) * (W + 2), y = 3 + Math.floor(i / 4) * (H + 2), sel = i === S.sel ? ' sel' : '';
+    if (!p) { h += `<div class="tile empty${sel}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px"><div class="n">${i + 1}</div><div class="t">Empty</div></div>`; return; }
+    const c = LC[p.l], on = p.s === 'on' || p.s === 'stop';
+    const bg = on ? `background:color-mix(in srgb,${c} 38%,#1d2232)` : '';
+    const prog = on ? ((stepNow() % (p.bars * 16)) / (p.bars * 16)) * 100 : 0;
+    const wait = p.s === 'wait' ? `<span class="st" style="color:#ffd400">starts in ${4 - (bar % 4)}</span>` : p.s === 'stop' ? `<span class="st" style="color:#ffd400">stops in ${4 - (bar % 4)}</span>` : `<span class="st dim">${p.bars} bars · ${LN[p.l]}</span>`;
+    h += `<div class="tile${sel}" style="left:${x}px;top:${y}px;width:${W}px;height:${H}px;border-left:3px solid ${c};${bg}"><div class="n">${i + 1}</div><div class="t">${esc(p.n)}</div>${wait}${on ? `<div class="pr" style="width:${prog}%;background:${c}"></div>` : ''}</div>`;
+  });
+  const rec = S.rec ? `<span style="color:#ff5d5d">● REC section D</span> ` : '';
+  return h + hint(`${rec}<em>A</em> start/stop <em>Y</em> now <em>X</em> settings <em>L2</em> record · bar ${bar + 1}.${beat + 1} · ${BPM} bpm`);
+}
+function scrPadfx() {
+  const p = PADS[S.sel], TURN = ['At the end', 'Every loop', 'Off'], ST = ['At the loop', 'At the bar', 'Straight away'];
+  const list = [['Volume', lvl(p.vol, 10)], ['Sound', 'Saw bass ▸'], ['Low', lvl(p.low + 5, 10)], ['Middle', lvl(p.mid + 5, 10)], ['High', lvl(p.high + 5, 10)], ['Reverb', lvl(p.rev, 10)], ['Echo', lvl(p.echo, 10)], ['Pan', lvl(p.pan + 5, 10)], ['Turnaround', TURN[p.turn]], ['Starts', ST[p.start]], ['Fit to another pad…', ''], ['Empty this pad', '']];
+  return `<div class="box" style="left:6px;top:4px;right:6px;bottom:4px"><div class="ttl">Pad ${S.sel + 1} · ${esc(p.n)}</div>${rows(list, S.ovSel, 5, 22, 286)}</div>` + hint('<em>↑↓</em> row <em>←→</em> change <em>Y</em> listen <em>B</em> close');
+}
+function scrBand() {
+  const b = S.band, st = stepNow();
+  let roll = '';
+  b.lay.forEach((l, r) => {
+    for (let c = 0; c < 40; c++) {
+      const s = st - 39 + c, hsh = (Math.sin(s * 12.9898 + r * 78.233) * 43758.5453) % 1;
+      if (b.on && Math.abs(hsh) < 0.28 + (r === 7 ? 0.3 : 0)) roll += `<i style="position:absolute;left:${4 + c * 7.8}px;top:${2 + r * 5}px;width:6px;height:4px;background:${LC[l.k]};opacity:${l.on ? 1 : 0.25}"></i>`;
+    }
+  });
+  const list = [['Style', BSTYLES[b.style] + ' ◂▸'], ['Key', b.key + ' ◂▸'], ['Tempo', b.tempo + ' bpm ◂▸'], ['Feel', FEELS[b.feel] + ' ◂▸']]
+    .concat(b.lay.map((l) => [`<span class="dot" style="background:${l.on ? LC[l.k] : 'transparent'};border:1px solid ${LC[l.k]}"></span> ${LN[l.k]}`, lvl(l.lvl, 10, LC[l.k])]));
+  const status = b.on ? 'The band is playing' : 'Start: start the band';
+  return `<div style="position:absolute;left:0;top:0;right:0;height:44px;background:#0b0d13">${roll}<span class="dim" style="position:absolute;left:4px;bottom:2px;font-size:8px">${b.on ? '' : 'The band is stopped'}</span></div>` +
+    rows(list, b.row, 4, 47, 312) + hint(`<em>Start</em> ${b.on ? 'stop' : 'start'} <em>R2</em> catch ${b.catchLen} bars <em>A</em> layer on/off <em>X</em> alone <em>Y</em> dice · ${status}`);
+}
+function scrCatches() {
+  const c = S.cat;
+  const list = CATCHES.map((k, i) => [`${'★'.repeat(k.stars)}${'☆'.repeat(3 - k.stars)} ${k.n} <span class="dim">${k.bars} bars</span>`, k.ls.map((l) => `<span class="dot" style="background:${LC[l]}"></span>`).join('')]);
+  let h = rows(list, c.sel, 4, 4, 312);
+  h += `<div class="dim" style="position:absolute;left:8px;top:${12 + list.length * 13}px;right:8px">Caught on the band screen (R2), or from your phone's backup.</div>`;
+  if (S.ov === 'catch') {
+    const k = CATCHES[c.sel];
+    const ol = k.ls.map((l, i) => [`<span class="dot" style="background:${k.keep[i] ? LC[l] : 'transparent'};border:1px solid ${LC[l]}"></span> ${LN[l]}`, k.keep[i] ? 'keep' : 'leave out']).concat([['Save to pad', `${c.pad + 1} ◂▸`], ['Edit the notes', '▸'], ['Delete this catch', '']]);
+    h += `<div class="box" style="left:40px;top:20px;right:40px;bottom:16px"><div class="ttl">${k.n} · ${k.bars} bars</div>${rows(ol, S.ovSel, 5, 22, 228)}</div>`;
+  }
+  return h + hint(S.ov ? '<em>A</em> keep/leave, save <em>←→</em> pick pad <em>B</em> close' : '<em>A</em> open <em>Y</em> listen <em>X</em> star');
+}
+function scrSong() {
+  const g = S.song, cur = g.play ? Math.min(g.order.length - 1, g.from + Math.floor((stepNow() - g.p0) / (16 * 8))) : -1;
+  let chips = g.order.map((k, i) => `<span class="chip${g.area === 0 && i === g.sel ? ' sel' : ''}${i === cur ? ' now' : ''}">${k}</span>`).join('');
+  let parts = g.order.map((k, i) => `<span style="display:inline-block;width:29px;font-size:7px;color:#8c93a6">${i === 0 ? 'Intro' : DPARTS[k]}</span>`).join('');
+  const list = SECT.map((s) => [`<b style="font-weight:400;font-size:13px">${s.k}</b> <span class="dim">${s.bars} bars</span> ${esc(s.what)}`, '']);
+  return `<div class="ttl" style="margin:2px 4px">Song order <span class="dim" style="font-size:8px">${g.order.length} blocks · ${g.order.reduce((a, k) => a + SECT.find((s) => s.k === k).bars, 0)} bars</span></div>` +
+    `<div style="margin:0 4px">${chips}</div><div style="margin:2px 4px 0">${parts}</div>` +
+    `<div class="ttl" style="margin:12px 4px 2px">Sections</div>` + rows(list, g.area === 1 ? g.ssel : -1, 4, 98, 312) +
+    `<div class="dim" style="position:absolute;left:8px;top:150px;font-size:8px">Record a new section on Pads with L2.</div>` +
+    hint(g.area === 0 ? '<em>←→</em> move <em>X</em> change <em>R2</em> add <em>L2</em> remove <em>A</em> play from here <em>Start</em> song' : '<em>A</em> loop this section <em>↑</em> back to the order <em>Start</em> song');
+}
+function compTones(bar) {
+  const c = CHORDS[bar % 4], c3 = c[2] === 'm' ? 3 : 4, o = S.comp.oct * 12;
+  return [0, c3, 7, 12].map((x) => c[1] + x + o + (S.comp.part === 1 ? 12 : 0));
+}
+function scrCompose() {
+  const m = S.comp, drums = m.part === 2, win = Math.floor(m.cur / 32) * 32, LEN = ['1/16', '1/8', '1/4', '1/2'], lens = [1, 2, 4, 8];
+  const ph = m.play ? (stepNow() - m.p0) % 64 : -1;
+  const X0 = 14, SW = 9.5, Y0 = 28, H = 108;
+  let g = '';
+  for (let s = 0; s < 32; s++) g += `<i style="position:absolute;left:${X0 + s * SW}px;top:${Y0}px;width:1px;height:${H}px;background:${s % 16 === 0 ? '#5d6479' : s % 4 === 0 ? '#30364a' : '#1d2232'}"></i>`;
+  for (let b = 0; b < 2; b++) g += `<span style="position:absolute;left:${X0 + b * 16 * SW + 2}px;top:${Y0 - 11}px;font-size:9px;color:#ffd400">${drums ? 'Bar ' + ((win / 16) + b + 1) : CHORDS[((win / 16) + b) % 4][0]}</span>`;
+  const top = 74 + (m.part === 1 ? 12 : 0) + m.oct * 12, pY = (p) => Y0 + H - 6 - ((p - (top - 30)) / 30) * (H - 8);
+  if (drums) {
+    DR.forEach((d, r) => { g += `<span style="position:absolute;left:2px;top:${Y0 + 8 + r * 26}px;font-size:7px;color:#8c93a6">${d[0]}</span>`; });
+    for (const n of m.drums) if (n.s >= win && n.s < win + 32) g += `<i style="position:absolute;left:${X0 + (n.s - win) * SW + 1}px;top:${Y0 + 6 + n.d * 26}px;width:8px;height:12px;border-radius:2px;background:${['#b7bfd9', '#ff8a1f', '#35e6ff', '#c58cff'][n.d]}"></i>`;
+  } else {
+    for (const n of m.notes) if (n.s >= win && n.s < win + 32) g += `<i style="position:absolute;left:${X0 + (n.s - win) * SW + 1}px;top:${pY(n.p)}px;width:${n.len * SW - 2}px;height:5px;border-radius:1px;background:${m.part === 0 ? LC.bass : LC.lead}"></i>`;
+  }
+  g += `<i style="position:absolute;left:${X0 + (m.cur - win) * SW}px;top:${Y0 - 2}px;width:2px;height:${H + 4}px;background:#ffd400"></i>`;
+  if (ph >= win && ph < win + 32) g += `<i style="position:absolute;left:${X0 + (ph - win) * SW}px;top:${Y0}px;width:2px;height:${H}px;background:#fff"></i>`;
+  const tones = compTones(Math.floor(m.cur / 16));
+  const lab = (i) => drums ? DR[i] : NAMES[tones[i] % 12] + (Math.floor(tones[i] / 12) - 1);
+  const pos = [['B', 21, 40], ['Y', 0, 20], ['X', 21, 0], ['A', 42, 20]];
+  const dia = `<div class="dia">${[0, 1, 2, 3].map((i) => `<span class="${m.flash === i ? 'hot' : ''}" style="left:${pos[i][1]}px;top:${pos[i][2]}px">${BTN4[i]} ${lab(i)}</span>`).join('')}</div>`;
+  return `<div style="position:absolute;left:4px;top:2px;right:4px;font-size:10px">New pad 13 · <span style="color:${drums ? LC.drums : m.part ? LC.lead : LC.bass}">${PARTS[m.part]}</span> <span class="dim">· bar ${Math.floor(m.cur / 16) + 1} of 4 · step ${m.cur % 16 + 1} · note ${LEN[lens.indexOf(m.len)]}</span></div>` + g +
+    `<div style="position:absolute;left:6px;top:${Y0 + H + 6}px">${dia}</div>` +
+    `<div style="position:absolute;left:96px;top:${Y0 + H + 8}px;right:6px;font-size:9px;line-height:12px" class="dim">${drums ? 'Each button is a drum.' : 'The four buttons play the notes of ' + CHORDS[Math.floor(m.cur / 16) % 4][0] + ', the chord in this bar.'}<br>${m.play ? 'Playing: Start stops.' : 'Start plays it back.'}</div>` +
+    hint('<em>ABXY</em> note <em>←→</em> move <em>↑↓</em> octave <em>L2</em> undo <em>R2</em> length <em>Select</em> part, save');
+}
+function scrDrums() {
+  const d = S.dm, st = stepNow() % 16;
+  let dots = '';
+  for (let i = 0; i < 16; i++) dots += `<i style="display:inline-block;width:14px;height:6px;margin-right:4px;border-radius:2px;background:${d.on && i === st ? '#ffd400' : i % 4 === 0 ? '#4a536f' : '#262c40'}"></i>`;
+  const list = [['Style', DSTYLES[d.style] + ' ◂▸'], ['Kit', KITS[d.kit] + ' ◂▸'], ['Intro when starting', d.intro ? 'yes' : 'no']];
+  const pos = [['B', 'Ending', 21, 40], ['Y', 'Verse B', 0, 20], ['X', 'Fill', 21, 0], ['A', 'Verse A', 42, 20]];
+  const dia = `<div class="dia" style="width:120px;height:70px">${pos.map((p) => `<span class="${d.next === p[1] || (d.part === p[1] && !d.next) ? 'hot' : ''}" style="width:44px;left:${p[2] * 1.7}px;top:${p[3] * 1.2}px">${p[0]} ${p[1]}</span>`).join('')}</div>`;
+  return `<div class="dim" style="margin:2px 4px">Now</div><div class="big" style="margin:0 4px">${d.part}</div>` +
+    `<div class="dim" style="margin:2px 4px 6px">${d.next ? 'Next bar: ' + d.next : d.on ? 'Keeps going' : 'Start: begin' + (d.intro ? ' with an intro' : '')}</div>` +
+    `<div style="margin:0 4px">${dots}</div>` + rows(list, d.row, 4, 84, 170) + `<div style="position:absolute;right:10px;top:78px">${dia}</div>` +
+    hint(`<em>Start</em> ${d.on ? 'ending' : 'start'} <em>A</em> verse A <em>Y</em> verse B <em>X</em> fill <em>B</em> ending · ${BPM} bpm`);
+}
+function scrFiles() {
+  const list = BACKUPS.map((b) => [b[0], `<span class="dim">${b[1]}</span>`]);
+  let h = `<div class="dim" style="margin:2px 4px 4px">Storage card: music-director/backups</div>` + rows(list, S.files.sel, 4, 20, 312);
+  if (S.ov === 'confirm') h += `<div class="box" style="left:40px;top:60px;right:40px"><div class="ttl">Load ${BACKUPS[S.files.sel][0]}?</div><div>It replaces your pads, catches and song. You can undo it from the menu.</div><div style="margin-top:6px"><span style="color:#ffd400">A</span> load <span style="color:#ffd400">B</span> keep what I have</div></div>`;
+  return h + hint('<em>A</em> load <em>B</em> back');
+}
+function scrMedia() {
+  const m = S.media, t = TRACKS[m.sel], p = m.play ? (now() % 60) / 60 : 0.3;
+  const list = TRACKS.map((k) => [esc(k[0]), `<span class="dim">${k[1]}</span>`]);
+  return `<div class="dim" style="margin:2px 4px">${m.play ? 'Playing' : 'Paused'}${m.under ? ' · under the band' : ''}</div><div class="big" style="margin:0 4px">${esc(t[0])}</div>` +
+    `<div style="margin:6px 4px;height:4px;background:#30364a;position:relative"><i style="position:absolute;inset:0 auto 0 0;width:${p * 100}%;background:#35e6ff"></i></div>` +
+    rows(list, m.sel, 4, 52, 312) + hint('<em>A</em> play/pause <em>←→</em> 10 s <em>X</em> under the band <em>B</em> back');
+}
+function scrSetup() {
+  const list = [['Sound', '32 kHz'], ['Notes at once', '64'], ['Sound buffer', '2048 (64 ms)'], ['Brightness', lvl(8, 13)], ['Load meter', 'top right'], ['Storage card', '29.7 GB free'], ['Battery', '76%'], ['Button test', '▸']];
+  return rows(list, S.setup.row, 4, 4, 312) + hint('<em>↑↓</em> row <em>←→</em> change <em>B</em> back');
+}
+function menuRows() {
+  const r = [];
+  if (S.scr === 'compose') r.push(['Part: ' + PARTS[S.comp.part], '◂▸'], ['Clear this bar', ''], ['Save to pad 13', '']);
+  return r.concat([['Load a backup', '▸'], ['Save a backup now', ''], ['Undo the last load', ''], ['Music and video', '▸'], ['Settings', '▸'], ['Turn off', '']]);
+}
+const SCR = { pads: scrPads, band: scrBand, catches: scrCatches, song: scrSong, compose: scrCompose, drums: scrDrums, files: scrFiles, media: scrMedia, setup: scrSetup };
+function infoKey() { return S.ov === 'padfx' ? 'padfx' : S.ov === 'menu' ? 'menu' : S.scr; }
+let lastInfo = '';
+function render() {
+  const bar = Math.floor(stepNow() / 16);
+  if (bar !== lastBar) { lastBar = bar; onBar(bar); }
+  if (S.comp.flash >= 0 && performance.now() - S.comp.ft > 250) S.comp.flash = -1;
+  let h = topbar() + `<div class="body">` + (S.ov === 'padfx' ? scrPadfx() : SCR[S.scr]()) + `</div>`;
+  if (S.ov === 'menu') {
+    const r = menuRows();
+    h += `<div class="box" style="left:70px;top:22px;right:70px"><div class="ttl">Menu</div>${rows(r, S.ovSel, 5, 22, 168)}<div style="height:${r.length * 13 + 4}px"></div></div>`;
+  }
+  if (S.toast && performance.now() - S.toastT < 1600) h += `<div class="toast">${esc(S.toast)}</div>`;
+  lcd.innerHTML = h;
+  const k = infoKey();
+  if (k !== lastInfo) { lastInfo = k; sheetDraw(); }
+}
+let lastHit = '';
+function sheetDraw() {
+  const I = INFO[infoKey()];
+  sheet.innerHTML = `<h2>${esc(I[0])}<span>${TABS.includes(S.scr) ? 'Screen ' + (TABS.indexOf(S.scr) + 1) + ' of 6' : 'From the menu'}</span></h2><p class="why">${esc(I[1])}</p>` +
+    `<div class="scroll"><table><thead><tr><th>Button</th><th>Does</th></tr></thead><tbody>${I[2].map((r) => `<tr data-k="${esc(r[0])}"><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}</tbody></table></div>` +
+    `<div class="q"><h3>To decide</h3><ul>${I[3].map((q) => `<li>${esc(q)}</li>`).join('')}</ul></div>`;
+  nav.querySelectorAll('button').forEach((b) => b.setAttribute('aria-current', b.dataset.s === S.scr));
+}
+function hitRow(btn) {
+  sheet.querySelectorAll('tr.hit').forEach((r) => r.classList.remove('hit'));
+  const map = { Up: ['Up / Down', 'D-pad'], Down: ['Up / Down', 'D-pad'], Left: ['Left / Right', 'D-pad'], Right: ['Left / Right', 'D-pad'] };
+  const keys = map[btn] || [btn];
+  for (const r of sheet.querySelectorAll('tr[data-k]')) {
+    const k = r.dataset.k;
+    if (keys.includes(k) || k.split(/ or | /).includes(btn) || (k === 'A B X Y' && 'ABXY'.includes(btn))) r.classList.add('hit');
+  }
+}
+
+/* ---- the buttons ---- */
+function go(scr) { S.scr = scr; S.ov = null; S.ovSel = 0; if (TABS.includes(scr)) S.back = scr; if (location.hash !== '#' + scr) location.hash = scr; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function press(b) {
+  if (b === 'L1' || b === 'R1') { if (S.ov) S.ov = null; const i = TABS.indexOf(S.back), n = TABS[(i + (b === 'R1' ? 1 : TABS.length - 1)) % TABS.length]; go(n); return; }
+  if (S.ov === 'menu') return menuPress(b);
+  if (b === 'Select') { S.ov = 'menu'; S.ovSel = 0; return; }
+  if (S.ov === 'padfx') return padfxPress(b);
+  ({ pads: padsPress, band: bandPress, catches: catPress, song: songPress, compose: compPress, drums: drumsPress, files: filesPress, media: mediaPress, setup: setupPress })[S.scr](b);
+}
+function padsPress(b) {
+  const p = PADS[S.sel];
+  if (b === 'Left') S.sel = S.sel % 4 ? S.sel - 1 : S.sel + 3;
+  else if (b === 'Right') S.sel = S.sel % 4 === 3 ? S.sel - 3 : S.sel + 1;
+  else if (b === 'Up') S.sel = (S.sel + 12) % 16;
+  else if (b === 'Down') S.sel = (S.sel + 4) % 16;
+  else if (b === 'A') { if (!p) { toast('Empty: compose something for it'); return; } p.s = p.s === 'off' ? 'wait' : p.s === 'wait' ? 'off' : p.s === 'on' ? 'stop' : 'on'; }
+  else if (b === 'Y') { if (p) { p.s = p.s === 'off' || p.s === 'wait' ? 'on' : 'off'; toast(p.s === 'on' ? 'Started straight away' : 'Stopped straight away'); } }
+  else if (b === 'X') { if (p) { S.ov = 'padfx'; S.ovSel = 0; } else toast('Nothing on this pad yet'); }
+  else if (b === 'L2') { S.rec = !S.rec; toast(S.rec ? 'Recording section D from the next loop' : 'Section D saved: 8 bars'); }
+  else if (b === 'Start') { for (const q of PADS) if (q && (q.s === 'on' || q.s === 'wait')) q.s = q.s === 'on' ? 'stop' : 'off'; toast('Everything stops at the end of the loop'); }
+  else if (b === 'R2') toast('R2 is free on this screen');
+}
+function padfxPress(b) {
+  const p = PADS[S.sel], keys = ['vol', 'snd', 'low', 'mid', 'high', 'rev', 'echo', 'pan', 'turn', 'start'];
+  if (b === 'Up') S.ovSel = (S.ovSel + 11) % 12;
+  else if (b === 'Down') S.ovSel = (S.ovSel + 1) % 12;
+  else if (b === 'Left' || b === 'Right') {
+    const d = b === 'Right' ? 1 : -1, k = keys[S.ovSel];
+    if (!k) return;
+    if (k === 'turn' || k === 'start') p[k] = (p[k] + d + 3) % 3;
+    else if (k === 'snd') toast('The sound list opens here');
+    else if (k === 'low' || k === 'mid' || k === 'high' || k === 'pan') p[k] = clamp(p[k] + d, -5, 5);
+    else p[k] = clamp(p[k] + d, 0, 10);
+  } else if (b === 'A') { if (S.ovSel === 10) toast('Pick the pad to fit it to'); else if (S.ovSel === 11) toast('Asks first, then empties it'); }
+  else if (b === 'Y') toast('Playing pad ' + (S.sel + 1) + ' on its own');
+  else if (b === 'B') S.ov = null;
+}
+function bandPress(b) {
+  const B = S.band, n = 4 + B.lay.length, d = b === 'Right' ? 1 : -1;
+  if (b === 'Up') B.row = (B.row + n - 1) % n;
+  else if (b === 'Down') B.row = (B.row + 1) % n;
+  else if (b === 'Left' || b === 'Right') {
+    if (B.row === 0) B.style = (B.style + d + BSTYLES.length) % BSTYLES.length;
+    else if (B.row === 1) B.key = B.key === 'D minor' ? 'E minor' : 'D minor';
+    else if (B.row === 2) B.tempo = clamp(B.tempo + d * 2, 60, 200);
+    else if (B.row === 3) B.feel = clamp(B.feel + d, 0, 3);
+    else B.lay[B.row - 4].lvl = clamp(B.lay[B.row - 4].lvl + d, 0, 10);
+  } else if (b === 'A' && B.row >= 4) { const l = B.lay[B.row - 4]; l.on = !l.on; toast(LN[l.k] + (l.on ? ' back in' : ' stopped')); }
+  else if (b === 'X' && B.row >= 4) toast('Listening to ' + LN[B.lay[B.row - 4].k] + ' alone');
+  else if (b === 'Start') { B.on = !B.on; toast(B.on ? 'The band starts' : 'The band stops'); }
+  else if (b === 'R2') { if (!B.on) { toast('Start the band first'); return; } CATCHES.unshift({ n: 'Catch ' + (12 + CATCHES.length - 5), bars: B.catchLen, ls: ['drums', 'bass', 'pad'], keep: [true, true, true], stars: 0 }); toast('Caught ' + B.catchLen + ' bars: on the Catches screen'); }
+  else if (b === 'L2') { B.catchLen = { 2: 4, 4: 8, 8: 16, 16: 2 }[B.catchLen]; toast('Catches take ' + B.catchLen + ' bars'); }
+  else if (b === 'Y') { B.style = (B.style + 3) % BSTYLES.length; toast('New sounds: ' + BSTYLES[B.style]); }
+}
+function catPress(b) {
+  const c = S.cat, k = CATCHES[c.sel];
+  if (S.ov === 'catch') {
+    const n = k.ls.length + 3;
+    if (b === 'Up') S.ovSel = (S.ovSel + n - 1) % n;
+    else if (b === 'Down') S.ovSel = (S.ovSel + 1) % n;
+    else if (b === 'B') S.ov = null;
+    else if ((b === 'Left' || b === 'Right') && S.ovSel === k.ls.length) c.pad = (c.pad + (b === 'Right' ? 1 : 15)) % 16;
+    else if (b === 'A') {
+      if (S.ovSel < k.ls.length) k.keep[S.ovSel] = !k.keep[S.ovSel];
+      else if (S.ovSel === k.ls.length) { toast('Saved to pad ' + (c.pad + 1) + (PADS[c.pad] ? ' (it asks first: the pad has something)' : '')); S.ov = null; }
+      else if (S.ovSel === k.ls.length + 1) go('compose');
+      else toast('Asks first, then deletes it');
+    }
+    return;
+  }
+  if (b === 'Up') c.sel = (c.sel + CATCHES.length - 1) % CATCHES.length;
+  else if (b === 'Down') c.sel = (c.sel + 1) % CATCHES.length;
+  else if (b === 'A') { S.ov = 'catch'; S.ovSel = 0; }
+  else if (b === 'Y') toast('Playing ' + k.n);
+  else if (b === 'X') k.stars = (k.stars + 1) % 4;
+}
+function songPress(b) {
+  const g = S.song;
+  if (b === 'Up' || b === 'Down') { if (g.area === 0 && b === 'Down') g.area = 1; else if (g.area === 1 && b === 'Up' && g.ssel === 0) g.area = 0; else if (g.area === 1) g.ssel = clamp(g.ssel + (b === 'Down' ? 1 : -1), 0, SECT.length - 1); return; }
+  if (b === 'Start') { g.play = !g.play; g.from = 0; g.p0 = stepNow(); toast(g.play ? 'The song plays from the top' : 'Stopped'); return; }
+  if (g.area === 1) { if (b === 'A') toast('Section ' + SECT[g.ssel].k + ' loops'); return; }
+  if (b === 'Left') g.sel = clamp(g.sel - 1, 0, g.order.length - 1);
+  else if (b === 'Right') g.sel = clamp(g.sel + 1, 0, g.order.length - 1);
+  else if (b === 'X') g.order[g.sel] = SECT[(SECT.findIndex((s) => s.k === g.order[g.sel]) + 1) % SECT.length].k;
+  else if (b === 'R2' && g.order.length < 10) { g.order.splice(g.sel + 1, 0, g.order[g.sel]); g.sel++; }
+  else if (b === 'L2' && g.order.length > 1) { g.order.splice(g.sel, 1); g.sel = clamp(g.sel, 0, g.order.length - 1); }
+  else if (b === 'A') { g.play = true; g.from = g.sel; g.p0 = stepNow(); toast('Playing from block ' + (g.sel + 1)); }
+}
+function compPress(b) {
+  const m = S.comp, i = BTN4.indexOf(b);
+  if (i >= 0) {
+    if (m.part === 2) { m.drums = m.drums.filter((n) => !(n.s === m.cur && n.d === i)); m.drums.push({ s: m.cur, d: i }); m.hist = (m.hist || []).concat([['d', m.cur, i]]); m.cur = (m.cur + m.len) % 64; }
+    else { const p = compTones(Math.floor(m.cur / 16))[i]; m.notes = m.notes.filter((n) => n.s !== m.cur); m.notes.push({ s: m.cur, p, len: m.len, b: i }); m.hist = (m.hist || []).concat([['n', m.cur]]); m.cur = (m.cur + m.len) % 64; }
+    m.flash = i; m.ft = performance.now(); return;
+  }
+  if (b === 'Left') m.cur = (m.cur + 63) % 64;
+  else if (b === 'Right') m.cur = (m.cur + 1) % 64;
+  else if (b === 'Up') m.oct = clamp(m.oct + 1, -1, 1);
+  else if (b === 'Down') m.oct = clamp(m.oct - 1, -1, 1);
+  else if (b === 'R2') { const L = [1, 2, 4, 8]; m.len = L[(L.indexOf(m.len) + 1) % 4]; }
+  else if (b === 'L2') {
+    const h = (m.hist || []).pop();
+    if (!h) { toast('Nothing to undo'); return; }
+    if (h[0] === 'n') m.notes = m.notes.filter((n) => n.s !== h[1]); else m.drums = m.drums.filter((n) => !(n.s === h[1] && n.d === h[2]));
+    m.cur = h[1];
+  } else if (b === 'Start') { m.play = !m.play; m.p0 = stepNow(); }
+}
+function drumsPress(b) {
+  const d = S.dm, part = { A: 'Verse A', Y: 'Verse B', X: 'Fill', B: 'Ending' }[b];
+  if (b === 'Start') {
+    if (!d.on) { d.on = true; d.part = d.intro ? 'Intro' : d.verse; d.next = d.intro ? d.verse : ''; toast('Drums start'); }
+    else d.next = 'Ending';
+    return;
+  }
+  if (part) {
+    if (!d.on) { toast('Start begins the drums'); return; }
+    if (part.startsWith('Verse')) d.verse = part;
+    d.next = part;
+    return;
+  }
+  if (b === 'Up') d.row = (d.row + 2) % 3;
+  else if (b === 'Down') d.row = (d.row + 1) % 3;
+  else if (b === 'Left' || b === 'Right') { const s = b === 'Right' ? 1 : -1; if (d.row === 0) d.style = (d.style + s + DSTYLES.length) % DSTYLES.length; else if (d.row === 1) d.kit = (d.kit + s + KITS.length) % KITS.length; else d.intro = !d.intro; }
+}
+function filesPress(b) {
+  if (S.ov === 'confirm') { if (b === 'A') { S.ov = null; toast('Loaded. Undo is in the menu'); } else if (b === 'B') S.ov = null; return; }
+  if (b === 'Up') S.files.sel = (S.files.sel + BACKUPS.length - 1) % BACKUPS.length;
+  else if (b === 'Down') S.files.sel = (S.files.sel + 1) % BACKUPS.length;
+  else if (b === 'A') S.ov = 'confirm';
+  else if (b === 'B') go(S.back);
+}
+function mediaPress(b) {
+  const m = S.media;
+  if (b === 'Up') m.sel = (m.sel + TRACKS.length - 1) % TRACKS.length;
+  else if (b === 'Down') m.sel = (m.sel + 1) % TRACKS.length;
+  else if (b === 'A') m.play = !m.play;
+  else if (b === 'X') { m.under = !m.under; toast(m.under ? 'Plays under the band' : 'Plays on its own'); }
+  else if (b === 'Left' || b === 'Right') toast(b === 'Right' ? 'Forward 10 s' : 'Back 10 s');
+  else if (b === 'B') go(S.back);
+}
+function setupPress(b) {
+  if (b === 'Up') S.setup.row = (S.setup.row + 7) % 8;
+  else if (b === 'Down') S.setup.row = (S.setup.row + 1) % 8;
+  else if (b === 'B') go(S.back);
+  else if (b === 'Left' || b === 'Right' || b === 'A') toast('Changes here');
+}
+function menuPress(b) {
+  const r = menuRows(), off = S.scr === 'compose' ? 3 : 0;
+  if (b === 'B' || b === 'Select') { S.ov = null; return; }
+  if (b === 'Up') S.ovSel = (S.ovSel + r.length - 1) % r.length;
+  else if (b === 'Down') S.ovSel = (S.ovSel + 1) % r.length;
+  else if ((b === 'Left' || b === 'Right') && off && S.ovSel === 0) S.comp.part = (S.comp.part + (b === 'Right' ? 1 : 2)) % 3;
+  else if (b === 'A') {
+    const i = S.ovSel - off;
+    if (off && S.ovSel === 1) { const b0 = Math.floor(S.comp.cur / 16) * 16; S.comp.notes = S.comp.notes.filter((n) => n.s < b0 || n.s >= b0 + 16); S.comp.drums = S.comp.drums.filter((n) => n.s < b0 || n.s >= b0 + 16); S.ov = null; toast('Bar cleared'); }
+    else if (off && S.ovSel === 2) { S.ov = null; toast('Saved to pad 13'); }
+    else if (off && S.ovSel === 0) S.comp.part = (S.comp.part + 1) % 3;
+    else if (i === 0) go('files');
+    else if (i === 1) { S.ov = null; toast('Saved to the storage card'); }
+    else if (i === 2) { S.ov = null; toast('Back to before the last load'); }
+    else if (i === 3) go('media');
+    else if (i === 4) go('setup');
+    else { S.ov = null; toast('Saves first, then turns off'); }
+  }
+}
+
+/* ---- wiring ---- */
+const lcd = document.getElementById('lcd'), scr = document.getElementById('scr'), sheet = document.getElementById('sheet'), nav = document.getElementById('nav');
+nav.innerHTML = TABS.concat(['files', 'media', 'setup']).map((s) => `<button type="button" data-s="${s}">${s === 'files' ? 'Load' : s === 'setup' ? 'Settings' : s[0].toUpperCase() + s.slice(1)}</button>`).join('');
+nav.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { go(b.dataset.s); render(); } });
+const fit = () => { lcd.style.transform = `scale(${scr.clientWidth / 320})`; };
+const ro = new ResizeObserver(fit); ro.observe(scr);
+function hit(b, el) {
+  press(b); render(); hitRow(b);
+  const e = el || document.querySelector(`.k[data-b="${b}"]`);
+  if (e) { e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 120); }
+}
+document.querySelectorAll('.k[data-b]').forEach((el) => el.addEventListener('click', () => hit(el.dataset.b, el)));
+const KEYS = { ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', x: 'A', z: 'B', s: 'X', a: 'Y', q: 'L1', w: 'R1', 1: 'L2', 2: 'R2', Enter: 'Start', Escape: 'Select', Control: 'A', Alt: 'B', ' ': 'X', Shift: 'Y', Tab: 'L1', Backspace: 'R1', PageUp: 'L2', PageDown: 'R2' };
+addEventListener('keydown', (e) => {
+  if (e.target.closest && e.target.closest('input,textarea')) return;
+  const b = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!b || e.repeat) return;
+  if ((e.key === 'Enter' || e.key === 'Tab') && e.target.closest && e.target.closest('button')) return;
+  e.preventDefault(); hit(b);
+});
+const fromHash = () => { const h = location.hash.slice(1); if (SCR[h] && h !== S.scr) { S.scr = h; S.ov = null; if (TABS.includes(h)) S.back = h; render(); } };
+addEventListener('hashchange', fromHash);
+fromHash();
+render();
+setInterval(render, 100);
+}
+</script>
+</body>
+</html>
