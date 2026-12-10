@@ -116,6 +116,7 @@ select{width:100%;background:var(--panel2);border:1px solid var(--line);border-r
 .pad.playing{border-color:#fff;box-shadow:0 0 0 2px var(--cyan),0 0 18px rgba(53,230,255,.45)}
 .pad.playing .pc{opacity:.55;animation:padpulse calc(60s / var(--bpm) ) ease-in-out infinite alternate}
 .pad.queued{border-color:#ffd34d;box-shadow:0 0 0 2px rgba(255,211,77,.6)}
+.pad.moving{border-color:#ffd34d;box-shadow:0 0 0 3px #ffd34d,6px 8px 0 rgba(0,0,0,.6);transform:translate(-3px,-4px)}.pad.moveto{border-color:#ffd34d;border-style:dashed}
 .pad .x{position:absolute;inset:auto 4px 4px 4px;border-radius:6px;background:#7a2b3d;color:#fff;font-size:12px;text-align:center;padding:3px;z-index:1}.pad .x[hidden]{display:none}.pad.clearing{border-color:#ff4d73;border-style:dashed}
 .pad .num{position:absolute;top:6px;left:8px;font-family:var(--mono);font-size:11px;color:#6d76a0}
 @keyframes padpulse{from{opacity:.35}to{opacity:.7}}
