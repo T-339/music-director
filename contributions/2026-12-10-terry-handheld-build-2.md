@@ -48,6 +48,13 @@ that is the sound waiting for other programs, so priority is the fix to try firs
 - [x] The app on the PC and the RG280V build under the emulator: recording into A and a new B, 0 sound gaps
 - [ ] On the RG280V itself (Terry)
 
+## Build 2.1 (same day)
+Terry's log from the RG280V: recording worked (6 bars into a new B, saved, 0 gaps), but the app crashed on
+quitting, after saving. The system refused both priority requests. Build 2.1: quitting on the handheld no longer
+frees memory piece by piece (a PC check still does, under the memory checker); a crash writes the step it was on to
+the log; a normal quit ends with "quit: closed"; the drawing thread is at niceness 19 (was 10), because the log showed
+the sound waiting while the screen drew (its own work peaked at 40-54% of a buffer, its time at 90-117%).
+
 ## Open questions
 - Does the handheld allow real-time priority for the sound? The log's "sound thread:" line will say.
 - If the worst moments are still high with "its own work" low, the waiting is the cause; if its own work is high,

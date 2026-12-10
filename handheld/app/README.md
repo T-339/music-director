@@ -94,7 +94,7 @@ As on the phone: press **L2** on Pads, pick a section and press **A**.
 |---|---|
 | `music-director-backup-handheld.json` | your backup with the handheld's changes |
 | `md-handheld.cfg` | the handheld's own settings |
-| `md-app.log` | what happened: the backup loaded, recordings, saves, and every 30 s the frame rate, what drawing costs, the sound's load and any gaps |
+| `md-app.log` | if the app ever crashes, its last line says so and what it was doing (`crashed (signal 11) while: ...`). A normal quit ends with `quit: closed`. What happened: the backup loaded, recordings, saves, and every 30 s the frame rate, what drawing costs, the sound's load and any gaps |
 
 ## The sound's load (Build 2)
 
@@ -103,7 +103,9 @@ gaps and nothing heard. The engine test (Phase 1) had shown why: in those moment
 about half of it, and the rest was the sound waiting while the drawing or the system ran. So in Build 2:
 
 - The sound asks to go first (real-time priority). If the system refuses, it asks for a higher ordinary
-  priority instead. The log says which (`sound thread: ...`).
+  priority instead. The log says which (`sound thread: ...`). On Terry's RG280V both were refused (apps don't
+  have the rights), so in Build 2.1 the drawing steps further back instead: niceness 19, up from 10. It still
+  gets all the time the sound doesn't need.
 - The log line every 30 s gives the sound's own work beside the time it took, and the most voices used:
   `sound 34% (worst 107%; its own work 28%, worst 55%; voices at most 64, ...)`. If "its own work" stays
   well under 100% while the worst goes over, the waiting is the cause, not the sound.
@@ -112,6 +114,13 @@ about half of it, and the rest was the sound waiting while the drawing or the sy
 
 Most of the sound's work with your pads is the choir pad sound (about two thirds of it on the PC): each choir
 note is two voices, and they ring for 2.6 s after they end, so eight pads fill all 64 voices.
+
+## Quitting (Build 2.1)
+
+Build 2 crashed on quitting on Terry's RG280V, after saving (the save was complete). It didn't on the PC, under
+the memory checker or in the emulator. So on the handheld, quitting no longer gives memory back piece by piece (the
+system takes it all back when the app ends); a PC check still does it, under the memory checker. If it ever crashes
+again, the log says which step it was on.
 
 ## Building
 

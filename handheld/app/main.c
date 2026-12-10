@@ -18,6 +18,7 @@
 #include <SDL.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <dirent.h>
 #include <errno.h>
 #include <math.h>
@@ -37,7 +38,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "2"
+#define BUILD "2.1"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -47,6 +48,21 @@ App app;
 /* ------------------------------------------------------------------ log and clocks */
 
 static FILE *g_log;
+/* If the app ever crashes, the log says so and what it was doing (Terry, 10 December: Build 2 crashed on exit
+   on the RG280V, after saving; it didn't on the PC or in the emulator). Only write() here: it's safe in a crash. */
+static const char *volatile g_step = "running";
+static void on_crash(int sig)
+{
+    if (g_log) {
+        int fd = fileno(g_log);
+        const char *a = "crashed (signal ", *b = ") while: ";
+        char n[4] = { (char)('0' + sig / 10 % 10), (char)('0' + sig % 10), 0, 0 };
+        ssize_t r = write(fd, a, strlen(a)); r = write(fd, n, 2); r = write(fd, b, strlen(b));
+        r = write(fd, (const char *)g_step, strlen((const char *)g_step)); r = write(fd, "\n", 1); (void)r;
+        fsync(fd);
+    }
+    _exit(1);
+}
 void app_log(const char *fmt, ...)
 {
     va_list ap;
@@ -739,6 +755,11 @@ int main(int argc, char **argv)
 
     snprintf(logpath, sizeof logpath, "%s/md-app.log", g_home);
     if (!shot_dir) g_log = fopen(logpath, "w");
+    {
+        static const int sigs[5] = { SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE };
+        int k;
+        for (k = 0; k < 5; k++) signal(sigs[k], on_crash);
+    }
     memset(&A, 0, sizeof A);
     A.slide_t0 = -1; A.prev = S_PADS;
     cfg_load();
@@ -778,7 +799,8 @@ int main(int argc, char **argv)
     live_open();
     g_frames_dir = getenv("MD_FRAMES");
     g_auto = getenv("MD_PRESS");
-    set_nice(10);   /* the sound goes first (screen tests 2 and 3: this costs the drawing nothing) */
+    set_nice(19);   /* the sound goes first. Screen tests 2 and 3 used 10 (it cost the drawing nothing); Build 2 on the RG280V
+                       showed the sound still waiting while the screen drew, and the system won't raise the sound itself, so 19 */
     app_log("text %s %s, slides %d ms, pads volume %.0f%%, drawing thread niceness %d", app.style ? "smooth" : "pixel", SIZE_NAME[app.size],
             SLIDE_MS[app.slide_i], app.pad_vol * 100, A.nice);
 
@@ -826,14 +848,27 @@ int main(int argc, char **argv)
     }
     if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
     app_log("quit: sound gaps %d in all", g_live.gaps);
+    g_step = "quit: closing the sound";
     if (g_dev) SDL_CloseAudioDevice(g_dev);
-    if (app.player) md_player_free(app.player);
-    if (g_live.e) md_destroy(g_live.e);
-    if (app.song) md_song_free(app.song);
-    free(g_text);
+    /* The song, the player and the engine are only given back one by one on a PC check (MD_TEST_SECONDS, or
+       MD_FREE_AT_EXIT=1), where the memory checker can look at it. On the handheld the system takes all of it
+       back at once when the app ends, which is quicker and can't go wrong. */
+    if (test_secs || getenv("MD_FREE_AT_EXIT")) {
+        g_step = "quit: freeing the player";
+        if (app.player) md_player_free(app.player);
+        g_step = "quit: freeing the engine";
+        if (g_live.e) md_destroy(g_live.e);
+        g_step = "quit: freeing the song";
+        if (app.song) md_song_free(app.song);
+        free(g_text);
+    }
+    g_step = "quit: closing the screen";
     SDL_DestroyRenderer(g_ren);
     SDL_DestroyWindow(g_win);
+    g_step = "quit: closing SDL";
     SDL_Quit();
+    app_log("quit: closed");
     if (g_log) fclose(g_log);
+    g_log = NULL;
     return 0;
 }
