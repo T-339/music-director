@@ -69,7 +69,10 @@ thread instead, and when quitting is stuck it logs every thread's state, kernel 
 the app; pausing the sound is its own step; the log names the sound driver and the blocked signals at the start.
 - [x] PC: a copy made to hang while pausing, started with the timer signal blocked, was caught and ended after 6 s
 - [x] PC and the RG280V build in the emulator: a normal quit ends "quit: closed"
-- [ ] On the RG280V itself (Terry): quit, send md-app.log
+- [x] On the RG280V (Terry): a quick quit ended "quit: closed". The log shows SDL's sound driver is ALSA, and that
+  the launcher starts the app with the timer signal ignored (signal 14 on MIPS), not blocked
+- [ ] More quits on the RG280V, after playing and after recording: Build 2 froze after a long session, 2.2 after a
+  quick one, so one good quit doesn't prove it's gone
 
 ## Open questions
 - Does the handheld allow real-time priority for the sound? The log's "sound thread:" line will say.
