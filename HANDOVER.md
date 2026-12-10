@@ -50,7 +50,7 @@ js/05-capture.js    catch and keep: every layer recorded as notes; making catche
 js/06-scheduler.js  the lookahead scheduler (plays 16th-note steps just ahead of time)
 js/07-own-track.js  load your own audio track; tempo and key detection
 js/08-roll.js       the scrolling piano roll on the Band tab; the screen loop
-js/09-pads.js       the 16 pads, launch timing, per-pad sound strip, long-press options sheet
+js/09-pads.js       the 16 pads, launch timing, per-pad sound strip, long-press options sheet, moving pads
 js/10-sketch.js     the sketch pad (XY square), live notes, recording into a new catch
 js/11-keys.js       the piano keyboard under the sketch pad
 js/12-sounds-ui.js  sound panels per layer, sound choice per pad
@@ -109,6 +109,7 @@ Files numbered **after 19** are self-contained add-ons: they load once the app i
 - **Turnaround (30-turnaround.js).** Per pad, `p.turn`: `'end'` (default for new pads; `st.turnNew === false` turns that off), `'every'` or `false` (older pads; a saved `true` reads as `'end'`). `'end'`: while looping the pad plays as recorded; once stopping (`p.queued === 'off'`) the bar just before `p.at` is the turnaround, and `togglePad` adds a bar when the stop comes too late for a whole one (not with "straight away"). `'every'` (loops of 2 bars or more): the loop's last bar each time. `turnFor(c, rel, L, abs)` (called from `playEntry`) returns `{T, rel}`; the events are built by a blues-style turnaround built from the loop's own notes (`makeTurn`, cached): bass walks up from the V into its first note (-5, -3, -2, -1 semitones), pad chords/strums/power chords play the V chord (major, with the leading tone), arpeggio a V7 arpeggio, melodies fall through the V7 to a half-step under the first note, drums play the groove's first half then a fill (`fillBar`). Home is the bass's first note, else the clip's key. The recording isn't changed. Sections played back from the song don't add turnarounds (yet). Pad tiles show ↩; the switch is in the pad's sheet.
 - **Song cell editing (31-song-edit.js).** In the Song tab grid, tapping below the bar numbers picks a cell (bar × row; rows from `songRows`, keyed `rowKeyOf`: `dm` or `clipId|lane`) into `CELLSEL`; tapping a row's name in `#songKey` picks its whole row; the bar-number strip still picks a bar (`songSel`). `#cellCtl` actions: delete, add the row's pad into picked empty bars (`carryOff` continues its loop offset from the nearest neighbour), swap for a pad (snapshots the pad's clip into the section with `snapClip`, keeps `off` mod the new loop), make a turnaround (`x.turn`: `songPlayStep` plays `turnEvents` for that bar), and a one-step undo (`SONG_UNDO`).
 - **Fit and space.** "Make it fit" copies the reference pad's EQ and tone (`FIT_TONE_KEYS`: low, mid, high, tone, res) but not its reverb and echo whole: `fitSpace` meets the reference halfway, capped at 0.4 (0.12 for bass and drums). Copying them whole spread one pad's 100% reverb and echo across Terry's pads as fits were chained, which made them hollow and heavy on the phone.
+- **Moving pads (09-pads.js).** "Move this pad…" in a pad's sheet sets `padMove`; the next tap on a pad (empty ones too) calls `padMoveTo(j)`, which swaps the two `PADS` entries whole (clip, layer, sound, turnaround, and whether it's playing), moves `SK.pad` with its pad, saves, and calls `applyPadFx` on both places, because the channel strips (`RIGS`) and auto mix's light routes belong to a place, not a pad. Sections are unaffected: they keep their own copy of each pad's settings (`migrateSections`). While moving, the grid marks the pad (`.moving`) and every place it can go (`.moveto`), and the pad controls show "Cancel moving". The handheld has the same (R2 on its Pads screen). Catch names made by Fit ("fits pad 7") keep the number they were made with.
 - **Debug handle.** `window.musicDirector` exposes the main objects and functions for testing in the browser console.
 
 ### Saved data (localStorage keys)
@@ -133,7 +134,7 @@ Working and tested on phone and desktop sizes:
 
 - Band with reactive game states, sound choices per layer, dice/styles randomiser, band brain (feel, phrasing, conductor)
 - Catch, layer picking, step-sequencer note editor with follow and scroll
-- 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete
+- 16 pads with loop-synced launching, per-pad EQ/effects/sound, long-press options, delete, move (swap places)
 - Sketch pad (XY, assignable axes, beat and note repeat), keyboard with multi-touch, recording into new catches with fixed or open length
 - Sections and song order; teach the band from a section or the song
 - Tick boxes beside each layer in the Band graph to stop or bring back that layer

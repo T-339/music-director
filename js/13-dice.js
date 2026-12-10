@@ -151,8 +151,14 @@ function padSoundPicker(i, c, box) {
 function padEl(p, i, mini) {
   const c = p.clipId && clipById(p.clipId);
   const el = document.createElement('div'); el.setAttribute('role', 'button'); el.tabIndex = 0;
-  if (!c) { el.className = 'pad empty'; el.textContent = mini ? '' : 'Empty'; el.setAttribute('aria-label', 'Pad ' + (i + 1) + ', empty'); if (mini) { const num = document.createElement('span'); num.className = 'num'; num.textContent = i + 1; el.appendChild(num); } return el; }
-  el.className = 'pad' + (p.playing ? ' playing' : '') + (p.queued ? ' queued' : '') + (padClear && !mini ? ' clearing' : '');
+  const moving = padMove >= 0 && !mini;   // moving a pad (09-pads.js): every other pad is a place it can go
+  if (!c) {
+    el.className = 'pad empty' + (moving ? ' moveto' : ''); el.textContent = mini ? '' : 'Empty'; el.setAttribute('aria-label', 'Pad ' + (i + 1) + ', empty' + (moving ? ': tap to move pad ' + (padMove + 1) + ' here' : ''));
+    if (mini) { const num = document.createElement('span'); num.className = 'num'; num.textContent = i + 1; el.appendChild(num); }
+    if (moving) { el.addEventListener('pointerdown', (e) => padPointerDown(e, i, mini)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); padMoveTo(i); } }); }
+    return el;
+  }
+  el.className = 'pad' + (p.playing ? ' playing' : '') + (p.queued ? ' queued' : '') + (padClear && !mini ? ' clearing' : '') + (moving ? (padMove === i ? ' moving' : ' moveto') : '');
   const pc = document.createElement('span'); pc.className = 'pc'; pc.style.background = LCOL[padLane(c, p.lane)];
   const num = document.createElement('span'); num.className = 'num'; num.textContent = i + 1;
   const b = document.createElement('b'); b.textContent = mini ? (p.lane ? LAYER_NAMES[p.lane] : c.name) : c.name;
@@ -164,7 +170,8 @@ function padEl(p, i, mini) {
   if (padFxOn(p)) { const fxm = document.createElement('span'); fxm.className = 'fxm'; fxm.textContent = 'FX'; el.appendChild(fxm); }
   if (p.turn) { const ev = p.turn === 'every', tm = document.createElement('span'); tm.className = 'turnm'; tm.textContent = ev ? '↻' : '↩'; tm.title = ev ? 'A turnaround at the end of every loop' : 'Ends with a turnaround when you stop it'; el.appendChild(tm); }
   if (sheetPad === i) el.classList.add('opened');
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); togglePad(i); } });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (moving) padMoveTo(i); else togglePad(i); } });
+  if (moving) el.setAttribute('aria-label', padMove === i ? 'Pad ' + (i + 1) + ': being moved. Tap it again to leave it here' : 'Pad ' + (i + 1) + ': ' + c.name + '. Tap to swap it with pad ' + (padMove + 1));
   el.append(pc, num, b, sm, x); return el;
 }
 function renderLaunchQ(box) {
@@ -178,6 +185,7 @@ function renderPads() {
   const ctl = $('#padCtl'); ctl.textContent = '';
   const mk = (label, pressed, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = label; if (pressed != null) b.setAttribute('aria-pressed', String(pressed)); b.addEventListener('click', fn); ctl.appendChild(b); };
   mk('Live band', bandWanted && state.bandOn, () => { bandWanted = !(bandWanted && state.bandOn); state.bandOn = bandWanted; if (bandWanted && !playing) startMusic(); renderPads(); flash(bandWanted ? 'Band in with your pads' : 'Band out: just your pads'); });
+  if (padMove >= 0) mk('Cancel moving pad ' + (padMove + 1), true, () => { padMove = -1; renderPads(); });
   mk(padClear ? 'Done clearing' : 'Clear pads…', padClear, () => { padClear = !padClear; padSure = -1; renderPads(); });
   mk('Stop all pads', null, () => { const at = (state.bar + 1) * 16; for (const p of PADS) if (p.playing) { p.queued = 'off'; p.at = at; } padsDirty = true; });
   if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest('#skCtl')) renderSketchCtl();

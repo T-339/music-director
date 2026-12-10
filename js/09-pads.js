@@ -2,7 +2,7 @@
 // Part of the Shmup Music Director. Read HANDOVER.md first. All files share one global scope and load in number order.
 
 // ---------------------------------------------------------------- stage 2: the pad grid
-let bandWanted = true, padsDirty = true, padClear = false, padSure = -1;
+let bandWanted = true, padsDirty = true, padClear = false, padSure = -1, padMove = -1;   // padMove: the pad being moved (-1: none)
 const PADS = Array.from({ length: 16 }, () => ({ clipId: null, lane: null, playing: false, queued: null, at: 0, start: 0 }));
 try { const sp = JSON.parse(localStorage.getItem('music-director-pads') || 'null'); if (Array.isArray(sp)) sp.forEach((x, i) => { if (PADS[i] && x) { PADS[i].clipId = x.clipId || null; PADS[i].lane = x.lane || null; PADS[i].fx = x.fx || null; PADS[i].snd = x.snd || null; PADS[i].turn = x.turn === true ? 'end' : x.turn || false; } }); } catch (e) {}
 // while a pad is trying out a fitted version (21-fit.js), its saved settings stay the original's
@@ -164,6 +164,7 @@ function openPadSheet(i) {
   mk(p.playing ? '■ Stop this pad' : '▶ Play this pad', () => { togglePad(i); setTimeout(() => openPadSheet(i), 30); });
   if (typeof turnButton === 'function') turnButton(i, c, mk);
   mk('Reset sound', () => { p.fx = padFxDefault(); if (ac && G0) applyPadFx(i); savePads(); padsDirty = true; openPadSheet(i); });
+  mk('⇆ Move this pad…', () => padMoveStart(i));
   mk('✎ Edit its notes', () => { closePadSheet(); if (curTab !== 'pads') showTab('pads'); openEditor(c, p.lane, false, 'pads'); });
   // two ways to get rid of it: empty the pad, or delete the recording itself
   const sure = (b, txt, act) => { if (b.dataset.sure) { act(); return; } b.dataset.sure = '1'; b.textContent = txt; setTimeout(() => { if (b.isConnected) { b.dataset.sure = ''; b.textContent = b.dataset.label; } }, 2500); };
@@ -186,6 +187,7 @@ let padPress = null;
 function padPointerDown(e, i, mini) {
   if (e.button > 0) return; e.preventDefault();
   const p = PADS[i], has = p.clipId && clipById(p.clipId);
+  if (padMove >= 0 && !mini) { padMoveTo(i); return; }
   if (padClear && !mini) { padClearTap(i); return; }
   if (!has) return;
   padPress = { i, x: e.clientX, y: e.clientY, long: false, timer: setTimeout(() => { if (!padPress) return; padPress.long = true; try { if (navigator.vibrate) navigator.vibrate(20); } catch (x) {} openPadSheet(i); }, 480) };
@@ -195,3 +197,23 @@ addEventListener('pointerup', () => { if (!padPress) return; clearTimeout(padPre
 addEventListener('pointercancel', () => { if (padPress) { clearTimeout(padPress.timer); padPress = null; } });
 function padClearTap(i) { if (padSure === i) { Object.assign(PADS[i], { clipId: null, lane: null, playing: false, queued: null, fx: null, snd: null }); padSure = -1; savePads(); } else { padSure = i; setTimeout(() => { if (padSure === i) { padSure = -1; padsDirty = true; } }, 2500); } padsDirty = true; }
 
+
+// ---------- moving a pad (Terry, 10 December: put the pads in any order, by type or however you need them)
+// "Move this pad…" in its sheet, then tap where it should go: it swaps places with the pad there (or moves into an
+// empty one). Everything about a pad goes with it: what it plays, its sound settings, its turnaround, and whether it's
+// playing. Sections keep their own copy of each pad's settings (14-song.js), so moving pads doesn't change them.
+function padMoveStart(i) {
+  closePadSheet(); padClear = false; padSure = -1; padMove = i; padsDirty = true;
+  flash('Tap where pad ' + (i + 1) + ' should go. It swaps with the pad there.');
+}
+function padMoveTo(j) {
+  const i = padMove; padMove = -1; padsDirty = true;
+  if (i < 0 || i === j) { flash('Pad ' + (i + 1) + ' stays where it was'); return; }
+  [PADS[i], PADS[j]] = [PADS[j], PADS[i]];
+  if (SK.pad === i) SK.pad = j; else if (SK.pad === j) SK.pad = i;
+  saveSK(); savePads();
+  // each place has its own channel strip (RIGS): set both to the sound of the pad now there
+  if (ac && G0) { applyPadFx(i); applyPadFx(j); }
+  const filled = PADS[i].clipId && clipById(PADS[i].clipId);
+  flash(filled ? 'Pads ' + (i + 1) + ' and ' + (j + 1) + ' swapped' : 'Moved to pad ' + (j + 1));
+}
