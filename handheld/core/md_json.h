@@ -34,6 +34,15 @@ const char *md_json_str(const MdJson *j);                        /* a string, or
 int md_json_truthy(const MdJson *j);   /* as JavaScript decides "if (x)": false, 0, "", null and missing are 0 */
 int md_json_is(const MdJson *j, MdJsonType t);
 
+/* Writing. md_json_write gives the text JSON.stringify would (no spaces, numbers in JavaScript's shortest form,
+ * the same escapes), so a tree read and written again comes out as the same text. Free the result with free(). */
+char *md_json_write(const MdJson *j, size_t *outlen);
+void md_json_num_text(double d, char out[32]);        /* a number as JavaScript writes it */
+double md_json_float_value(float f);                  /* a float setting as the shortest number that is that float */
+/* Changing a tree: a new item (with a name, for an object; link it in yourself), and a string's text. */
+MdJson *md_json_new(MdJsonType t, const char *key);
+int md_json_set_str(MdJson *j, const char *s, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

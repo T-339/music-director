@@ -223,3 +223,146 @@ int md_json_truthy(const MdJson *j)
 }
 
 int md_json_is(const MdJson *j, MdJsonType t) { return j && j->type == t; }
+
+/* ================================================================ writing, as JavaScript's JSON.stringify does */
+
+typedef struct { char *b; size_t n, cap; int bad; } Out;
+static void put(Out *o, const char *s, size_t n)
+{
+    if (o->bad) return;
+    if (o->n + n + 1 > o->cap) {
+        size_t c = o->cap ? o->cap : 4096;
+        char *nb;
+        while (o->n + n + 1 > c) c *= 2;
+        nb = (char *)realloc(o->b, c);
+        if (!nb) { o->bad = 1; return; }
+        o->b = nb; o->cap = c;
+    }
+    memcpy(o->b + o->n, s, n); o->n += n; o->b[o->n] = 0;
+}
+static void puts_(Out *o, const char *s) { put(o, s, strlen(s)); }
+
+/* Number.prototype.toString: the shortest digits that read back as the same number */
+void md_json_num_text(double d, char out[32])
+{
+    char tmp[40], digits[24];
+    int p, k = 0, e, n, i;
+    char *q = out;
+    if (d != d || d - d != 0) { strcpy(out, "null"); return; }   /* NaN and Infinity */
+    if (d == 0) { strcpy(out, "0"); return; }
+    for (p = 1; p <= 17; p++) { snprintf(tmp, sizeof tmp, "%.*e", p - 1, d); if (strtod(tmp, NULL) == d) break; }
+    /* tmp is [-]d[.ddd]e[+-]xx */
+    {
+        const char *s = tmp;
+        if (*s == '-') { *q++ = '-'; s++; }
+        for (; *s && *s != 'e'; s++) if (*s != '.') digits[k++] = *s;
+        e = atoi(s + 1);
+    }
+    while (k > 1 && digits[k - 1] == '0') k--;
+    digits[k] = 0;
+    n = e + 1;
+    if (k <= n && n <= 21) { memcpy(q, digits, (size_t)k); q += k; for (i = k; i < n; i++) *q++ = '0'; }
+    else if (0 < n && n <= 21) { memcpy(q, digits, (size_t)n); q += n; *q++ = '.'; memcpy(q, digits + n, (size_t)(k - n)); q += k - n; }
+    else if (-6 < n && n <= 0) { *q++ = '0'; *q++ = '.'; for (i = 0; i < -n; i++) *q++ = '0'; memcpy(q, digits, (size_t)k); q += k; }
+    else {
+        *q++ = digits[0];
+        if (k > 1) { *q++ = '.'; memcpy(q, digits + 1, (size_t)(k - 1)); q += k - 1; }
+        q += sprintf(q, "e%c%d", n - 1 < 0 ? '-' : '+', n - 1 < 0 ? 1 - n : n - 1);
+    }
+    *q = 0;
+}
+
+/* a float setting as the fewest digits that are the same float, as a number for md_json_num_text */
+double md_json_float_value(float f)
+{
+    char tmp[40];
+    int p;
+    for (p = 1; p <= 9; p++) { snprintf(tmp, sizeof tmp, "%.*g", p, (double)f); if ((float)strtod(tmp, NULL) == f) break; }
+    return strtod(tmp, NULL);
+}
+
+static void put_str(Out *o, const char *s, size_t len)
+{
+    static const char hex[] = "0123456789abcdef";
+    const unsigned char *u = (const unsigned char *)s, *end = u + len;
+    put(o, "\"", 1);
+    while (u < end) {
+        const unsigned char *a = u;
+        while (u < end && *u >= 0x20 && *u != '"' && *u != '\\' &&
+               !(u[0] == 0xED && u + 1 < end && u[1] >= 0xA0)) u++;   /* a lone surrogate (ED A0..BF ..) is written as \u */
+        put(o, (const char *)a, (size_t)(u - a));
+        if (u >= end) break;
+        if (*u == 0xED) {
+            unsigned c = ((unsigned)(u[0] & 0x0F) << 12) | ((unsigned)(u[1] & 0x3F) << 6) | (u + 2 < end ? (unsigned)(u[2] & 0x3F) : 0);
+            char esc[7] = { '\\', 'u', hex[c >> 12], hex[(c >> 8) & 15], hex[(c >> 4) & 15], hex[c & 15], 0 };
+            puts_(o, esc);
+            u += u + 2 < end ? 3 : 2;
+            continue;
+        }
+        switch (*u) {
+        case '"': puts_(o, "\\\""); break;
+        case '\\': puts_(o, "\\\\"); break;
+        case '\b': puts_(o, "\\b"); break;
+        case '\f': puts_(o, "\\f"); break;
+        case '\n': puts_(o, "\\n"); break;
+        case '\r': puts_(o, "\\r"); break;
+        case '\t': puts_(o, "\\t"); break;
+        default: { char esc[7] = { '\\', 'u', '0', '0', hex[*u >> 4], hex[*u & 15], 0 }; puts_(o, esc); }
+        }
+        u++;
+    }
+    put(o, "\"", 1);
+}
+
+static void write_value(Out *o, const MdJson *j)
+{
+    const MdJson *c;
+    char num[32];
+    switch (j->type) {
+    case MDJ_NULL: puts_(o, "null"); break;
+    case MDJ_FALSE: puts_(o, "false"); break;
+    case MDJ_TRUE: puts_(o, "true"); break;
+    case MDJ_NUM: md_json_num_text(j->num, num); puts_(o, num); break;
+    case MDJ_STR: put_str(o, j->str ? j->str : "", j->str ? j->len : 0); break;
+    case MDJ_ARR: case MDJ_OBJ:
+        put(o, j->type == MDJ_ARR ? "[" : "{", 1);
+        for (c = j->child; c; c = c->next) {
+            if (c != j->child) put(o, ",", 1);
+            if (j->type == MDJ_OBJ) { put_str(o, c->key ? c->key : "", c->key ? strlen(c->key) : 0); put(o, ":", 1); }
+            write_value(o, c);
+        }
+        put(o, j->type == MDJ_ARR ? "]" : "}", 1);
+        break;
+    }
+}
+
+char *md_json_write(const MdJson *j, size_t *outlen)
+{
+    Out o = { NULL, 0, 0, 0 };
+    write_value(&o, j);
+    if (o.bad || !o.b) { free(o.b); return NULL; }
+    if (outlen) *outlen = o.n;
+    return o.b;
+}
+
+MdJson *md_json_new(MdJsonType t, const char *key)
+{
+    MdJson *j = node(t);
+    if (j && key) {
+        j->key = (char *)malloc(strlen(key) + 1);
+        if (!j->key) { free(j); return NULL; }
+        strcpy(j->key, key);
+    }
+    return j;
+}
+
+int md_json_set_str(MdJson *j, const char *s, size_t len)
+{
+    char *b = (char *)malloc(len + 1);
+    if (!b) return -1;
+    memcpy(b, s, len); b[len] = 0;
+    md_json_free(j->child); j->child = NULL;
+    free(j->str);
+    j->type = MDJ_STR; j->str = b; j->len = len;
+    return 0;
+}

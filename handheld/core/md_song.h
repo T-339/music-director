@@ -66,6 +66,14 @@ void md_song_set_pad_fx(MdSong *s, int pad, const MdPadFx *fx);   /* applies fro
 void md_song_swap_pads(MdSong *s, int a, int b);                    /* call md_player_swap_pads too */
 unsigned md_song_changes(const MdSong *s);                          /* goes up with every change */
 
+/* The backup again, with the handheld's changes, for the web app (or the handheld) to load: every other part
+ * is written exactly as it was. text: the backup as it was loaded, or as last saved. Only the pads list and
+ * the stars on the shelf are written anew; the backup's "saved" time moves on by `seconds` (the time since that
+ * text was loaded or saved), so it doesn't depend on the handheld's clock. Returns text to free(), or NULL
+ * (err says why). After writing the file, call md_song_saved and keep the new text for the next save. */
+char *md_song_save(const MdSong *s, const char *text, size_t len, double seconds, size_t *outlen, char *err, size_t errlen);
+void md_song_saved(MdSong *s);
+
 typedef struct MdPlayer MdPlayer;
 
 /* A player for one engine and one song. It sets the engine's settings from the song. seed: the band brain's

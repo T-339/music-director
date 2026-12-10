@@ -75,7 +75,7 @@ struct MdSong {
     Section sec[MAXSEC]; int nsec;
     char order[65]; int norder;
     PadDef pads[NPAD];
-    int pad_src[NPAD];         /* which entry of the backup's pads list is at each place now (-1: none), after moves */
+    int pad_src[NPAD];         /* which entry of the backup's pads list is at each place now, after moves */
     int pad_fx_set[NPAD];      /* the handheld changed this pad's settings */
     unsigned changes;          /* changes made on the handheld since loading */
     /* SONG.drums */
@@ -646,11 +646,10 @@ MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
     s->nglobal = total;
 
     /* pads */
-    for (i = 0; i < NPAD; i++) { s->pads[i].clip = -1; s->pad_src[i] = -1; }
+    for (i = 0; i < NPAD; i++) { s->pads[i].clip = -1; s->pad_src[i] = i; }
     if (pads && pads->type == MDJ_ARR) for (x = pads->child, i = 0; x && i < NPAD; x = x->next, i++) {
         PadDef *p = &s->pads[i];
         const MdJson *t = md_json_get(x, "turn");
-        s->pad_src[i] = i;
         if (x->type != MDJ_OBJ) continue;
         p->clip = clip_find(s, 0, s->nglobal, json_id(md_json_get(x, "clipId"), buf, sizeof buf));
         p->lane = lane_index(md_json_str(md_json_get(x, "lane")));
@@ -1524,3 +1523,216 @@ void md_song_swap_pads(MdSong *s, int a, int b)
 }
 
 unsigned md_song_changes(const MdSong *s) { return s->changes; }
+
+/* ================================================================ saving (makeBackup, savePads, saveClips) */
+
+static MdJson *obj_item(MdJson *o, const char *key)
+{
+    MdJson *c;
+    if (!o || o->type != MDJ_OBJ) return NULL;
+    for (c = o->child; c; c = c->next) if (c->key && !strcmp(c->key, key)) return c;
+    return NULL;
+}
+/* o[key], added at the end (as a JavaScript assignment adds it) if it isn't there */
+static MdJson *obj_put(MdJson *o, const char *key, MdJsonType t)
+{
+    MdJson *c = obj_item(o, key), **tail;
+    if (c) {
+        md_json_free(c->child); c->child = NULL;
+        free(c->str); c->str = NULL; c->len = 0;
+        c->type = t;
+        return c;
+    }
+    if (!(c = md_json_new(t, key))) return NULL;
+    for (tail = &o->child; *tail; tail = &(*tail)->next) {}
+    *tail = c; o->len++;
+    return c;
+}
+static int put_num(MdJson *o, const char *key, double v)
+{
+    MdJson *c = obj_put(o, key, MDJ_NUM);
+    if (!c) return -1;
+    c->num = v;
+    return 0;
+}
+
+/* ISO time (Date.toISOString) <-> ms since 1970 */
+static long long days_from_civil(int y, int m, int d)
+{
+    long long era;
+    unsigned yoe, doy, doe;
+    y -= m <= 2;
+    era = (y >= 0 ? y : y - 399) / 400;
+    yoe = (unsigned)(y - era * 400);
+    doy = (unsigned)((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1);
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (long long)doe - 719468;
+}
+static int iso_ms(const char *s, double *ms)
+{
+    int y, mo, d, h, mi, n = 0;
+    double sec;
+    if (!s || sscanf(s, "%d-%d-%dT%d:%d:%lf%n", &y, &mo, &d, &h, &mi, &sec, &n) != 6 || s[n] != 'Z') return -1;
+    *ms = ((double)days_from_civil(y, mo, d) * 86400.0 + h * 3600.0 + mi * 60.0 + sec) * 1000.0;
+    return 0;
+}
+static void ms_iso(double ms, char out[48])
+{
+    long long t = (long long)floor(ms + 0.5), days = t / 86400000, rem = t % 86400000, era, z;
+    unsigned doe, yoe, doy, mp, d, m;
+    long long y;
+    if (rem < 0) { rem += 86400000; days--; }
+    z = days + 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = (long long)yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp < 10 ? mp + 3 : mp - 9;
+    y += m <= 2;
+    snprintf(out, 48, "%04lld-%02u-%02uT%02d:%02d:%02d.%03dZ", y, m, d, (int)(rem / 3600000), (int)(rem / 60000 % 60),
+             (int)(rem / 1000 % 60), (int)(rem % 1000));
+}
+
+/* the pad settings the web app keeps (padFxDefault, in its order) */
+static const char *const fx_keys[10] = { "vol", "low", "mid", "high", "tone", "res", "drive", "reverb", "delay", "pan" };
+static float fx_field(const MdPadFx *f, int k)
+{
+    switch (k) {
+    case 0: return f->vol; case 1: return f->low; case 2: return f->mid; case 3: return f->high; case 4: return f->tone;
+    case 5: return f->res; case 6: return f->drive; case 7: return f->reverb; case 8: return f->delay; default: return f->pan;
+    }
+}
+
+/* the pads list (savePads) with the handheld's moves and settings */
+static MdJson *save_pads(const MdSong *s, MdJson *old)
+{
+    MdJson *arr = md_json_new(MDJ_ARR, NULL), *src[64], **tail;
+    size_t nsrc = 0, i;
+    if (!arr) return NULL;
+    if (old && old->type == MDJ_ARR) {
+        MdJson *c = old->child;
+        old->child = NULL;
+        while (c && nsrc < 64) { MdJson *n = c->next; c->next = NULL; src[nsrc++] = c; c = n; }
+        md_json_free(c);   /* past 64: not something the web app writes */
+    }
+    tail = &arr->child;
+    for (i = 0; i < NPAD || i < nsrc; i++) {
+        int from = i < NPAD ? s->pad_src[i] : (int)i;
+        MdJson *x = (size_t)from < nsrc ? src[from] : NULL;
+        if ((size_t)from < nsrc) src[from] = NULL;
+        if (!x) {   /* an empty pad, as savePads writes one */
+            x = md_json_new(MDJ_OBJ, NULL);
+            if (!x || !obj_put(x, "clipId", MDJ_NULL) || !obj_put(x, "lane", MDJ_NULL) || !obj_put(x, "fx", MDJ_NULL) ||
+                !obj_put(x, "snd", MDJ_NULL) || !obj_put(x, "turn", MDJ_FALSE)) { md_json_free(x); goto fail; }
+        }
+        *tail = x; tail = &x->next; arr->len++;
+        if (i < NPAD && s->pad_fx_set[i] && x->type == MDJ_OBJ) {
+            MdJson *fx = obj_item(x, "fx");
+            int k;
+            if (!fx || fx->type != MDJ_OBJ) { if (!(fx = obj_put(x, "fx", MDJ_OBJ))) goto fail; }
+            for (k = 0; k < 10; k++) {
+                float v = fx_field(&s->pads[i].fx, k);
+                const MdJson *o = md_json_get(fx, fx_keys[k]);
+                if (o && o->type == MDJ_NUM && (float)o->num == v) continue;   /* unchanged: keep its exact number */
+                if (put_num(fx, fx_keys[k], md_json_float_value(v))) goto fail;
+            }
+        }
+    }
+    for (i = 0; i < nsrc; i++) md_json_free(src[i]);   /* none left, unless the list had pads twice */
+    return arr;
+fail:
+    for (i = 0; i < nsrc; i++) md_json_free(src[i]);
+    md_json_free(arr);
+    return NULL;
+}
+
+/* the shelf (saveClips): stars changed on the handheld; starring a catch also keeps it (c.saved = true) */
+static int save_clips(const MdSong *s, MdJson *clips)
+{
+    MdJson *c;
+    int i = 0;
+    for (c = clips && clips->type == MDJ_ARR ? clips->child : NULL; c && i < s->nglobal; c = c->next) {
+        if (c->type != MDJ_OBJ) continue;
+        if (s->clips[i].stars_set) {
+            const MdJson *o = md_json_get(c, "stars");
+            if (!(o && o->type == MDJ_NUM && o->num == s->clips[i].stars)) {
+                if (put_num(c, "stars", s->clips[i].stars) || !obj_put(c, "saved", MDJ_TRUE)) return -1;
+            }
+        }
+        i++;
+    }
+    return 0;
+}
+
+/* replace data[key] (a string holding JSON) with the tree written out; adds the key, in sorted order, if missing */
+static int set_data(MdJson *data, const char *key, const MdJson *val)
+{
+    size_t n;
+    char *text = md_json_write(val, &n);
+    MdJson *c = obj_item(data, key), **at;
+    int r;
+    if (!text) return -1;
+    if (!c) {
+        if (!(c = md_json_new(MDJ_STR, key))) { free(text); return -1; }
+        for (at = &data->child; *at && (*at)->key && strcmp((*at)->key, key) < 0; at = &(*at)->next) {}
+        c->next = *at; *at = c; data->len++;
+    }
+    r = md_json_set_str(c, text, n);
+    free(text);
+    return r;
+}
+
+char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds, size_t *outlen, char *err, size_t errlen)
+{
+    MdJson *root, *data, *clips = NULL, *saved;
+    char *out = NULL;
+    int i, pads_changed = 0, stars_changed = 0;
+    if (err && errlen) err[0] = 0;
+    root = md_json_parse(orig, len, err, errlen);
+    data = obj_item(root, "data");
+    if (!root || !data || data->type != MDJ_OBJ) { if (err && errlen && !err[0]) snprintf(err, errlen, "That isn't a Music Director backup"); goto done; }
+    for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i]) pads_changed = 1;
+    for (i = 0; i < s->nglobal; i++) if (s->clips[i].stars_set) stars_changed = 1;
+    if (pads_changed) {
+        MdJson *old = NULL, *arr;
+        const char *t = md_json_str(obj_item(data, "music-director-pads"));
+        if (t) old = md_json_parse(t, strlen(t), NULL, 0);
+        arr = save_pads(s, old);
+        md_json_free(old);
+        if (!arr || set_data(data, "music-director-pads", arr)) { md_json_free(arr); goto nomem; }
+        md_json_free(arr);
+    }
+    if (stars_changed) {
+        const MdJson *t = obj_item(data, "music-director-clips");
+        if (md_json_str(t) && (clips = md_json_parse(t->str, t->len, NULL, 0)) != NULL) {
+            if (save_clips(s, clips) || set_data(data, "music-director-clips", clips)) goto nomem;
+        }
+    }
+    /* saved: the backup's own time moved on by the time since it was loaded (the handheld's clock may be wrong) */
+    saved = obj_item(root, "saved");
+    if (md_json_str(saved) && seconds > 0) {
+        double ms;
+        char iso[48];
+        if (!iso_ms(saved->str, &ms)) { ms_iso(ms + seconds * 1000.0, iso); if (md_json_set_str(saved, iso, strlen(iso))) goto nomem; }
+    }
+    out = md_json_write(root, outlen);
+    if (!out) goto nomem;
+    goto done;
+nomem:
+    if (err && errlen) snprintf(err, errlen, "Out of memory while saving");
+done:
+    md_json_free(clips);
+    md_json_free(root);
+    return out;
+}
+
+void md_song_saved(MdSong *s)
+{
+    int i;
+    for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; }
+    for (i = 0; i < s->nglobal; i++) s->clips[i].stars_set = 0;
+    s->changes = 0;
+}

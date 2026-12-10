@@ -1,10 +1,12 @@
 /* md_song_test.c: checks the song calls the handheld's screens use (pad and catch details, stars, moving pads,
  * a pad's settings, play now, stop all pads, playing a catch alone).
  *
- *   md_song_test backup.json
- * Prints one line per check and exits 1 if any fails. */
+ *   md_song_test backup.json [saved.json]
+ * Prints one line per check and exits 1 if any fails. With saved.json it also writes the backup with this test's
+ * changes there (pads a and b swapped, the first catch's stars, a pad's settings) for tools/save_check.js. */
 #include "md_core.h"
 #include "md_song.h"
+#include "md_json.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -61,12 +63,22 @@ int main(int argc, char **argv)
     int i, a = -1, b = -1, n;
     double bar, loud, quiet;
     unsigned ch;
-    if (argc < 2) { fprintf(stderr, "usage: md_song_test backup.json\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: md_song_test backup.json [saved.json]\n"); return 2; }
     text = read_file(argv[1], &len);
     if (!text) { perror(argv[1]); return 1; }
     S = md_song_load(text, len, err, sizeof err);
-    free(text);
     if (!S) { fprintf(stderr, "%s: %s\n", argv[1], err); return 1; }
+    {
+        size_t n2;
+        char *t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err), *t1;
+        MdJson *j = md_json_parse(text, len, NULL, 0);
+        size_t n1 = 0;
+        t1 = j ? md_json_write(j, &n1) : NULL;   /* the file as the web app writes one (JSON.stringify): no spaces */
+        md_json_free(j);
+        CHECK(t2 && t1 && n2 == n1 && !memcmp(t2, t1, n1), "saved with no changes, the backup comes out the same (%lu bytes; %s)",
+              (unsigned long)n2, n2 == len && t2 && !memcmp(t2, text, len) ? "byte for byte the file" : "the file had spaces");
+        free(t1); free(t2);
+    }
     md_song_set_human(S, 0);
     md_song_info(S, &inf);
     bar = 60.0 / inf.bpm * 4;
@@ -177,7 +189,37 @@ int main(int argc, char **argv)
 
     md_player_free(P);
     md_destroy(E);
+    /* saving the changes, and loading what was saved */
+    {
+        size_t n2, n3;
+        char *t2, *t3;
+        MdSong *S2;
+        MdPadInfo qa, qb;
+        md_song_swap_pads(S, a, b);
+        md_song_pad(S, a, &qa); md_song_pad(S, b, &qb);
+        t2 = md_song_save(S, text, len, 90, &n2, err, sizeof err);
+        CHECK(t2 != NULL, "saved with changes (%s)", t2 ? "ok" : err);
+        if (!t2) goto done;
+        if (argc > 2) { FILE *f = fopen(argv[2], "wb"); if (f) { fwrite(t2, 1, n2, f); fclose(f); } }
+        S2 = md_song_load(t2, n2, err, sizeof err);
+        CHECK(S2 != NULL, "what was saved loads again");
+        if (S2) {
+            md_song_pad(S2, a, &pi);
+            CHECK(pi.catch_index == qa.catch_index && pi.lane == qa.lane && pi.turn == qa.turn, "pad %d is the moved pad after loading", a + 1);
+            CHECK(pi.has_fx == qa.has_fx && !memcmp(&pi.fx, &qa.fx, sizeof pi.fx), "with the settings changed on the handheld");
+            md_song_pad(S2, b, &pi);
+            CHECK(pi.catch_index == qb.catch_index && pi.has_fx == qb.has_fx && !memcmp(&pi.fx, &qb.fx, sizeof pi.fx), "pad %d too", b + 1);
+            md_song_catch(S2, 0, &ci);
+            CHECK(ci.stars == 5, "the first catch keeps its 5 stars");
+            md_song_free(S2);
+        }
+        md_song_saved(S);
+        t3 = md_song_save(S, t2, n2, 0, &n3, err, sizeof err);
+        CHECK(t3 && n3 == n2 && !memcmp(t3, t2, n2), "saving again with nothing new changes nothing (pads aren't moved twice)");
+        free(t2); free(t3);
+    }
 done:
+    free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);
     return fails ? 1 : 0;
