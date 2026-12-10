@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=MD Screen Test 1
+Comment=Music Director: the Phase 2 screens at their real size, text sizes, slides, and what drawing them costs
+Exec=md-screens
+Terminal=false
+Type=Application
+StartupNotify=true
+Icon=icon
+Categories=applications;

@@ -107,7 +107,7 @@ kbd{font:600 13px/1 ui-monospace,monospace;border:1px solid var(--rule);border-b
 <section class="band desk">
   <div style="max-width:1240px">
     <h1>Handheld screens and buttons</h1>
-    <p class="lede">The first draft for planning Phase 2: every screen at the RG280V's real size (320 × 240), and what each button does. Press the buttons on the drawing, or use the keys listed below. Nothing here is decided: change anything.
+    <p class="lede">The first draft for planning Phase 2: every screen at the RG280V's real size (320 × 240), and what each button does. Press the buttons on the drawing, or use the keys listed below. The first questions were settled on 10 December (below); the rest can still change.
       <small>The pads, catches and songs are made-up examples, not your backup. The mock-up makes no sound.</small></p>
     <div class="nav" id="nav" aria-label="Screens"></div>
   </div>
@@ -153,10 +153,7 @@ kbd{font:600 13px/1 ui-monospace,monospace;border:1px solid var(--rule);border-b
     </div>
     <div>
       <h2>Questions for you</h2>
-      <p><b>The order of the screens.</b> Pads first, as the screen it opens on? Should Catches and Song swap, or Drums sit next to Pads?</p>
-      <p><b>Notes on the face buttons.</b> The draft gives the four buttons the notes of the chord in that bar (it always fits, and Up/Down move an octave). The other way is four neighbouring notes of the scale, with Up/Down sliding along it: more freedom, more wrong notes. Which, or both with a switch?</p>
-      <p><b>Which button is which note.</b> Here B is the lowest, then Y, X, A going round the diamond. For drums: B kick, Y snare, X hat, A open hat. Does that feel right in your hands?</p>
-      <p><b>Text size.</b> The lists use text 10 pixels high, hints 8. On a 2.8-inch screen that's small: I can put these screens on the device as a test app before anything else is built.</p>
+      <p><b>Decided on 10 December:</b> the screen order stays as it is, opening on Pads. The face buttons play the notes of the chord in each bar. B is the lowest note, then Y, X, A going round; for drums B kick, Y snare, X hat, A open hat. Text size is being judged on the device with a test app (handheld/screentest).</p>
       <p><b>The band.</b> Its screen is here so the plan is whole, but the band brain comes in Phase 3. Until then it would be Pads, Catches (from the phone), Song, Compose and Drums.</p>
     </div>
     <div>
@@ -231,7 +228,7 @@ const INFO = {
     ['Editing bar by bar (the phone’s grid) would need a screen of its own. Wanted here, or leave it to the phone?']],
   compose: ['Compose', 'Step entry, as you described: each face button puts a note on the timeline and moves on. Start plays it back.',
     [['A B X Y', 'Put a note here and move on (you hear it)'], ['Left / Right', 'Move along; Right leaves a rest'], ['Up / Down', 'The four notes an octave up or down'], ['L2', 'Undo the last note'], ['R2', 'Note length: 1/16, 1/8, 1/4, 1/2'], ['Start', 'Play the timeline, or stop'], ['Select', 'Part (bass, lead, drums), clear a bar, save to a pad']],
-    ['The four notes follow the chord in each bar (shown above the timeline). Or four neighbouring notes of the scale?', 'Chords as a part: one press puts the whole chord?']],
+    ['Chords as a part: one press puts the whole chord?']],
   drums: ['Drums', 'The live drum machine. The face buttons play the parts, so you can perform with it.',
     [['Start', 'Start (with its intro) or play the ending'], ['A', 'Verse A from the next bar'], ['Y', 'Verse B from the next bar'], ['X', 'A fill, then back to the verse'], ['B', 'The ending, then stop'], ['Up / Down', 'Pick style, kit or intro'], ['Left / Right', 'Change it']],
     ['Should a fill pressed early in a bar play in that same bar, as on the phone?']],

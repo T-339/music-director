@@ -1316,6 +1316,13 @@ void md_player_pad(MdPlayer *p, int i)
     }
 }
 
+void md_player_skip(MdPlayer *p, int bars)
+{
+    if (!p->sp_on || bars <= 0) return;
+    if (bars > p->nlist - 1) bars = p->nlist - 1;
+    p->sp_start -= bars * 16;   /* the bar played is counted from sp_start, so this moves the song on */
+}
+
 void md_player_stop(MdPlayer *p)
 {
     int i;

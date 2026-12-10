@@ -50,6 +50,9 @@ void md_player_song(MdPlayer *p, int from_block);       /* "Play the song" (from
 void md_player_section(MdPlayer *p, char section, int loop);   /* play a section once, or loop it */
 void md_player_pad(MdPlayer *p, int pad);               /* press a pad (0..15): start or stop it, on the launch timing */
 void md_player_stop(MdPlayer *p);                       /* stop everything */
+/* Jump ahead by whole bars in the song or section playing (for tests: to reach a later part straight away).
+ * Notes already sounding carry on; notes that would have started in the skipped bars don't play. */
+void md_player_skip(MdPlayer *p, int bars);
 
 /* Schedule every 16th-note step that starts before `until` (seconds on the engine clock). The web app
  * looks 0.25 s ahead on phones: md_player_run(p, md_time(e) + 0.25) before each md_render works. */

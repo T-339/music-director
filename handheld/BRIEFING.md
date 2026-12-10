@@ -210,7 +210,12 @@ sequencer. Measure early and adjust.
   clickable mock-up he can try on a PC or phone and change. Build only once he is happy with it. The list below is a
   starting point for that session, not a decision.
   *Draft 1 (10 December): `handheld/mockup/index.html`, a clickable mock-up of every screen at 320 x 240 with the
-  button table for each and the questions to settle. Waiting on Terry's changes.*
+  button table for each and the questions to settle.*
+  *Decided (10 December): the screen order stays, opening on Pads. The face buttons play the notes of the chord in
+  each bar (not neighbouring scale notes). B is the lowest note, then Y, X, A going round; drums B kick, Y snare,
+  X hat, A open hat. Animated slides between screens are wanted. Text size: judged on the device with
+  `handheld/screentest` (MD Screen Test 1), which also measures drawing in software against letting the graphics
+  chip stack and slide the screens (Terry asked whether the graphics chip could help), and checks for tearing.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a
