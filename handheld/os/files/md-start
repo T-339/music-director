@@ -1,0 +1,20 @@
+#!/bin/sh
+# md-start: the Music Director system's start (Phase 5). The firmware's frontend_start runs this just before the
+# usual menu, as the user od, so switching on goes straight into the Music Director.
+#   Hold Select while switching on: safe mode, the usual menu (USB file link, network and SSH, other apps).
+#   Quit in the Music Director: the usual menu too. Leaving the menu comes back here.
+MD=/usr/share/music-director
+HOMEDIR=${HOME:-/media/data/local/home}
+LOG=$HOMEDIR/md-start.log
+[ -d "$HOMEDIR" ] || HOMEDIR=/tmp
+note() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG" 2>/dev/null; }
+
+if "$MD/md-keyheld" select; then
+    note "Select held: safe mode, the usual menu"
+    exit 0
+fi
+cd "$HOMEDIR" || exit 0
+note "starting the Music Director ($(cat $MD/VERSION 2>/dev/null))"
+HOME=$HOMEDIR "$MD/md-app"
+note "the Music Director ended (exit $?): the usual menu"
+exit 0

@@ -349,6 +349,14 @@ part), so the gains are steadiness and response, not playing more at once.*
 - Done when: switching it on goes straight into the Music Director, and plugging the USB cable into the PC shows the
   storage card in Windows Explorer. Never overwrite the card that has Terry's current firmware on it: use a spare card.
 
+*First version made (10 December): the Music Director system, in `handheld/os` (see its README). Rather than a new
+Buildroot system, it takes Terry's own OpenDingux system and adds the Music Director to it, so the USB link, the
+second card and sound all stay as they are: switching on goes straight into the Music Director, holding Select at
+start gives the usual menu (safe mode), quitting gives the menu too, and power-off asks the Music Director to save
+first. Bluetooth and Avahi are off for a quicker start. It goes on a spare card as the firmware's own update file
+(`update_r.bin`), which the start-up program installs, keeping the old system as `rootfs.squashfs.bak`. Still to
+measure on the handheld: the time to sound. A read-only system partition comes free (OpenDingux's is already).*
+
 **Phase 6 (optional): extras.** A few sampled instruments (pre-decoded 16-bit, chosen and trimmed to fit), the
 handheld as a USB MIDI device on the same cable, and recording to WAV on the storage card.
 

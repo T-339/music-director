@@ -1,0 +1,12 @@
+#!/bin/sh
+# md-stop: at power-off, the first thing the system does (inittab "shutdown"): ask the Music Director to save and
+# end, and wait for it (up to 8 s), before anything is unmounted.
+pid=$(pidof md-app) || exit 0
+kill -TERM $pid 2>/dev/null
+i=0
+while [ $i -lt 80 ] && kill -0 $pid 2>/dev/null; do
+    usleep 100000 2>/dev/null || sleep 1
+    i=$((i + 1))
+done
+sync
+exit 0
