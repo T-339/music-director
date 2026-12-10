@@ -1,4 +1,4 @@
-/* screens.h: the six main screens of the Phase 2 mock-up (handheld/mockup/index.html), drawn with ui_draw.
+/* screens.h: the main screens of the Phase 2 mock-up (handheld/mockup/index.html), drawn with ui_draw.
  * For the screen test: the screens look and respond as in the mock-up, but they don't play anything yet. */
 #ifndef SCREENS_H
 #define SCREENS_H
@@ -6,7 +6,8 @@
 #include "ui_draw.h"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_COUNT };
-enum { S_PADS, S_BAND, S_CATCHES, S_SONG, S_COMPOSE, S_DRUMS, S_COUNT };
+enum { S_PADS, S_BAND, S_CATCHES, S_SONG, S_COMPOSE, S_DRUMS, S_SETTINGS, S_MEDIA, S_COUNT };
+const char *scr_title(int s);   /* "Pads", "Band", ... */
 
 /* The text size setting: style 0 pixel, 1 smooth; size 0 small, 1 medium, 2 large */
 typedef struct { int hint, body, title, big; } UiTheme;
@@ -34,7 +35,7 @@ extern int scr_ver;     /* goes up whenever anything on the screens changes beca
 
 /* t is seconds on the app's clock (142 bpm). */
 void scr_init(void);
-void scr_draw_top(UiCanvas *c, int cur, int load_pct);                 /* at y = 0 */
+void scr_draw_top(UiCanvas *c, int cur, int load_pct);                 /* at y = 0: the screen's name and the load meter */
 void scr_draw(UiCanvas *c, int s, double t);                          /* the screen below the top bar: body and hints, at y = 0 */
 int scr_anim(int s, double t);                                       /* changes when something moves on screen s (-1: nothing moving) */
 void scr_draw_popups(UiCanvas *c, int s, double t);                  /* a screen's own pop-up (pad settings, a catch), and the toast */

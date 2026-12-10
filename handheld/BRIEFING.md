@@ -24,7 +24,7 @@ Rows still marked "check" need the real device.
 | GPU | Vivante GC860. The firmware has a working open driver (etnaviv, OpenGL ES), but plan to draw in software anyway |
 | Video decoder | A hardware video unit (VPU); the kernel has a driver for it, but nothing ready-made plays video with it. A possible bonus, not the plan |
 | Memory | 512 MB DDR2 |
-| Screen | 2.8" IPS, 4:3, panel ABT Y030XX067A. **320 x 480 at 60 Hz with tall pixels** (confirmed in Phase 0): apps draw at 320 x 240 and SDL doubles each line (KMSDRM, OpenGL ES renderer) |
+| Screen | 2.8" IPS, 4:3, panel ABT Y030XX067A. **320 x 480 at 60 Hz with tall pixels** (confirmed in Phase 0): apps draw at 320 x 240 and stretch it to 1 x 2 (`SDL_RenderSetScale`; a logical size of 320 x 240 letterboxes it into the middle half instead, found in MD Screen Test 1). KMSDRM, OpenGL ES renderer |
 | Storage | microSD (two slots): card 1 = system (boots from it, fixed), card 2 = storage (has a card-detect switch, so removal is seen). Assume both are ours (section 10) |
 | Controls | D-pad, A/B/X/Y, L1/R1/L2/R2, Start/Select, Volume +/-, Power. No touchscreen. **No analogue sticks** (support exists but is switched off). The buttons arrive as keyboard keys: see the table below |
 | Sound | Speaker and 3.5 mm headphone jack, each with its own amplifier; headphones plugged in are detected (JZ4770 codec) |
@@ -216,6 +216,21 @@ sequencer. Measure early and adjust.
   X hat, A open hat. Animated slides between screens are wanted. Text size: judged on the device with
   `handheld/screentest` (MD Screen Test 1), which also measures drawing in software against letting the graphics
   chip stack and slide the screens (Terry asked whether the graphics chip could help), and checks for tearing.*
+  *Test 1 results (10 December): drawing every frame in software broke up the sound (9 gaps at the song's busiest
+  part); drawing only on change, or letting the graphics chip stack the screens, was fine (1 and 0 gaps, 11-17% of
+  the chip). Most of the cost is SDL presenting each frame, about 6 ms, so the interface should show frames only
+  when something changes. Details in `handheld/screentest/README.md`.*
+  *Decided (10 December, Terry's sketch): **getting around is a screen picker on L1.** Hold L1 and the eight screens
+  appear around the middle; hold a D-pad direction to choose one and let go of L1 to go there:*
+
+  | | | |
+  |---|---|---|
+  | Drums | Pads | Song |
+  | Band | | Compose |
+  | Settings | Catches | Media |
+
+  *This adds Settings and Media (music and video files) as screens. In MD Screen Test 2: a quick tap of L1 goes
+  back to the screen before, B closes the picker, and the new screen slides in from its side. R1 is free.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

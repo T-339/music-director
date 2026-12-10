@@ -3,7 +3,7 @@ title: Handheld Phase 2: screen test app (text sizes, slides, and what drawing c
 who: Terry (T-339)
 ai: Claude Code
 date: 2026-12-10
-status: trying it
+status: ready
 files: handheld/screentest/*, handheld/tools/make_fonts.py, handheld/fonts/*, handheld/core/md_song.c, handheld/core/md_song.h, handheld/mockup/index.html, handheld/BRIEFING.md
 idea-board:
 ---
@@ -41,7 +41,7 @@ start **MD Screen Test 1**, leave it alone for the first minute, then try the sc
 - [x] Every screen at all six text settings drawn to pictures and looked at (`make shots`)
 - [x] Under a virtual X display with OpenGL, the graphics-chip mode's layers and slides match the software drawing
 - [x] Engine tests: `make test` 55 of 55
-- [ ] On the device: the speed test's results, tearing, and which text size Terry likes
+- [x] On the device (Terry): the speed test ran; results in the README. The picture filled only half the screen, fixed in Test 2 (`2026-12-10-terry-handheld-screen-test-2.md`)
 
 ## Open questions
 Which text size and typeface. Whether the graphics chip is worth it (the log will say). If the pixel look wins,

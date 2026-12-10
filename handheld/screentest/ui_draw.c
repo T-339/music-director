@@ -28,11 +28,27 @@ uint32_t ui_mix(uint32_t a, uint32_t b, int pct)
     return 0xFF000000u | r << 16 | g << 8 | bl;
 }
 
+/* Paint col at strength a over dst. Most pixels are opaque (a screen); a layer the graphics chip lays on top
+   (pop-ups, the picker) starts see-through, so there the result keeps its own see-through amount. */
 static inline uint32_t blend(uint32_t dst, uint32_t col, unsigned a)   /* a: 0-256 */
 {
-    uint32_t rb = (((col & 0xFF00FF) * a + (dst & 0xFF00FF) * (256 - a)) >> 8) & 0xFF00FF;
-    uint32_t g = (((col & 0x00FF00) * a + (dst & 0x00FF00) * (256 - a)) >> 8) & 0x00FF00;
-    return 0xFF000000u | rb | g;
+    unsigned da = dst >> 24;
+    if (da == 255) {
+        uint32_t rb = (((col & 0xFF00FF) * a + (dst & 0xFF00FF) * (256 - a)) >> 8) & 0xFF00FF;
+        uint32_t g = (((col & 0x00FF00) * a + (dst & 0x00FF00) * (256 - a)) >> 8) & 0x00FF00;
+        return 0xFF000000u | rb | g;
+    }
+    if (da == 0) return (uint32_t)(a >= 256 ? 255 : a) << 24 | (col & 0xFFFFFF);
+    {   /* both partly see-through: the usual "over", worked out per channel */
+        unsigned sa = a * 255, dw = da * (256 - a), oa = (sa + dw) >> 8, k, out = 0;
+        if (!oa) return 0;
+        for (k = 0; k < 24; k += 8) {
+            unsigned cc = (col >> k) & 255, dc = (dst >> k) & 255;
+            unsigned v = (cc * sa + dc * dw) / (oa << 8);
+            out |= (v > 255 ? 255 : v) << k;
+        }
+        return (uint32_t)oa << 24 | out;
+    }
 }
 
 void ui_fill(UiCanvas *c, int x, int y, int w, int h, uint32_t col)

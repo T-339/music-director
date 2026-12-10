@@ -31,7 +31,9 @@ static int body_h(void) { return 240 - scr_top_h() - scr_hint_h(); }
 enum { L_LEAD, L_RISE, L_GUITAR, L_ARP, L_ACOUSTIC, L_PAD, L_BASS, L_DRUMS, L_COUNT };
 static const uint32_t LC[L_COUNT] = { 0xFFFF4FA3, 0xFFC58CFF, 0xFFFF8A1F, 0xFF35E6FF, 0xFFE9D29A, 0xFF6F86C9, 0xFF7DD9A8, 0xFFB7BFD9 };
 static const char *LN[L_COUNT] = { "Lead", "Rising", "Guitar", "Arp", "Acoustic", "Pad", "Bass", "Drums" };
-static const char *TNAME[S_COUNT] = { "PADS", "BAND", "CATCHES", "SONG", "COMPOSE", "DRUMS" };
+static const char *TNAME[S_COUNT] = { "PADS", "BAND", "CATCHES", "SONG", "COMPOSE", "DRUMS", "SETTINGS", "MEDIA" };
+static const char *TTITLE[S_COUNT] = { "Pads", "Band", "Catches", "Song", "Compose", "Drums", "Settings", "Media" };
+const char *scr_title(int s) { return TTITLE[(s + S_COUNT) % S_COUNT]; }
 #define BPM 142
 #define STEP (60.0 / BPM / 4)
 static int stepnow(double t) { return (int)(t / STEP); }
@@ -66,6 +68,7 @@ static const char *KITS[5] = { "Gated", "Tight", "Heavy", "Brushes", "Industrial
 static const char *BSTYLES[8] = { "Synthwave", "Industrial", "Trance", "Bossa nova", "Country", "Cinematic", "Lo-fi", "Heavy rock" };
 static const char *FEELS[4] = { "Calm", "Steady", "Tense", "Danger" };
 static const char *PARTS[3] = { "Bass", "Lead", "Drums" };
+static const struct { const char *n, *len; } TRACKS[5] = { { "Sunday tape", "3:41" }, { "Harbour lights", "4:12" }, { "Ghost signal", "2:58" }, { "Low tide", "5:05" }, { "Video: Rooftop jam", "1:47" } };
 
 static struct {
     int sel, rec, pop, popsel;   /* pop: 0 none, 1 pad settings, 2 a catch */
@@ -75,6 +78,8 @@ static struct {
     struct { char order[10]; int n, area, sel, ssel, play, from, p0; } song;
     struct { int part, cur, oct, len, play, p0, flash; double ft; int nn, nd, nh; struct { int s, p, len; } notes[64]; struct { int s, d; } drums[64]; struct { int kind, s, d; } hist[128]; } comp;
     struct { int on, row, style, kit, intro; const char *part, *next, *verse; } dm;
+    struct { int sel, play, under; } media;
+    int setup_row;
     int last_bar;
 } S;
 
@@ -100,6 +105,7 @@ void scr_init(void)
         S.comp.nn = 5; S.comp.nd = 8;
     }
     S.dm.style = 3; S.dm.intro = 1; S.dm.part = "Stopped"; S.dm.next = ""; S.dm.verse = "Verse A";
+    S.media.sel = 1; S.media.play = 1; S.media.under = 1;
     S.last_bar = -1;
     scr_ver++;
 }
@@ -226,34 +232,17 @@ static int diamond(UiCanvas *c, int x, int y, const char *lab[4], int hot[4], in
 
 void scr_draw_top(UiCanvas *c, int cur, int load)
 {
-    int h = scr_top_h(), x = 4, i, tw = 0, mw;
+    int h = scr_top_h(), mw = 30 + 3 * g_size, w = ui_text_w(th.hint, TNAME[cur]) + 6, xr;
     char pct[8];
     uint32_t mc = load < 50 ? C_GREEN : load < 75 ? C_YEL : C_RED;
     ui_fill(c, 0, 0, 320, h, C_BAR);
     snprintf(pct, sizeof pct, "%d%%", load);
-    mw = 30 + 3 * g_size;
     ui_fill(c, 316 - mw, (h - 5) / 2, mw, 5, C_TRACK);
     ui_fill(c, 316 - mw, (h - 5) / 2, mw * (load > 100 ? 100 : load) / 100, 5, mc);
-    ui_text_right(c, 316 - mw - 3, 2, th.hint, C_INK, pct);
-    for (i = 0; i < S_COUNT; i++) tw += ui_text_w(th.hint, TNAME[i]) + 8;
-    if (tw <= 316 - mw - 34 - 4) {
-        for (i = 0; i < S_COUNT; i++) {
-            int w = ui_text_w(th.hint, TNAME[i]) + 6;
-            if (i == cur) ui_round(c, x, 1, w, h - 2, 2, C_YEL);
-            ui_text(c, x + 3, 2, th.hint, i == cur ? C_BLACK : C_DIM, TNAME[i]);
-            x += w + 2;
-        }
-    } else {   /* too wide for this text size: the current screen's name, and where it is in the six */
-        int w = ui_text_w(th.hint, TNAME[cur]) + 6;
-        ui_text(c, x, 2, th.hint, C_DIM, UI_LEFT);
-        x += ui_text_w(th.hint, UI_LEFT) + 2;
-        ui_round(c, x, 1, w, h - 2, 2, C_YEL);
-        ui_text(c, x + 3, 2, th.hint, C_BLACK, TNAME[cur]);
-        x += w + 2;
-        ui_text(c, x, 2, th.hint, C_DIM, UI_RIGHT);
-        x += ui_text_w(th.hint, UI_RIGHT) + 6;
-        for (i = 0; i < S_COUNT; i++) ui_disc(c, x + 2 + i * 8, h / 2, 2, i == cur ? C_YEL : C_TRACK);
-    }
+    xr = 316 - mw - 3 - ui_text_right(c, 316 - mw - 3, 2, th.hint, C_INK, pct) - 8;
+    ui_round(c, 4, 1, w, h - 2, 2, C_YEL);
+    ui_text(c, 7, 2, th.hint, C_BLACK, TNAME[cur]);
+    if (4 + w + 8 + ui_text_w(th.hint, "Hold L1: screens") <= xr) ui_text_em(c, 4 + w + 8, 2, th.hint, C_DIM, C_YEL, "Hold " UI_EM "L1" UI_EN ": screens");
 }
 
 /* ------------------------------------------------------------------ the screens */
@@ -518,6 +507,36 @@ static void draw_drums(UiCanvas *c, double t)
     hints(c, bh, hb);
 }
 
+static void draw_settings(UiCanvas *c)
+{
+    Row r[8];
+    int bh = body_h();
+    r[0] = row("Sound", "32 kHz"); r[1] = row("Notes at once", "64"); r[2] = row("Sound buffer", "2048 (64 ms)");
+    r[3] = row_lvl("Brightness", 6, 0); r[4] = row("Load meter", "top right"); r[5] = row("Storage card", "29.7 GB free");
+    r[6] = row("Battery", "76%"); r[7] = row("Button test", UI_RIGHT);
+    scr_rows(c, r, 8, S.setup_row, 4, 4, 308, bh - 8);
+    hints(c, bh, UI_EM UI_UP UI_DOWN UI_EN " row|" UI_EM UI_ARL UI_ARR UI_EN " change");
+}
+
+static void draw_media(UiCanvas *c, double t)
+{
+    int bh = body_h(), y = 2, i, pw = 312;
+    Row r[5];
+    char st[64];
+    double p = S.media.play ? (stepnow(t) % 570) / 570.0 : 0.3;
+    snprintf(st, sizeof st, "%s%s", S.media.play ? "Playing" : "Paused", S.media.under ? " " UI_MID " under the band" : "");
+    ui_text(c, 4, y, th.hint, C_DIM, st);
+    y += ui_lh(th.hint);
+    ui_text_fit(c, 4, y, 312, th.big, C_INK, TRACKS[S.media.sel].n);
+    y += ui_lh(th.big) + 3;
+    ui_fill(c, 4, y, pw, 4, C_TRACK);
+    ui_fill(c, 4, y, (int)(pw * p), 4, 0xFF35E6FFu);
+    y += 9;
+    for (i = 0; i < 5; i++) r[i] = row(TRACKS[i].n, TRACKS[i].len);
+    scr_rows(c, r, 5, S.media.sel, 4, y, 308, bh - y - 2);
+    hints(c, bh, UI_EM "A" UI_EN " play/pause|" UI_EM UI_ARL UI_ARR UI_EN " 10 s|" UI_EM "X" UI_EN " under the band");
+}
+
 void scr_draw(UiCanvas *c, int s, double t)
 {
     tick(t);
@@ -530,6 +549,8 @@ void scr_draw(UiCanvas *c, int s, double t)
     case S_SONG: draw_song(c, t); break;
     case S_COMPOSE: draw_compose(c, t); break;
     case S_DRUMS: draw_drums(c, t); break;
+    case S_SETTINGS: draw_settings(c); break;
+    case S_MEDIA: draw_media(c, t); break;
     default: break;
     }
 }
@@ -546,6 +567,7 @@ int scr_anim(int s, double t)
     case S_SONG: return S.song.play ? st / 16 : -1;
     case S_COMPOSE: return (S.comp.play ? st : 0) * 2 + (S.comp.flash >= 0);
     case S_DRUMS: return S.dm.on ? st : -1;
+    case S_MEDIA: return S.media.play ? st : -1;
     default: return -1;
     }
 }
@@ -733,6 +755,22 @@ static void press_drums(int b, double t)
     }
 }
 
+static void press_settings(int b, double t)
+{
+    if (b == B_UP) S.setup_row = (S.setup_row + 7) % 8;
+    else if (b == B_DOWN) S.setup_row = (S.setup_row + 1) % 8;
+    else if (b == B_LEFT || b == B_RIGHT || b == B_A) scr_toast("Changes here", t);
+}
+
+static void press_media(int b, double t)
+{
+    if (b == B_UP) S.media.sel = (S.media.sel + 4) % 5;
+    else if (b == B_DOWN) S.media.sel = (S.media.sel + 1) % 5;
+    else if (b == B_A) S.media.play = !S.media.play;
+    else if (b == B_X) { S.media.under = !S.media.under; scr_toast(S.media.under ? "Plays under the band" : "Plays on its own", t); }
+    else if (b == B_LEFT || b == B_RIGHT) scr_toast(b == B_RIGHT ? "Forward 10 s" : "Back 10 s", t);
+}
+
 void scr_press(int s, int b, double t)
 {
     tick(t);
@@ -743,6 +781,8 @@ void scr_press(int s, int b, double t)
     case S_SONG: press_song(b, t); break;
     case S_COMPOSE: press_compose(b, t); break;
     case S_DRUMS: press_drums(b, t); break;
+    case S_SETTINGS: press_settings(b, t); break;
+    case S_MEDIA: press_media(b, t); break;
     default: break;
     }
     scr_ver++;
