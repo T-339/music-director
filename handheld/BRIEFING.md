@@ -297,6 +297,14 @@ sequencer. Measure early and adjust.
   pad or made turnarounds, with undo. md-core does it as the phone does (tools/cell_check.js runs the same edits in
   the phone app and compares the songs). Also fixed: a take copied the layers the backup listed as kept, not the
   ones changed on the handheld since.*
+  ***MD Build 3.3 (10 December): Fit and composing.** Terry asked for the phone's Fit on Pads and a start on
+  composing. Fit is done in md-core as js/21-fit.js does it (length, notes to the other pad's chords, octave, the
+  loop's join, tone and space, instrument), with the pad playing the fitted version while the sheet is open, "Keep it",
+  "Put it on a free pad", Cancel and "Put the original back"; tools/fit_check.js runs the same steps in the phone app
+  and the catches and pads come out the same. Catches made on the handheld go on the front of the shelf, as on the
+  phone, and are saved by id. Compose is real: step entry on the face buttons (the bar's chord, B lowest), bass, lead
+  and drums, up to 4 bars, chords ready-made or from a pad, played round alone or with a pad, and saved to a free pad
+  as a catch the phone loads.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

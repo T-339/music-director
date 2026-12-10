@@ -33,6 +33,7 @@ The tools that test it are in `handheld/tools/`:
 | `save_check.js` | Lists what a backup saved on the handheld changed, next to the one it came from |
 | `phone_load_check.js` | Loads a backup into the phone app through its own restore button, in headless Chromium |
 | `cell_run.c`, `cell_check.js` | Do a list of grid edits (`cell_ops_demo.json`) with md-core and in the phone app, and check both made the same song |
+| `fit_run.c`, `fit_check.js` | Do a list of Fit steps (`fit_ops_demo.json`) with md-core and in the phone app, and check both made the same catches and pads |
 
 ## Building and testing
 

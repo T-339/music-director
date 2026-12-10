@@ -4,11 +4,15 @@
 // Exits 1 if anything changed that the handheld doesn't change (anything but pads, stars, saved marks and kept
 // layers, turnarounds, and the song: sections recorded on the handheld (bars, takes and catch copies added on
 // the end), takes undone, bars repeated or deleted, single cells deleted, added, swapped or made turnarounds,
-// sections cleared or made empty, the song line and the chosen section).
+// sections cleared or made empty, the song line and the chosen section), and new catches made on the handheld (Fit
+// and Compose: added to the front of the shelf, as the phone does) and the pads they go on. Catches are matched by id.
 const fs = require('fs');
 const [a, b] = process.argv.slice(2).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
 const clipIds = new Set(JSON.parse(b.data['music-director-clips'] || '[]').map((c) => c.id));
+const oldIds = new Set(JSON.parse(a.data['music-director-clips'] || '[]').map((c) => c.id));
+// a pad given a catch made on the handheld: a fitted one (Fit's keep: its own fx and snd) or a composition
+const madeHere = (p) => p && p.clipId && clipIds.has(p.clipId) && !oldIds.has(p.clipId);
 // a pad filled (assignPad) or emptied on the handheld, as savePads writes it
 const padShape = (p) => p && same(Object.keys(p), ['clipId', 'lane', 'fx', 'snd', 'turn']) && p.lane === null && p.fx === null && p.snd === null &&
   (p.turn === false || p.turn === 'end' || p.turn === 'every') && (p.clipId === null || clipIds.has(p.clipId));
@@ -26,19 +30,28 @@ for (const k of keys) {
       if (same(p, pa[i])) return;
       const from = pa.findIndex((q) => same(q, p));
       const fromId = pa.findIndex((q) => q && p && q.clipId === p.clipId && q.lane === p.lane && same(q.snd, p.snd) && (q.clipId !== null || i === pa.indexOf(q)));
-      const fresh = from < 0 && fromId < 0 && padShape(p);
+      const fresh = from < 0 && fromId < 0 && (padShape(p) || madeHere(p));
       const changed = (q) => [!same(q.fx, p.fx) && 'settings ' + JSON.stringify(q.fx) + ' -> ' + JSON.stringify(p.fx), !same(q.turn, p.turn) && 'turnaround ' + JSON.stringify(q.turn) + ' -> ' + JSON.stringify(p.turn)].filter(Boolean).join(', ');
       const what = from >= 0 ? 'was pad ' + (from + 1) : fromId >= 0 ? 'was pad ' + (fromId + 1) + ', changed: ' + changed(pa[fromId]) :
-        fresh ? (p.clipId === null ? 'emptied' : 'a catch put on it: ' + JSON.stringify(p)) : 'new: ' + JSON.stringify(p);
+        fresh ? (p.clipId === null ? 'emptied' : madeHere(p) ? 'a catch made on the handheld put on it (' + p.clipId + ')' : 'a catch put on it: ' + JSON.stringify(p)) : 'new: ' + JSON.stringify(p);
       say('pad ' + (i + 1) + ': ' + what);
       if (from < 0 && fromId < 0 && !fresh) odd++;
     });
     if (pb.length < pa.length) { say('pads list shorter: ' + pa.length + ' -> ' + pb.length); odd++; }
   } else if (k === 'music-director-clips') {
     const ca = JSON.parse(a.data[k]), cb = JSON.parse(b.data[k]);
-    if (ca.length !== cb.length) { say('catches: ' + ca.length + ' -> ' + cb.length); odd++; }
+    const byId = new Map(ca.map((c) => [c.id, c]));
+    if (ca.length !== cb.length) say('catches: ' + ca.length + ' -> ' + cb.length);
+    ca.forEach((c) => { if (!cb.some((x) => x.id === c.id)) { say('catch "' + c.name + '" gone'); odd++; } });
+    const firstOld = cb.findIndex((c) => byId.has(c.id));
     cb.forEach((c, i) => {
-      const o = ca[i];
+      const o = byId.get(c.id);
+      if (!o) {   // made on the handheld: on the front of the shelf, with what a catch has
+        const shape = c.id && c.name && c.layers && typeof c.layers === 'object' && c.bars > 0 && c.made > 0 && c.saved === true;
+        say('catch ' + (i + 1) + ' "' + c.name + '": new, made on the handheld' + (c.fitFrom ? ' (fitted from ' + c.fitFrom + ')' : ''));
+        if (!shape || (firstOld >= 0 && i > firstOld)) { say('  but ' + (!shape ? 'it is missing parts a catch has' : 'it is not on the front of the shelf')); odd++; }
+        return;
+      }
       const diff = Object.keys({ ...o, ...c }).filter((f) => !same(o[f], c[f]));
       if (!diff.length) return;
       say('catch ' + (i + 1) + ' "' + c.name + '": ' + diff.map((f) => f + ' ' + JSON.stringify(o[f]) + ' -> ' + JSON.stringify(c[f])).join(', '));

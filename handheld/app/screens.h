@@ -50,6 +50,7 @@ void scr_draw_popups(UiCanvas *c, int s, double t);                  /* a screen
 int scr_popup_open(void);
 int scr_toast_on(double t);
 void scr_close_popup(void);
+void scr_fit_cancel(void);      /* a fitting being listened to ends, unkept (before saving) */
 void scr_press(int s, int b, double t);                              /* every button but L1, R1 and Select */
 void scr_toast(const char *msg, double t);
 

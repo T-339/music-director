@@ -25,6 +25,7 @@ void app_lock(void);
 void app_unlock(void);
 /* The clock's position as heard now, in 16th-note steps (with a fraction), from a state read under the lock. */
 double app_heard_step(const MdPlayerState *ps);
+double app_clock(void);         /* seconds since the backup was loaded (md_song_set_clock) */
 
 int app_slide_ms(int i);   /* i 0..5 */
 void app_set_text(int style, int size);

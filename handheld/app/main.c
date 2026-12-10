@@ -39,7 +39,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "3.2"
+#define BUILD "3.3"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -146,6 +146,8 @@ static const char *g_home = ".";
 
 static char *g_text; static size_t g_text_len;   /* the backup as loaded or last saved: md_song_save starts from it */
 static double g_text_t;                          /* when it was loaded or saved (now_s) */
+static double g_load_t;                          /* when it was loaded (now_s): catches made here are timed from it */
+double app_clock(void) { return now_s() - g_load_t; }
 
 static char *read_file(const char *path, size_t *len)
 {
@@ -205,6 +207,7 @@ int app_save(char *msg, size_t n)
     unsigned ch;
     if (!app.song || !g_text) { snprintf(msg, n, "No song to save"); return 1; }
     scr_rec_finish(NULL, 0);   /* a recording going on is kept first */
+    scr_fit_cancel();          /* and a fitting being listened to isn't (the pad gets its own catch back) */
     ch = md_song_changes(app.song);
     if (!ch) { snprintf(msg, n, "Nothing new to save"); return 0; }
     text = md_song_save(app.song, g_text, g_text_len, now_s() - g_text_t, &len, err, sizeof err);
@@ -746,7 +749,7 @@ static void press(int b, double t)
     if (A.menu) { menu_press(b, t); return; }
     if (b == B_SELECT) { A.menu = 1; A.menu_sel = 0; return; }
     if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
-    if (b == B_R1) return;   /* free for now */
+    if (b == B_R1 && A.cur != S_COMPOSE) return;   /* Compose's options; free elsewhere for now */
     scr_press(A.cur, b, t);
 }
 
@@ -835,7 +838,7 @@ int main(int argc, char **argv)
     if (SDL_Init(SDL_INIT_TIMER) == 0) g_pf = (double)SDL_GetPerformanceFrequency(); else g_pf = 1e9;
     app_log("Music Director handheld, Build %s. Log: %s", BUILD, logpath);
     find_song(g_home);
-    g_text_t = now_s();
+    g_text_t = g_load_t = now_s();
     scr_theme(app.style, app.size);
     scr_init();
     if (shot_dir) { shots(shot_dir); return 0; }

@@ -52,6 +52,112 @@ static double play(double seconds)
 
 static MdPlayerState state(void) { MdPlayerState s; md_player_state(P, &s); return s; }
 
+/* Build 3.3: Fit (a pad made to fit another), catches made on the handheld saved by id, "Put the original back",
+   and composing (a scratch catch played alone, saved to a free pad, a note played now) */
+static const char TUNE[] = "{\"id\":\"\",\"name\":\"Test tune\",\"bars\":1,\"key\":9,\"scale\":\"aeolian\",\"bpm\":120,\"chords\":[\"Am\"],"
+    "\"layers\":{\"bass\":[{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":45,\"d\":4,\"v\":1,\"style\":\"grit\",\"rel\":0},"
+    "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":52,\"d\":4,\"v\":1,\"style\":\"grit\",\"rel\":8}],"
+    "\"drums\":[{\"lane\":\"drums\",\"kind\":\"kick\",\"m\":0,\"d\":1,\"v\":0.9,\"kit\":\"tight\",\"rel\":0},"
+    "{\"lane\":\"drums\",\"kind\":\"snare\",\"m\":0,\"d\":1,\"v\":0.85,\"kit\":\"tight\",\"rel\":4}]}}";
+static void build33(const char *text, size_t len)
+{
+    char err[200], nm[64];
+    MdSong *S = md_song_load(text, len, err, sizeof err);
+    MdSongInfo inf;
+    MdCatchInfo ci;
+    MdPadInfo pi;
+    MdFitInfo fi;
+    int a = -1, b = -1, i, n0, src, put, back, ci2, pad = -1, fa;
+    double loud;
+    if (!S) { CHECK(0, "Build 3.3: the backup loads (%s)", err); return; }
+    md_song_set_clock(S, 5);
+    E = md_create(44100, 32, 7);
+    P = md_player_new(E, S, 7);
+    for (i = 0; i < 16; i++) if (md_song_pad(S, i, &pi)) { if (a < 0) a = i; else if (b < 0) b = i; }
+    n0 = md_song_catches(S);
+    if (b < 0) { printf("      (Build 3.3 checks need two pads with catches)\n"); goto out; }
+    md_song_pad(S, a, &pi); src = pi.catch_index; fa = md_song_fitted_from(S, a);   /* it may be a fitted one itself */
+    md_song_info(S, &inf);
+    if (inf.pads == 16) {   /* a full grid: "a free pad" is the pad itself, and a composition goes on the shelf only */
+        int on;
+        CHECK(md_song_fit(S, a, b) == 0 && (on = md_song_fit_end(S, P, 1, 1)) == a && (md_song_pad(S, a, &pi), md_song_fitted_from(S, a) == src),
+              "a full grid: the fitted one goes on pad %d itself", a + 1);
+        CHECK(md_song_put_original_back(S, a) == 0 && (md_song_pad(S, a, &pi), pi.catch_index == src), "and the original goes back");
+        ci2 = md_song_add_catch(S, P, TUNE, sizeof TUNE - 1, &pad);
+        CHECK(ci2 >= 0 && pad == -1, "a composition goes on the shelf, with no pad");
+        md_song_empty_pad(S, 14); md_song_empty_pad(S, 15);
+        n0 = md_song_catches(S);
+        printf("      (pads 15 and 16 emptied for the checks below)\n");
+        md_song_info(S, &inf);
+    }
+    /* Fit */
+    CHECK(md_song_fit(S, a, b) == 0 && md_song_fit_info(S, &fi) && fi.on && fi.pad == a && fi.ref == b && fi.src == src,
+          "Fit: pad %d made to fit pad %d (%d of %d notes moved)", a + 1, b + 1, fi.moved, fi.notes);
+    CHECK(md_song_catches(S) == n0 + 1 && md_song_catch(S, n0, &ci) && ci.pending, "the fitted one waits, not on the shelf yet");
+    CHECK(md_song_fit(S, a, a) == -1 || (md_song_fit_info(S, &fi) && fi.on), "a pad can't fit itself");
+    md_player_pad_now(P, a);
+    loud = play(1.0);
+    CHECK(loud > 0.001, "pad %d plays the fitted version while it's open (level %.3f)", a + 1, loud);
+    md_player_stop(P);
+    put = md_song_fit_end(S, P, 1, 1);
+    md_song_info(S, &inf);
+    CHECK(put >= 0 && md_song_pad(S, put, &pi) && md_song_catch(S, pi.catch_index, &ci) && strstr(ci.name, "(fits pad") && ci.made_here && !ci.pending,
+          "\"Put it on a free pad\": pad %d has \"%s\"", put + 1, put >= 0 ? ci.name : "");
+    md_song_pad(S, a, &pi);
+    CHECK(pi.catch_index == src, "pad %d keeps its own catch", a + 1);
+    CHECK(md_song_fitted_from(S, put) == src && md_song_fitted_from(S, a) == fa, "the fitted one knows where it came from");
+    back = md_song_put_original_back(S, put);
+    md_song_pad(S, put, &pi);
+    CHECK(back == 0 && pi.catch_index == src && md_song_fitted_from(S, put) == fa, "\"Put the original back\" on pad %d", put + 1);
+    CHECK(md_song_fit(S, a, b) == 0 && md_song_fit_end(S, P, 0, 0) == -1 && md_song_catches(S) == n0 + 1 &&
+          (md_song_pad(S, a, &pi), pi.catch_index == src), "a fitting cancelled leaves nothing behind");
+    /* composing */
+    CHECK(md_song_scratch(S, TUNE, sizeof TUNE - 1) == 0, "a composition to listen to");
+    md_player_listen(P, MD_SCRATCH);
+    loud = play(1.0);
+    CHECK(state().listening == MD_SCRATCH && loud > 0.001, "it plays alone (level %.3f)", loud);
+    md_player_listen(P, -1);
+    md_song_scratch_drop(S);
+    {
+        static const char NOTE[] = "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":69,\"d\":2,\"v\":1,\"inst\":\"pluck\",\"under\":false,\"lvl\":1,\"rel\":0}";
+        md_player_play_now(P, NOTE, sizeof NOTE - 1);
+    }
+    loud = play(0.3);
+    CHECK(loud > 0.001, "a note played now sounds (level %.3f)", loud);
+    ci2 = md_song_add_catch(S, P, TUNE, sizeof TUNE - 1, &pad);
+    CHECK(ci2 >= 0 && md_song_catch(S, ci2, &ci) && !strcmp(ci.name, "Test tune") && ci.made_here && pad >= 0 &&
+          md_song_pad(S, pad, &pi) && pi.catch_index == ci2 && !pi.has_fx, "saved to a free pad: pad %d", pad + 1);
+    {   /* Am, moved into the song's key as the phone does */
+        static const char *const SH[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        char want[8];
+        md_song_info(S, &inf);
+        snprintf(want, sizeof want, "%sm", SH[(inf.key % 12 + 12) % 12]);
+        CHECK(md_song_pad_chord(S, pad, 0, nm, sizeof nm) && !strcmp(nm, want), "its chord in bar 1, in the song's key, is %s (%s)", nm, want);
+    }
+    /* saved and loaded again */
+    {
+        size_t n2;
+        char *t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err);
+        MdSong *S2 = t2 ? md_song_load(t2, n2, err, sizeof err) : NULL;
+        int fit_ok = 0, tune_ok = 0;
+        CHECK(S2 != NULL, "Build 3.3 changes save and load again (%s)", S2 ? "ok" : err);
+        if (S2) {
+            for (i = 0; i < md_song_catches(S2); i++) if (md_song_catch(S2, i, &ci)) {
+                if (strstr(ci.name, "(fits pad")) fit_ok = 1;
+                if (!strcmp(ci.name, "Test tune")) tune_ok = 1;
+            }
+            CHECK(md_song_catches(S2) == n0 + 2 && fit_ok && tune_ok, "with both new catches (%d catches)", md_song_catches(S2));
+            CHECK(md_song_pad(S2, pad, &pi) && md_song_catch(S2, pi.catch_index, &ci) && !strcmp(ci.name, "Test tune"), "and the tune on pad %d", pad + 1);
+            md_song_free(S2);
+        }
+        free(t2);
+    }
+out:
+    md_player_free(P);
+    md_destroy(E);
+    md_song_free(S);
+}
+
 int main(int argc, char **argv)
 {
     char err[200];
@@ -575,6 +681,7 @@ int main(int argc, char **argv)
         free(t2);
     }
 done:
+    build33(text, len);
     free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);

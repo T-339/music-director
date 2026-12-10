@@ -1,4 +1,4 @@
-# MD Build 3.2: your song on the RG280V: pads, catches, recording and the song line
+# MD Build 3.3: your song on the RG280V: pads, catches, recording, the song line, Fit and composing
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -11,12 +11,15 @@ The handheld app itself. It plays your song from the phone with md-core:
   **the ready-made song lines, clearing the line, and a section's bars: play from a bar, repeat it, delete it, or
   clear the section**, and each pad's **turnaround**. Build 3.2 adds **the phone's grid for editing single pads in
   the bars**: delete them, add a row's pad, swap them for another pad, or make them turnarounds, with undo.
+  Build 3.3 adds **Fit** on Pads (make one pad fit another, as on the phone) and **Put the original back**.
+- **Compose** (new in Build 3.3) writes bass, lead and drums a step at a time on the face buttons, plays it back
+  (alone or with a pad), and saves it to a free pad as a new catch the phone can load.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
 "Load a backup file…" button. Everything else in the backup is written back exactly as it was.
 
-**Band, Compose, Drums and Media are still the mock-up** from the screen tests. They're marked "mock-up" at the
+**Band, Drums and Media are still the mock-up** from the screen tests. They're marked "mock-up" at the
 top and play nothing; they come in later phases.
 
 ## Running it
@@ -25,7 +28,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 3.2** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 3.3** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -46,6 +49,14 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | Left/Right or A on "Turnaround" | off, when the pad ends, or every loop (only for pads 32 steps long or more), as the phone's turnaround button. Heard from the pad's next turnaround |
 | | A on "Put the sound back to normal" | all eight settings back to the start |
 | | A on "Empty this pad", twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
+| | A on "Make it fit another pad" | the Fit sheet (below). Not while recording |
+| | A on "Put the original back" | a pad playing a fitted catch goes back to the catch it was fitted from, with the settings it had then |
+| Fit sheet | Left/Right on "Fit it to" | the pad to fit to. The pad plays the fitted version at once (nothing is kept until you keep it) |
+| | Left/Right on the rest | as the phone's Fit sheet: **Length** (fold, repeat, a window, or leave), **Notes** (gently fit, strictly fit, leave them), **Octave**, **Match its tone and space**, **Use its instrument**, **Hearing** fitted or original |
+| | A on "Play both together" | play the two pads together, or stop both |
+| | A on "Keep it on pad n" | the pad plays the fitted catch, named "… (fits pad n)" on the shelf |
+| | A on "Put it on a free pad" | the fitted catch goes on the first empty pad; this pad is unchanged |
+| | B, or A on "Cancel" | nothing changes |
 | | Y | start or stop the pad straight away, to hear the change |
 | Catches | Up/Down | pick a catch |
 | | X | one more star (0 to 5, then none). Starred catches move to the top, as on the phone |
@@ -77,6 +88,14 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | X | what to do with the picks: **Delete them**, **Add the pad to empty bars** (the row's pad goes into the picked empty bars, its loop carrying on from the nearest bar it plays in), **Swap for a pad…** (pick a pad: the picked cells play it instead, with its settings, at the same point in its loop), **Make a turnaround** or **No turnaround**, **Clear the picks**, **Undo the last change**. The picks are cleared after each change |
 | | Start | play the section once from the picked bar, or stop. The bar playing is lit |
 | | B | back to the section's bars |
+| Compose | B, Y, X, A | put a note at the yellow line (lowest B, then Y, X, A): the notes of the bar's chord (or four notes of the scale), or for drums B kick, Y snare, X hat, A open hat. A drum pressed again comes out. The line moves on by the note's length |
+| | Left/Right | move the line a step |
+| | Up/Down | an octave up or down (with scale notes: along the scale) |
+| | R2 | the note's length (1/16 to a bar); for drums, how far the line moves |
+| | L2 | undo |
+| | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
+| | R1 | the options (below) |
+| Compose options | Left/Right or A | **Part** (bass, lead, drums), **Notes** (chord or scale), **Length** (1, 2 or 4 bars), **Chords** (ready-made ones, or any pad's), **Play along with** (a pad), **Sound** (the part's instrument), **Clear this bar**, **Clear this part** (twice), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -143,6 +162,26 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 3.3: Fit, and composing
+
+Terry asked for the phone's Fit on Pads and a start on composing.
+
+**Fit** (`js/21-fit.js`) is done in md-core exactly as the phone does it: the length (fold, repeat, a window or
+leave), the notes moved to the other pad's chords (gently or strictly), the octave, smoothing the loop's join, the
+other pad's tone and space (EQ, tone, reverb and echo) and, if wanted, its instrument. While the sheet is open the
+pad plays the fitted version; Cancel leaves everything as it was. Keeping it puts a new catch on the shelf, "… (fits
+pad n)", which remembers where it came from, so **Put the original back** works on it as on the phone. With a full
+grid, "a free pad" is the pad itself. `tools/fit_check.js` runs a list of Fit steps in the phone app and checks
+md-core made the same catches and pads (`tools/fit_run.c`, `tools/fit_ops_demo.json`); on Terry's backup and the
+demo they're the same.
+
+**Compose** is step entry on the face buttons, as planned: the buttons play the notes of each bar's chord, B the
+lowest, and each press puts the note on the timeline and moves on. There are three parts (bass, lead, drums), up to
+4 bars, chords from a ready-made list or from any pad, and it plays round on its own or with a pad. "Save to a free
+pad" makes it a catch the phone loads ("Composed 1", with the song's key and tempo, its chords and its layers in the
+phone's own shapes), on the first empty pad, or on the shelf if the grid is full. New catches go on the front of the
+shelf, as on the phone.
 
 ## Build 3.2: the grid (editing single pads in the bars)
 

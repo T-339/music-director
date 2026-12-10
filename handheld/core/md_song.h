@@ -17,6 +17,8 @@ extern "C" {
 #endif
 
 typedef struct MdSong MdSong;
+typedef struct MdPlayer MdPlayer;
+#define MD_SCRATCH (-2)        /* md_player_listen's catch for the composition being written (md_song_scratch) */
 
 /* Load a backup file's text (Song tab, "Save a backup" in the web app). On failure returns NULL and puts
  * a reason in err. */
@@ -34,6 +36,7 @@ typedef struct {
     int song_bars;             /* bars the song plays, with the drum arrangement's intro and ending */
     char cur;                  /* the section chosen (SONG.cur) */
     int rec_loops;             /* loops a recording takes (st.recLoops), 0 for "until I stop" */
+    char scale[16];            /* st.scale: "aeolian", "dorian", "ionian"... */
 } MdSongInfo;
 void md_song_info(const MdSong *s, MdSongInfo *out);
 /* The settings the song plays with (st in the web app), ready for md_set_settings. */
@@ -57,6 +60,9 @@ typedef struct {
     int loop_len;              /* its loop, in 16th notes */
     unsigned layers, keep;     /* bit per MdLayer: layers it has, and the ones kept */
     double made;               /* when it was caught (ms since 1970), 0 if the backup doesn't say */
+    int order;                 /* its place on the shelf (0 = first): the catches made on the handheld come first, newest first */
+    int made_here;             /* made on the handheld (a fitting or a composition) since loading */
+    int pending;               /* a fitting being listened to: not on the shelf until it is kept */
 } MdCatchInfo;
 int md_song_catches(const MdSong *s);
 int md_song_catch(const MdSong *s, int i, MdCatchInfo *out);
@@ -87,7 +93,66 @@ void md_song_set_turn(MdSong *s, int pad, int turn);
 char *md_song_save(const MdSong *s, const char *text, size_t len, double seconds, size_t *outlen, char *err, size_t errlen);
 void md_song_saved(MdSong *s);
 
-typedef struct MdPlayer MdPlayer;
+/* Catches made on the handheld get times on the backup's own clock: its "saved" time plus `seconds`, the time since the
+ * backup was loaded (as md_song_save moves it on). Call it before making one. */
+void md_song_set_clock(MdSong *s, double seconds);
+
+/* Making a pad fit another pad (js/21-fit.js): its length folded or trimmed to the other pad's loop, its notes nudged
+ * onto the other pad's chords, an octave move, and the other pad's tone, space and instrument. The original catch is
+ * never changed: the fitted version is a new catch, and the pad plays it while it is being listened to. Hold the
+ * player's lock for all of these; not while recording. */
+enum { MD_FIT_LEAVE, MD_FIT_REPEAT, MD_FIT_FOLD, MD_FIT_WIN };        /* len */
+enum { MD_FIT_GENTLE, MD_FIT_STRICT, MD_FIT_NOTES_LEAVE };            /* notes */
+typedef struct {
+    int len, win;              /* the length (MD_FIT_WIN: just part `win` of the longer pad) */
+    int notes;                 /* fit its notes to the other pad's chords, gently or strictly, or leave them */
+    int oct;                   /* -2..2 octaves */
+    int tone;                  /* match the other pad's tone and space */
+    int inst;                  /* use the other pad's instrument */
+} MdFitOpt;
+/* Fit `pad` to `ref` (choosing again starts afresh with the options the web app suggests). The pad plays the fitted
+ * version straight away. Returns 0, or -1 (an empty pad, the same pad, or out of memory). */
+int md_song_fit(MdSong *s, int pad, int ref);
+/* New options, and which version the pad plays (hearing: 1 the fitted one, 0 the original). 0 or -1. */
+int md_song_fit_set(MdSong *s, const MdFitOpt *opt, int hearing);
+/* "Keep it on pad i" (free 0), "Put it on a free pad" (free 1), or Cancel (keep 0). The pad gets its own catch and
+ * settings back, and a kept fitting goes on the shelf as "<name> (fits pad n)": on the pad (playing on if it was), or
+ * on the first empty pad (if there is none it goes on the pad itself). Returns the pad it went on, or -1. player: to
+ * stop a free pad's leftovers (or NULL). */
+int md_song_fit_end(MdSong *s, MdPlayer *p, int keep, int free);
+typedef struct {
+    int on, pad, ref;          /* a fitting is open */
+    int src;                   /* the pad's own catch (md_song_catch index): the pad plays the fitted one meanwhile */
+    int src_len, ref_len;      /* the two loops, in 16th notes */
+    int melodic;               /* the pad plays more than drums (the notes and octave options apply) */
+    int notes, moved;          /* notes fitted, and how many of them moved */
+    int npicks, picks[64];     /* folding: the part each bar (or beat) came from */
+    int ref_key;               /* the other pad's key and scale ("minor", "dorian"...) and its chords, "Cm D# G#" */
+    char ref_scale[20], ref_chords[96];
+    char insts[64];            /* the other pad's instruments, "pluck, pulse" ("": no instrument to borrow) */
+    MdFitOpt opt;
+    int hearing;
+} MdFitInfo;
+int md_song_fit_info(const MdSong *s, MdFitInfo *out);
+/* "Put the original back": a pad playing a fitted catch goes back to the catch it was fitted from, with the settings
+ * it had then. md_song_fitted_from gives that catch (md_song_catch index), or -1 if the pad's catch isn't a fitting
+ * or its original has gone. md_song_put_original_back returns 0 or -1. */
+int md_song_fitted_from(const MdSong *s, int pad);
+int md_song_put_original_back(MdSong *s, int pad);
+
+/* Composing on the handheld. The screen writes the part as a catch object (the web app's: bars, key, scale, bpm,
+ * chords, layers, keep...). Hold the player's lock. scratch: the composition as it stands, for md_player_listen with
+ * MD_SCRATCH (a new version plays on from where the old one was); never saved. scratch_drop: gone (stop listening
+ * first). add_catch: a new catch on the shelf (its id and time filled in, saved), and on the first empty pad with no
+ * settings of its own, as the phone's sketch pad does with what it records (*pad: that pad, or -1 if none is empty).
+ * Returns its md_song_catch index, or -1. */
+int md_song_scratch(MdSong *s, const char *json, size_t len);
+void md_song_scratch_drop(MdSong *s);
+int md_song_add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int *pad);
+/* A pad's chord in a bar (its catch's chord for that bar of its loop), in the song's key: "C#m". 0 if none. */
+int md_song_pad_chord(const MdSong *s, int pad, int bar, char *out, size_t n);
+/* One note now, on the band's path (a catch event object: {"lane":"bass","kind":"bass","m":40,"d":2,"v":1,...}). */
+void md_player_play_now(MdPlayer *p, const char *json, size_t len);
 
 /* A player for one engine and one song. It sets the engine's settings from the song. seed: the band brain's
  * timing wobble. */
@@ -209,6 +274,7 @@ typedef struct {
     char rec_section;          /* the section being recorded into */
     int rec_bars, rec_limit;   /* bars recorded so far, and how many it will take (0: until stopped) */
     int rec_from;              /* the clock step recording starts on */
+    int listen_from;           /* the catch playing alone: the clock step its loop counts from */
 } MdPlayerState;
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
 

@@ -104,6 +104,15 @@ struct MdSong {
     char undo_name;            /* 0: nothing to undo */
     Section undo_sec;
     MdJson *undo_bars, *undo_clips;
+    /* catches made on the handheld (fitted or composed), in the order made: their place in clips and their own
+       object for the shelf. One may be pending (a fitting being listened to: not on the shelf yet, never saved). */
+    int *xclip; MdJson **xjson; int nx, xcap, xpend;
+    MdJson *pad_own[NPAD];     /* settings the handheld gave a pad ({fx, snd}): j_pad_fx and j_pad_snd point into it */
+    int pad_fit_set[NPAD];     /* the handheld changed the pad's catch, layer, fx and snd together (a fitting) */
+    double saved_ms, now_ms;   /* the backup's "saved" time, and now on the same clock (md_song_set_clock) */
+    struct FitState *fit;      /* a fitting being listened to, or NULL */
+    int scratch;               /* the composition being written (its place in clips), or -1 */
+    char scale[16];            /* st.scale */
 };
 
 /* ================================================================ names and sounds */
@@ -399,6 +408,7 @@ static void sort_events(EvList *l)
 }
 
 static void make_turn(Clip *c);
+static int iso_ms(const char *s, double *ms);
 
 static int load_clip(const MdJson *j, Clip *c)
 {
@@ -505,6 +515,7 @@ static void load_settings(MdSong *s, const MdJson *st)
     s->key = 8; s->bpm = 118; s->brain = 1; s->groove = 1; s->swing = 0.12f; s->human = 0.6f; s->launch = 0;
     if (md_json_is(x = md_json_get(st, "key"), MDJ_NUM)) s->key = (int)x->num;
     if (md_json_is(x = md_json_get(st, "bpm"), MDJ_NUM) && x->num > 20) s->bpm = (float)x->num;
+    snprintf(s->scale, sizeof s->scale, "%s", md_json_str(md_json_get(st, "scale")) ? md_json_str(md_json_get(st, "scale")) : "aeolian");
     if ((x = md_json_get(st, "brain")) && (x->type == MDJ_TRUE || x->type == MDJ_FALSE)) s->brain = x->type == MDJ_TRUE;
     if ((x = md_json_get(st, "gate")) && (x->type == MDJ_TRUE || x->type == MDJ_FALSE)) s->set.gate = x->type == MDJ_TRUE;
     if (md_json_is(fx, MDJ_OBJ)) {
@@ -654,6 +665,13 @@ MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
     s = (MdSong *)calloc(1, sizeof(MdSong));
     if (!s) goto fail;
     load_settings(s, st);
+    s->xpend = -1; s->scratch = -1;
+    {   /* the backup's own clock: catches made here get times on it (md_song_set_clock) */
+        const char *sv = md_json_str(md_json_get(root, "saved"));
+        double ms;
+        s->saved_ms = sv && !iso_ms(sv, &ms) ? ms : (double)time(NULL) * 1000.0;
+        s->now_ms = s->saved_ms;
+    }
 
     /* room for every catch: the shelf's and every section's own copies */
     {
@@ -785,6 +803,7 @@ fail:
 }
 
 static void cells_forget(MdSong *s, char name);
+static void fit_free(MdSong *s);
 void md_song_free(MdSong *s)
 {
     int i, b, x;
@@ -802,8 +821,46 @@ void md_song_free(MdSong *s)
     for (i = 0; i < NPART; i++) part_free(&s->parts[i]);
     free(s->edits);
     md_json_free(s->j_song); md_json_free(s->j_clips); md_json_free(s->j_pads); free(s->j_clip);
+    fit_free(s);
+    for (i = 0; i < s->nx; i++) md_json_free(s->xjson[i]);
+    free(s->xclip); free(s->xjson);
+    for (i = 0; i < NPAD; i++) md_json_free(s->pad_own[i]);
     free(s);
 }
+
+/* catch indices (md_song_catch): the shelf as loaded, then the catches made on the handheld */
+static int cat_clip(const MdSong *s, int i)
+{
+    if (i < 0) return -1;
+    if (i < s->nglobal) return i;
+    i -= s->nglobal;
+    return i < s->nx ? s->xclip[i] : -1;
+}
+static int clip_cat(const MdSong *s, int c)
+{
+    int k;
+    if (c < 0) return -1;
+    if (c < s->nglobal) return c;
+    for (k = 0; k < s->nx; k++) if (s->xclip[k] == c) return s->nglobal + k;
+    return -1;
+}
+/* a catch's own object (clipById), for the shelf's catches and the handheld's */
+static MdJson *clip_json(const MdSong *s, int c)
+{
+    int k;
+    if (c < 0) return NULL;
+    if (c < s->nglobal) return s->j_clip[c];
+    for (k = 0; k < s->nx; k++) if (s->xclip[k] == c) return s->xjson[k];
+    return NULL;
+}
+static int catch_by_id(const MdSong *s, const char *id)   /* clipById: its clip, or -1 */
+{
+    int k, c = clip_find(s, 0, s->nglobal, id);
+    if (c >= 0 || !id) return c;
+    for (k = 0; k < s->nx; k++) if (k != s->xpend && !strcmp(s->clips[s->xclip[k]].id, id)) return s->xclip[k];
+    return -1;
+}
+void md_song_set_clock(MdSong *s, double seconds) { s->now_ms = s->saved_ms + (seconds > 0 ? seconds * 1000.0 : 0); }
 
 void md_song_settings(const MdSong *s, MdSettings *out) { *out = s->set; }
 void md_song_set_human(MdSong *s, float human) { s->human = human; }
@@ -1471,7 +1528,7 @@ void md_player_listen(MdPlayer *p, int c)
 {
     const MdSong *S = p->s;
     int others;
-    if (c < 0 || c >= S->nglobal) { p->live = -1; return; }
+    if ((c = c == MD_SCRATCH ? S->scratch : cat_clip(S, c)) < 0) { p->live = -1; return; }
     if (!p->running) start_clock(p);
     if (p->sp_on) { p->sp_on = 0; p->sp_idx = -1; }   /* stopSong */
     p->live = -1;
@@ -1540,7 +1597,7 @@ void md_player_state(const MdPlayer *p, MdPlayerState *o)
     int i;
     memset(o, 0, sizeof *o);
     o->running = p->running; o->song_on = p->sp_on; o->step = abs_step(p);
-    o->item = p->sp_idx; o->items = p->nlist; o->listening = p->live;
+    o->item = p->sp_idx; o->items = p->nlist; o->listening = p->live >= 0 && p->live == p->s->scratch ? MD_SCRATCH : clip_cat(p->s, p->live);
     o->block = p->sp_on && p->sp_what == 0 && p->sp_idx >= 0 && p->sp_idx < p->nlist ? p->list[p->sp_idx].chip : -1;
     o->next_time = p->next_time;
     o->recording = !p->rec_on ? 0 : p->rec_done ? 3 : p->rec_started ? 2 : 1;
@@ -1548,6 +1605,7 @@ void md_player_state(const MdPlayer *p, MdPlayerState *o)
     o->rec_bars = p->rec_on ? p->rec_nbars : 0;
     o->rec_limit = p->rec_on ? p->rec_limit : 0;
     o->rec_from = p->rec_from;
+    o->listen_from = p->live_start;
     for (i = 0; i < NPAD; i++) {
         if (p->pads[i].playing) o->pads_playing |= 1u << i;
         if (p->pads[i].queued) o->pads_queued |= 1u << i;
@@ -1559,8 +1617,9 @@ void md_song_info(const MdSong *s, MdSongInfo *o)
 {
     int i;
     memset(o, 0, sizeof *o);
-    o->bpm = s->bpm; o->key = s->key; o->clips = s->nglobal;
+    o->bpm = s->bpm; o->key = s->key; o->clips = md_song_catches(s);
     o->cur = s->cur; o->rec_loops = s->rec_loops;
+    memcpy(o->scale, s->scale, sizeof o->scale);
     for (i = 0; i < NPAD; i++) if (s->pads[i].clip >= 0) o->pads++;
     for (i = 0; i < s->nsec; i++) { o->sections[i] = s->sec[i].name; o->section_bars[i] = s->sec[i].nbars; }
     memcpy(o->order, s->order, sizeof o->order);
@@ -1580,32 +1639,43 @@ int md_song_pad(const MdSong *s, int i, MdPadInfo *o)
     md_pad_fx_default(&o->fx);
     if (i < 0 || i >= NPAD) return 0;
     d = &s->pads[i];
-    o->catch_index = d->clip; o->lane = d->lane; o->turn = d->turn;
+    o->catch_index = clip_cat(s, d->clip); o->lane = d->lane; o->turn = d->turn;
     o->has_fx = d->has_fx;
     if (d->has_fx) o->fx = d->fx;
     return d->clip >= 0;
 }
 
-int md_song_catches(const MdSong *s) { return s->nglobal; }
+int md_song_catches(const MdSong *s) { return s->nglobal + s->nx; }
 
 int md_song_catch(const MdSong *s, int i, MdCatchInfo *o)
 {
     const Clip *c;
     int k;
     memset(o, 0, sizeof *o);
-    if (i < 0 || i >= s->nglobal) return 0;
-    c = &s->clips[i];
+    if ((k = cat_clip(s, i)) < 0) return 0;
+    c = &s->clips[k];
     o->id = c->id; o->name = c->name;
     o->bars = c->bars; o->key = c->key; o->stars = c->stars; o->loop_len = c->len;
     o->made = c->made;
     for (k = 0; k < NLANE; k++) if (c->has[k]) o->layers |= 1u << k;
     o->keep = c->keep;
+    /* its place on the shelf: the handheld's catches newest first, then the shelf as loaded; a pending one last */
+    if (i >= s->nglobal) {
+        int x = i - s->nglobal, y;
+        o->made_here = 1; o->pending = x == s->xpend;
+        if (o->pending) o->order = md_song_catches(s);
+        else for (y = x + 1; y < s->nx; y++) if (y != s->xpend) o->order++;
+    } else {
+        int y;
+        o->order = i;
+        for (y = 0; y < s->nx; y++) if (y != s->xpend) o->order++;
+    }
     return 1;
 }
 
 void md_song_set_stars(MdSong *s, int i, int stars)
 {
-    if (i < 0 || i >= s->nglobal) return;
+    if ((i = cat_clip(s, i)) < 0) return;
     if (stars < 0) stars = 0;
     if (stars > 5) stars = 5;
     if (s->clips[i].stars == stars) return;
@@ -1630,6 +1700,8 @@ void md_song_swap_pads(MdSong *s, int a, int b)
     x = s->pad_fx_set[a]; s->pad_fx_set[a] = s->pad_fx_set[b]; s->pad_fx_set[b] = x;
     x = s->pad_set[a]; s->pad_set[a] = s->pad_set[b]; s->pad_set[b] = x;
     x = s->pad_turn_set[a]; s->pad_turn_set[a] = s->pad_turn_set[b]; s->pad_turn_set[b] = x;
+    x = s->pad_fit_set[a]; s->pad_fit_set[a] = s->pad_fit_set[b]; s->pad_fit_set[b] = x;
+    { MdJson *o = s->pad_own[a]; s->pad_own[a] = s->pad_own[b]; s->pad_own[b] = o; }
     { const MdJson *j = s->j_pad_fx[a]; s->j_pad_fx[a] = s->j_pad_fx[b]; s->j_pad_fx[b] = j;
       j = s->j_pad_snd[a]; s->j_pad_snd[a] = s->j_pad_snd[b]; s->j_pad_snd[b] = j; }
     s->changes++;
@@ -1642,7 +1714,7 @@ int md_song_put_on_pad(MdSong *s, int c)
 {
     int i;
     PadDef *d;
-    if (c < 0 || c >= s->nglobal) return -1;
+    if ((c = cat_clip(s, c)) < 0) return -1;
     for (i = 0; i < NPAD && s->pads[i].clip >= 0; i++) {}
     if (i == NPAD) return -1;   /* "The pad grid is full: clear a pad first" */
     d = &s->pads[i];
@@ -1650,8 +1722,9 @@ int md_song_put_on_pad(MdSong *s, int c)
     d->clip = c; d->lane = -1; md_pad_fx_default(&d->fx);
     d->snd.kit = d->snd.pad = d->snd.bass = d->snd.mel = -1;
     d->turn = s->turn_new ? TURN_END : TURN_OFF;
-    s->pad_set[i] = 1; s->pad_fx_set[i] = 0;
+    s->pad_set[i] = 1; s->pad_fx_set[i] = 0; s->pad_fit_set[i] = 0;
     s->j_pad_fx[i] = s->j_pad_snd[i] = NULL;
+    md_json_free(s->pad_own[i]); s->pad_own[i] = NULL;
     s->clips[c].saved_set = 1;
     s->changes++;
     return i;
@@ -1664,8 +1737,9 @@ void md_song_empty_pad(MdSong *s, int i)
     if (i < 0 || i >= NPAD || s->pads[i].clip < 0) return;
     d = &s->pads[i];
     d->clip = -1; d->lane = -1; d->has_fx = 0; md_pad_fx_default(&d->fx); d->has_snd = 0;
-    s->pad_set[i] = 2; s->pad_fx_set[i] = 0;
+    s->pad_set[i] = 2; s->pad_fx_set[i] = 0; s->pad_fit_set[i] = 0;
     s->j_pad_fx[i] = s->j_pad_snd[i] = NULL;
+    md_json_free(s->pad_own[i]); s->pad_own[i] = NULL;
     s->changes++;
 }
 
@@ -1674,7 +1748,7 @@ void md_song_set_keep(MdSong *s, int c, int lane, int keep)
 {
     Clip *k;
     unsigned bit;
-    if (c < 0 || c >= s->nglobal || lane < 0 || lane >= NLANE) return;
+    if ((c = cat_clip(s, c)) < 0 || lane < 0 || lane >= NLANE) return;
     k = &s->clips[c]; bit = 1u << lane;
     if (!k->has[lane] || !(k->keep & bit) == !keep) return;
     if (keep) k->keep |= bit; else k->keep &= ~bit;
@@ -1768,6 +1842,7 @@ static float fx_field(const MdPadFx *f, int k)
 }
 
 static int put_copy(MdJson *o, const char *key, const MdJson *v);
+static int put_str(MdJson *o, const char *key, const char *v);
 /* p.turn as savePads writes it: 'end', 'every' or false */
 static int put_turn(MdJson *x, int turn)
 {
@@ -1785,7 +1860,7 @@ static MdJson *pad_json(const MdSong *s, int i)
     int ok;
     if (!x) return NULL;
     if (s->pad_set[i] == 1 && d->clip >= 0) {
-        const MdJson *id = md_json_get(s->j_clip[d->clip], "id");
+        const MdJson *id = md_json_get(clip_json(s, d->clip), "id");
         ok = id ? !put_copy(x, "clipId", id) : !!obj_put(x, "clipId", MDJ_NULL);
     } else ok = !!obj_put(x, "clipId", MDJ_NULL);
     ok = ok && obj_put(x, "lane", MDJ_NULL) && obj_put(x, "fx", MDJ_NULL) && obj_put(x, "snd", MDJ_NULL);
@@ -1822,6 +1897,15 @@ static MdJson *save_pads(const MdSong *s, MdJson *old)
             if (!x || !obj_put(x, "clipId", MDJ_NULL) || !obj_put(x, "lane", MDJ_NULL) || !obj_put(x, "fx", MDJ_NULL) ||
                 !obj_put(x, "snd", MDJ_NULL) || !obj_put(x, "turn", MDJ_FALSE)) { md_json_free(x); goto fail; }
         }
+        if (i < NPAD && s->pad_fit_set[i] && x->type == MDJ_OBJ) {   /* fitEnd, putOriginalBack: { clipId, lane, fx, snd } */
+            const PadDef *d = &s->pads[i];
+            const MdJson *id = md_json_get(clip_json(s, d->clip), "id");
+            int ok = id ? !put_copy(x, "clipId", id) : !!obj_put(x, "clipId", MDJ_NULL);
+            ok = ok && (d->lane >= 0 ? !put_str(x, "lane", md_layer_name((MdLayer)d->lane)) : !!obj_put(x, "lane", MDJ_NULL));
+            ok = ok && (s->j_pad_fx[i] ? !put_copy(x, "fx", s->j_pad_fx[i]) : !!obj_put(x, "fx", MDJ_NULL));
+            ok = ok && (s->j_pad_snd[i] ? !put_copy(x, "snd", s->j_pad_snd[i]) : !!obj_put(x, "snd", MDJ_NULL));
+            if (!ok) { md_json_free(x); goto fail; }
+        }
         *tail = x; tail = &x->next; arr->len++;
         if (i < NPAD && s->pad_fx_set[i] && x->type == MDJ_OBJ) {
             MdJson *fx = obj_item(x, "fx");
@@ -1845,41 +1929,69 @@ fail:
     return NULL;
 }
 
-/* the shelf (saveClips): stars changed on the handheld (starring a catch also keeps it: c.saved = true), catches
-   put on a pad (kept too), and layers kept or dropped (c.keep[k], true or false) */
+/* one catch's object as saveClips writes it now: stars changed on the handheld (starring a catch also keeps it:
+   c.saved = true), put on a pad (kept too), and layers kept or dropped (c.keep[k], true or false) */
+static int patch_clip(const Clip *k, MdJson *c)
+{
+    if (k->stars_set) {
+        const MdJson *o = md_json_get(c, "stars");
+        if (!(o && o->type == MDJ_NUM && o->num == k->stars)) {
+            char t[8];
+            snprintf(t, sizeof t, "%d", k->stars);
+            if (put_num(c, "stars", t) || !obj_put(c, "saved", MDJ_TRUE)) return -1;
+        }
+    }
+    if (k->saved_set) {
+        const MdJson *o = md_json_get(c, "saved");
+        if (!(o && o->type == MDJ_TRUE) && !obj_put(c, "saved", MDJ_TRUE)) return -1;
+    }
+    if (k->keep_set) {
+        const MdJson *layers = md_json_get(c, "layers"), *l;
+        MdJson *keep = obj_item(c, "keep");
+        if (!keep || keep->type != MDJ_OBJ) { if (!(keep = obj_put(c, "keep", MDJ_OBJ))) return -1; }
+        for (l = layers ? layers->child : NULL; l; l = l->next) {
+            int lane = lane_index(l->key), on;
+            const MdJson *o;
+            if (lane < 0 || l->type != MDJ_ARR) continue;
+            on = !!(k->keep & (1u << lane));
+            o = md_json_get(keep, l->key);
+            if (md_json_truthy(o) == on) continue;   /* unchanged: as it was */
+            if (!obj_put(keep, l->key, on ? MDJ_TRUE : MDJ_FALSE)) return -1;
+        }
+    }
+    return 0;
+}
+/* a copy of a catch's object as the web app has it now (with the handheld's changes) */
+static MdJson *clip_now(const MdSong *s, int c)
+{
+    const MdJson *j = clip_json(s, c);
+    MdJson *o = j ? md_json_copy(j, NULL) : NULL;
+    if (o && patch_clip(&s->clips[c], o)) { md_json_free(o); return NULL; }
+    return o;
+}
+
+/* the shelf (saveClips): each catch found by its id gets the handheld's changes, and the catches made on the
+   handheld that aren't on it yet go at the front, newest first (clips.unshift) */
 static int save_clips(const MdSong *s, MdJson *clips)
 {
     MdJson *c;
-    int i = 0;
-    for (c = clips && clips->type == MDJ_ARR ? clips->child : NULL; c && i < s->nglobal; c = c->next) {
+    int k;
+    if (!clips || clips->type != MDJ_ARR) return 0;
+    for (c = clips->child; c; c = c->next) {
+        char buf[32];
+        int ci;
         if (c->type != MDJ_OBJ) continue;
-        if (s->clips[i].stars_set) {
-            const MdJson *o = md_json_get(c, "stars");
-            if (!(o && o->type == MDJ_NUM && o->num == s->clips[i].stars)) {
-                char t[8];
-                snprintf(t, sizeof t, "%d", s->clips[i].stars);
-                if (put_num(c, "stars", t) || !obj_put(c, "saved", MDJ_TRUE)) return -1;
-            }
-        }
-        if (s->clips[i].saved_set) {
-            const MdJson *o = md_json_get(c, "saved");
-            if (!(o && o->type == MDJ_TRUE) && !obj_put(c, "saved", MDJ_TRUE)) return -1;
-        }
-        if (s->clips[i].keep_set) {
-            const MdJson *layers = md_json_get(c, "layers"), *l;
-            MdJson *keep = obj_item(c, "keep");
-            if (!keep || keep->type != MDJ_OBJ) { if (!(keep = obj_put(c, "keep", MDJ_OBJ))) return -1; }
-            for (l = layers ? layers->child : NULL; l; l = l->next) {
-                int lane = lane_index(l->key), on;
-                const MdJson *o;
-                if (lane < 0 || l->type != MDJ_ARR) continue;
-                on = !!(s->clips[i].keep & (1u << lane));
-                o = md_json_get(keep, l->key);
-                if (md_json_truthy(o) == on) continue;   /* unchanged: as it was */
-                if (!obj_put(keep, l->key, on ? MDJ_TRUE : MDJ_FALSE)) return -1;
-            }
-        }
-        i++;
+        if ((ci = catch_by_id(s, json_id(md_json_get(c, "id"), buf, sizeof buf))) >= 0 && patch_clip(&s->clips[ci], c)) return -1;
+    }
+    for (k = 0; k < s->nx; k++) {
+        const char *id = s->clips[s->xclip[k]].id;
+        MdJson *x;
+        int there = 0;
+        if (k == s->xpend) continue;
+        for (c = clips->child; c && !there; c = c->next) { char buf[32]; const char *t = json_id(md_json_get(c, "id"), buf, sizeof buf); there = t && !strcmp(t, id); }
+        if (there) continue;
+        if (!(x = clip_now(s, s->xclip[k]))) return -1;
+        x->next = clips->child; clips->child = x; clips->len++;
     }
     return 0;
 }
@@ -1911,8 +2023,11 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     root = md_json_parse_ex(orig, len, 1, err, errlen);
     data = obj_item(root, "data");
     if (!root || !data || data->type != MDJ_OBJ) { if (err && errlen && !err[0]) snprintf(err, errlen, "That isn't a Music Director backup"); goto done; }
-    for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i] || s->pad_set[i] || s->pad_turn_set[i]) pads_changed = 1;
-    for (i = 0; i < s->nglobal; i++) if (s->clips[i].stars_set || s->clips[i].saved_set || s->clips[i].keep_set) stars_changed = 1;
+    for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i] || s->pad_set[i] || s->pad_turn_set[i] || s->pad_fit_set[i]) pads_changed = 1;
+    for (i = 0; i < md_song_catches(s); i++) {
+        const Clip *k = &s->clips[cat_clip(s, i)];
+        if (k->stars_set || k->saved_set || k->keep_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
+    }
     if (pads_changed) {
         MdJson *old = NULL, *arr;
         const char *t = md_json_str(obj_item(data, "music-director-pads"));
@@ -1924,7 +2039,9 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     }
     if (stars_changed) {
         const MdJson *t = obj_item(data, "music-director-clips");
-        if (md_json_str(t) && (clips = md_json_parse_ex(t->str, t->len, 1, NULL, 0)) != NULL) {
+        if (md_json_str(t)) clips = md_json_parse_ex(t->str, t->len, 1, NULL, 0);
+        else if (!t) clips = md_json_new(MDJ_ARR, NULL);   /* no shelf yet: the catches made here start one */
+        if (clips && clips->type == MDJ_ARR) {
             if (save_clips(s, clips) || set_data(data, "music-director-clips", clips)) goto nomem;
         }
     }
@@ -1950,8 +2067,8 @@ done:
 void md_song_saved(MdSong *s)
 {
     int i;
-    for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; }
-    for (i = 0; i < s->nglobal; i++) s->clips[i].stars_set = s->clips[i].saved_set = s->clips[i].keep_set = 0;
+    for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
+    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip(s, i)]; k->stars_set = k->saved_set = k->keep_set = 0; }
     s->changes = 0; s->song_changed = 0;
 }
 
@@ -2104,7 +2221,7 @@ static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const Rec
         if (!first) first = bar;
         for (i = 0; i < bar_n[b]; i++, xi++) {
             const RecEntry *x = &rx[xi];
-            const MdJson *id = md_json_get(s->j_clip[x->clip], "id");
+            const MdJson *id = md_json_get(clip_json(s, x->clip), "id");
             MdJson *e = arr_add(bar, MDJ_OBJ), *f;
             if (!e || put_int(e, "pad", x->pad)) return -1;
             if (x->has_fx) { if (!(f = fx_json(x, "fx"))) return -1; md_json_append(e, f); }
@@ -2124,7 +2241,7 @@ static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const Rec
         for (b = 0; b < nbars; b++) total += bar_n[b];
         for (c0 = 0; c0 < total; c0++) {
             int clip = rx[c0].clip, nl = 0, y, seen = 0;
-            const MdJson *cj = s->j_clip[clip];
+            const MdJson *cj = clip_json(s, clip);
             char id[40];
             MdJson *copy, *bb, *e;
             for (y = 0; y < ndone; y++) if (done[y] == clip) seen = 1;
@@ -2886,7 +3003,7 @@ int md_song_cells_swap(MdSong *s, char name, const MdCell *c, int n, int pad)
     for (k = 0; k < nl; k++) { strncpy(lanes[k], one[k], 15); lanes[k][15] = 0; }
     if (!md_json_is(clips = obj_item(sec, "clips"), MDJ_OBJ) && !(clips = obj_put(sec, "clips", MDJ_OBJ))) return -1;
     snap_id(s, clips, id);
-    if (!(copy = snap_clip(s->j_clip[d->clip], id, (const char (*)[16])lanes, nl))) return -1;
+    if (!(copy = snap_clip(clip_json(s, d->clip), id, (const char (*)[16])lanes, nl))) return -1;
     if (load_clip(copy, &nc)) { clip_free(&nc); md_json_free(copy); return -1; }
     if (s->nclips >= s->nclips_cap) {
         int cap = s->nclips_cap ? s->nclips_cap * 2 : 16;
@@ -2905,7 +3022,7 @@ int md_song_cells_swap(MdSong *s, char name, const MdCell *c, int n, int pad)
         Bar *bar;
         Entry *e;
         MdJson *jb, *jx, *o, *f, **at;
-        const MdJson *src = md_json_get(s->j_clip[d->clip], "id");
+        const MdJson *src = md_json_get(clip_json(s, d->clip), "id");
         int x, turn, off;
         if (!pick_ok(S, &c[i], nr) || rows[c[i].row].dm) continue;
         bar = &S->bars[c[i].bar];
@@ -2961,3 +3078,807 @@ int md_song_cells_turn(MdSong *s, char name, const MdCell *c, int n)
     return !all;
 }
 
+
+/* ================================================================ catches made on the handheld */
+
+/* room for one more catch in clips (a pending fitting reuses its place) */
+static int clips_room(MdSong *s)
+{
+    if (s->nclips < s->nclips_cap) return 0;
+    {
+        int cap = s->nclips_cap ? s->nclips_cap * 2 : 16;
+        Clip *g = (Clip *)realloc(s->clips, sizeof(Clip) * (size_t)cap);
+        if (!g) return -1;
+        memset(g + s->nclips_cap, 0, sizeof(Clip) * (size_t)(cap - s->nclips_cap));
+        s->clips = g; s->nclips_cap = cap;
+    }
+    return 0;
+}
+/* a new catch made on the handheld: j (taken over) and its loaded form go on the end; returns its clip, or -1 */
+static int x_add(MdSong *s, MdJson *j, Clip *c)
+{
+    if (clips_room(s)) return -1;
+    if (s->nx >= s->xcap) {
+        int cap = s->xcap ? s->xcap * 2 : 8;
+        int *a = (int *)realloc(s->xclip, sizeof(int) * (size_t)cap);
+        MdJson **b;
+        if (!a) return -1;
+        s->xclip = a;
+        if (!(b = (MdJson **)realloc(s->xjson, sizeof(MdJson *) * (size_t)cap))) return -1;
+        s->xjson = b; s->xcap = cap;
+    }
+    s->clips[s->nclips] = *c;
+    s->xclip[s->nx] = s->nclips; s->xjson[s->nx] = j; s->nx++;
+    return s->nclips++;
+}
+/* an id no catch has: prefix + Date.now() + a number below 1000 (the web app's 'fit' + Date.now() + random) */
+static void new_id(MdSong *s, const char *prefix, char out[48])
+{
+    static unsigned n;
+    do {
+        unsigned r = (unsigned)(((unsigned long long)(s->changes + 7) * 2654435761u + (n++) * 40503u + (unsigned)clock()) % 1000u);
+        snprintf(out, 48, "%s%.0f%u", prefix, floor(s->now_ms), r);
+    } while (catch_by_id(s, out) >= 0 || (s->xpend >= 0 && !strcmp(s->clips[s->xclip[s->xpend]].id, out)));
+}
+static int put_dbl(MdJson *o, const char *key, double v)   /* o[key] = v (left as it was if it is that already) */
+{
+    const MdJson *was = md_json_get(o, key);
+    char t[32];
+    if (was && was->type == MDJ_NUM && was->num == v) return 0;
+    md_json_num_text(v, t);
+    return put_num(o, key, t);
+}
+static int set_dbl(MdJson *n, double v)   /* an item of an array */
+{
+    char t[32];
+    size_t k;
+    if (n->type == MDJ_NUM && n->num == v) return 0;
+    md_json_num_text(v, t); k = strlen(t);
+    free(n->str);
+    if (!(n->str = (char *)malloc(k + 1))) return -1;
+    memcpy(n->str, t, k + 1); n->len = k; n->num = v; n->type = MDJ_NUM;
+    return 0;
+}
+
+/* ================================================================ making a pad fit another pad (js/21-fit.js) */
+
+struct FitState {
+    int pad, ref, src;         /* FIT.i, FIT.ref, and the original catch (pv.clipId) */
+    MdFitOpt opt;
+    int hearing;               /* FIT.hearing: 1 'fitted', 0 'original' */
+    PadDef orig;               /* the pad as it was (P.fitPreview) */
+    MdJson *orig_own; const MdJson *orig_fx, *orig_snd; int orig_fx_set, orig_fit_set;
+    MdJson *pv;                /* { fx: pv.fx, snd: pv.snd } as the web app has them */
+    MdJson *heard;             /* fitSound's { fx, snd }, while the pad plays the fitted version */
+    int moved, notes, npicks, picks[64];
+};
+
+static const char *const DRUMK[] = { "crash", "hat", "snare", "tom", "kick" };
+static int j_drum(const MdJson *e) { return find_name(DRUMK, 5, md_json_str(md_json_get(e, "kind"))) >= 0; }   /* isDrum */
+static int j_has(const MdJson *e, const char *k) { const MdJson *v = md_json_get(e, k); return v && v->type != MDJ_NULL; }   /* e[k] != null */
+static double j_num(const MdJson *e, const char *k) { return md_json_num(md_json_get(e, k), 0); }
+static int j_kind(const MdJson *e, const char *k) { const char *x = md_json_str(md_json_get(e, "kind")); return x && !strcmp(x, k); }
+
+static const int MODE_PCS[6][7] = { { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 }, { 0, 1, 3, 5, 7, 8, 10 },
+                                    { 0, 2, 3, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 11 } };
+static const char *const MODE_KEYS[6] = { "aeolian", "harmonic", "phrygian", "dorian", "mixolydian", "ionian" };
+static const char *const MODE_SAY[6] = { "minor", "harmonic minor", "phrygian", "dorian", "mixolydian", "major" };
+static const char *const NOTE_NAMES[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+static int mode_of(const char *sc) { int m = find_name(MODE_KEYS, 6, sc); return m < 0 ? 0 : m; }   /* MODES[x] || MODES.aeolian */
+
+static double pc_of(double m, double key) { return fmod(fmod(m - key, 12) + 12, 12); }
+typedef struct { double tones[3]; int nt; double root, fifth; int minor; } Chord;
+/* chordInfo(labelToChord(label)): 0 if it isn't a chord */
+static int chord_info(const char *label, double key, Chord *c)
+{
+    int root = -1, k;
+    if (!label || label[0] < 'A' || label[0] > 'G') return 0;
+    for (k = 0; k < 12; k++) {
+        size_t n = strlen(NOTE_NAMES[k]);
+        if (!strncmp(label, NOTE_NAMES[k], n) && (n == 2 || label[1] != '#')) { root = k; break; }
+    }
+    if (root < 0) return 0;
+    c->minor = label[1 + (label[1] == '#')] == 'm';
+    c->root = pc_of(root, key);
+    c->tones[0] = c->root; c->tones[1] = fmod(c->root + (c->minor ? 3 : 4), 12); c->tones[2] = fmod(c->root + 7, 12); c->nt = 3;
+    c->fifth = c->tones[2];
+    return 1;
+}
+static int has_pc(const double *pcs, int n, double pc) { int i; for (i = 0; i < n; i++) if (pcs[i] == pc) return 1; return 0; }
+/* nearestIn: the nearest note whose pitch class is in pcs, trying down a semitone before up */
+static double nearest_in(double m, const double *pcs, int n, double key)
+{
+    static const int d[13] = { 0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6 };
+    int i;
+    for (i = 0; i < 13; i++) if (has_pc(pcs, n, pc_of(m + d[i], key))) return m + d[i];
+    return m;
+}
+static int is_strong(const MdJson *e, int strict)
+{
+    const char *k = md_json_str(md_json_get(e, "kind"));
+    double d = j_num(e, "d");
+    if (strict || (k && (!strcmp(k, "pad") || !strcmp(k, "arp") || !strcmp(k, "pluck")))) return 1;
+    if (fmod(j_num(e, "rel"), 4) == 0) return 1;
+    if (!md_json_truthy(md_json_get(e, "d"))) d = 1;
+    return d >= 4;
+}
+static const char *chord_label(const MdJson *chords, int i)   /* c.chords[i] || c.chords[0] */
+{
+    const char *x = md_json_str(md_json_at(chords, (size_t)i));
+    if (i >= 0 && x && x[0]) return x;
+    return md_json_str(md_json_at(chords, 0));
+}
+static const MdJson *chord_node(const MdJson *chords, int i)
+{
+    const MdJson *x = i >= 0 ? md_json_at(chords, (size_t)i) : NULL;
+    return md_json_truthy(x) ? x : md_json_at(chords, 0);
+}
+/* refChordAt: the other pad's chord at a step of the fitted loop */
+static int ref_chord_at(const MdJson *ref, const Clip *R, double step, Chord *c)
+{
+    double s = R->st0 + fmod(fmod(step, R->len) + R->len, R->len);
+    return chord_info(chord_label(md_json_get(ref, "chords"), (int)floor(s / 16)), j_num(ref, "key"), c);
+}
+/* padLanes / padSoundCats: the layers a pad plays (lane, or -1 for the kept ones), as names */
+static int pad_lanes(const MdJson *c, int lane, const char *out[NLANE])
+{
+    const MdJson *layers = md_json_get(c, "layers"), *keep = md_json_get(c, "keep"), *l;
+    int n = 0;
+    if (lane >= 0) { out[0] = md_layer_name((MdLayer)lane); return 1; }
+    for (l = layers ? layers->child : NULL; l && n < NLANE; l = l->next)
+        if (l->key && md_json_truthy(md_json_get(keep, l->key)) && l->len) out[n++] = l->key;
+    return n;
+}
+/* eventCat */
+static const char *event_cat(const MdJson *e)
+{
+    const char *ln = md_json_str(md_json_get(e, "lane")), *k = md_json_str(md_json_get(e, "kind"));
+    if (ln && !strcmp(ln, "drums")) return "drums";
+    if (!k) return NULL;
+    if (!strcmp(k, "pad")) return "pad";
+    if (!strcmp(k, "bass")) return "bass";
+    if (!strcmp(k, "mel") || !strcmp(k, "arp") || !strcmp(k, "pluck") || !strcmp(k, "strum")) return "mel";
+    return NULL;
+}
+static int sound_cats(const MdJson *c, int lane, const char *out[4])
+{
+    const char *ls[NLANE];
+    int nl = pad_lanes(c, lane, ls), n = 0, i, j, k;
+    for (i = 0; i < nl; i++) {
+        const MdJson *l = md_json_get(md_json_get(c, "layers"), ls[i]), *e;
+        for (e = l ? l->child : NULL, j = 0; e && j < 40; e = e->next, j++) {
+            const char *cat = event_cat(e);
+            if (!cat) continue;
+            for (k = 0; k < n && strcmp(out[k], cat); k++) {}
+            if (k == n && n < 4) out[n++] = cat;
+        }
+    }
+    return n;
+}
+/* refInst: the other pad's sound for a category (its own choice, else what it was caught with) */
+static const char *ref_inst(const MdJson *rsnd, const MdJson *ref, int rlane, const char *cat)
+{
+    const char *ls[NLANE], *v = md_json_str(md_json_get(rsnd, cat));
+    int nl, i;
+    if (v && v[0]) return v;
+    nl = pad_lanes(ref, rlane, ls);
+    for (i = 0; i < nl; i++) {
+        const MdJson *l = md_json_get(md_json_get(ref, "layers"), ls[i]), *e;
+        for (e = l ? l->child : NULL; e; e = e->next) {
+            const char *c = event_cat(e);
+            if (!c || strcmp(c, cat)) continue;
+            v = md_json_str(md_json_get(e, !strcmp(cat, "drums") ? "kit" : !strcmp(cat, "bass") ? "style" : "inst"));
+            if (v && v[0]) return v;
+        }
+    }
+    return NULL;
+}
+
+/* fitScore: how well a bit of melody sits on the other pad's chords */
+static double fit_score(const MdJson *const *evs, int n, double src_key, const MdJson *ref, const Clip *R, int shift_from, int at0, int *count)
+{
+    const int *sc = MODE_PCS[mode_of(md_json_str(md_json_get(ref, "scale")))];
+    double pcs[7], score = 0;
+    int i, k;
+    for (k = 0; k < 7; k++) pcs[k] = sc[k];
+    *count = 0;
+    for (i = 0; i < n; i++) {
+        const MdJson *e = evs[i];
+        Chord ch;
+        double pc;
+        if (j_drum(e) || !j_has(e, "m")) continue;
+        (*count)++;
+        if (!ref_chord_at(ref, R, at0 + (j_num(e, "rel") - shift_from), &ch)) continue;
+        pc = pc_of(j_num(e, "m"), src_key);
+        if (is_strong(e, 0)) score += has_pc(ch.tones, 3, pc) ? 2 : has_pc(pcs, 7, pc) ? -0.5 : -2;
+        else score += has_pc(pcs, 7, pc) ? 0.3 : -1;
+    }
+    return score;
+}
+
+typedef struct { int from, to, len; } FitPart;
+typedef struct { MdJson *e; double rel; int i; } FitEv;
+static int cmp_fitev(const void *a, const void *b)
+{
+    const FitEv *x = (const FitEv *)a, *y = (const FitEv *)b;
+    return x->rel < y->rel ? -1 : x->rel > y->rel ? 1 : x->i - y->i;
+}
+
+/* buildFit: the fitted catch (a new object), from the original's and the other pad's objects as they are now */
+static MdJson *fit_build(const MdJson *src, const Clip *S, int lane, const MdJson *ref, const Clip *R, const MdFitOpt *o, double made, struct FitState *F)
+{
+    const char *lanes[NLANE];
+    int nl = pad_lanes(src, lane, lanes), N = S->len, L = R->len, newLen = N, np = 0, i, k, notes_on, nev = 0, cap = 0;
+    FitPart *parts = (FitPart *)calloc((size_t)(L > N ? L : N) + 1, sizeof(FitPart));
+    const MdJson *slayers = md_json_get(src, "layers");
+    double key, shift_key, pcs[7];
+    const int *sc;
+    MdJson *c = NULL, *layers, *keep, *chords;
+    FitEv *ev = NULL;
+    if (!parts) return NULL;
+    F->moved = F->notes = F->npicks = 0;
+    if (o->len == MD_FIT_LEAVE || N == L) { parts[np].from = S->st0; parts[np].to = 0; parts[np++].len = N; newLen = N; }
+    else if (o->len == MD_FIT_REPEAT) { int t; newLen = L; for (t = 0; t < L; t += N) { parts[np].from = S->st0; parts[np].to = t; parts[np++].len = N < L - t ? N : L - t; } }
+    else if (o->len == MD_FIT_WIN) { parts[np].from = S->st0 + o->win * L; parts[np].to = 0; parts[np++].len = L; newLen = L; }
+    else {   /* fold: bar by bar (or beat by beat), the part of the long pad that sits best on the other pad's chords */
+        int U = L % 16 == 0 ? 16 : 4, kk = N / L > 1 ? N / L : 1, j, prev = -1, nall = 0, w;
+        const MdJson **all, **win, *e;
+        for (i = 0; i < nl; i++) { const MdJson *l = md_json_get(slayers, lanes[i]); nall += l ? (int)l->len : 0; }
+        all = (const MdJson **)calloc((size_t)nall + 1, sizeof *all); win = (const MdJson **)calloc((size_t)nall + 1, sizeof *win);
+        if (!all || !win) { free(all); free(win); free(parts); return NULL; }
+        nall = 0;
+        for (i = 0; i < nl; i++) { const MdJson *l = md_json_get(slayers, lanes[i]); for (e = l ? l->child : NULL; e; e = e->next) all[nall++] = e; }
+        newLen = L;
+        for (j = 0; j * U < L; j++) {
+            int best = 0;
+            double best_sc = -1e9;
+            for (w = 0; w < kk; w++) {
+                int from = S->st0 + w * L + j * U, nw = 0, cnt;
+                double sco;
+                for (i = 0; i < nall; i++) { double r = j_num(all[i], "rel"); if (r >= from && r < from + U) win[nw++] = all[i]; }
+                sco = fit_score(win, nw, j_num(src, "key"), ref, R, from, j * U, &cnt);
+                sco = sco + (cnt ? 0 : -1.5) + (w == prev ? 1.5 : 0);
+                if (sco > best_sc) { best_sc = sco; best = w; }
+            }
+            prev = best;
+            if (F->npicks < 64) F->picks[F->npicks++] = best;
+            parts[np].from = S->st0 + best * L + j * U; parts[np].to = j * U; parts[np++].len = U;
+        }
+        free(all); free(win);
+    }
+    /* fitting the notes moves the catch into the other pad's key and scale */
+    notes_on = o->notes != MD_FIT_NOTES_LEAVE;
+    key = notes_on ? j_num(ref, "key") : j_num(src, "key");
+    shift_key = key - j_num(src, "key");
+    sc = MODE_PCS[mode_of(md_json_str(md_json_get(notes_on ? ref : src, "scale")))];
+    for (k = 0; k < 7; k++) pcs[k] = sc[k];
+    if (!(c = md_json_copy(src, NULL))) goto fail;
+    if (!(layers = md_json_new(MDJ_OBJ, "layers"))) goto fail;
+    obj_set_node(c, layers);
+    for (i = 0; i < nl; i++) {
+        const MdJson *l = md_json_get(slayers, lanes[i]), *e0;
+        MdJson *out;
+        int p;
+        nev = 0;
+        for (p = 0; p < np; p++) for (e0 = l ? l->child : NULL; e0; e0 = e0->next) {
+            double rel0 = j_num(e0, "rel"), m, before;
+            MdJson *e;
+            if (rel0 < parts[p].from || rel0 >= parts[p].from + parts[p].len) continue;
+            if (!(e = md_json_copy(e0, NULL))) goto fail;
+            if (nev >= cap) {
+                FitEv *g = (FitEv *)realloc(ev, sizeof(FitEv) * (size_t)(cap = cap ? cap * 2 : 64));
+                if (!g) { md_json_free(e); goto fail; }
+                ev = g;
+            }
+            ev[nev].e = e; ev[nev].i = nev; ev[nev].rel = parts[p].to + (rel0 - parts[p].from); nev++;
+            if (put_dbl(e, "rel", ev[nev - 1].rel)) goto fail;
+            if (j_has(e, "d")) { double d = j_num(e, "d"), lim = newLen - ev[nev - 1].rel; if (put_dbl(e, "d", fmax(1, fmin(d, lim)))) goto fail; }
+            if (j_drum(e) || !j_has(e, "m")) continue;
+            m = j_num(e, "m") + shift_key;
+            if (notes_on) {
+                Chord ch;
+                double pc = pc_of(m, key);
+                int strict = o->notes == MD_FIT_STRICT;
+                F->notes++;
+                before = m;
+                if (ref_chord_at(ref, R, ev[nev - 1].rel, &ch)) {
+                    int strong = is_strong(e, strict), in_scale = has_pc(pcs, 7, pc), on_chord = has_pc(ch.tones, 3, pc), clash = 0, t;
+                    if (!on_chord) for (t = 0; t < 3; t++) if (fmin(fmod(pc - ch.tones[t] + 12, 12), fmod(ch.tones[t] - pc + 12, 12)) == 1) clash = 1;
+                    if (j_kind(e, "pc") || j_kind(e, "strum")) {
+                        MdJson *ivs = obj_item(e, "ivs"), *iv;
+                        if (strict || !on_chord || clash) m = nearest_in(m, &ch.root, 1, key);
+                        if (md_json_truthy(ivs) && ivs->type == MDJ_ARR) for (iv = ivs->child; iv; iv = iv->next) {
+                            double x = md_json_num(iv, 0), r = fmod(x, 12);
+                            if (iv->type == MDJ_NUM && (r == 3 || r == 4) && set_dbl(iv, x - r + (ch.minor ? 3 : 4))) goto fail;
+                        }
+                    } else if (j_kind(e, "bass")) {
+                        double rf[2]; rf[0] = ch.root; rf[1] = ch.fifth;
+                        if (strong && (strict || !on_chord || clash)) m = nearest_in(m, rf, 2, key);
+                        else if (!in_scale) m = nearest_in(m, pcs, 7, key);
+                    } else if (strong && (strict || clash || !in_scale)) m = nearest_in(m, ch.tones, 3, key);
+                    else if (!in_scale) m = nearest_in(m, pcs, 7, key);
+                } else if (!has_pc(pcs, 7, pc)) m = nearest_in(m, pcs, 7, key);
+                if (m != before) F->moved++;
+            }
+            if (o->oct) m += 12 * o->oct;
+            if (put_dbl(e, "m", m)) goto fail;
+        }
+        qsort(ev, (size_t)nev, sizeof(FitEv), cmp_fitev);   /* out.sort by rel (stable) */
+        if (!nev) continue;
+        if (!(out = md_json_new(MDJ_ARR, lanes[i]))) goto fail;
+        for (k = 0; k < nev; k++) { md_json_append(out, ev[k].e); ev[k].e = NULL; }
+        md_json_append(layers, out);
+        nev = 0;
+    }
+    /* smooth the loop's join: if the last melody note leaps far from the first, try it an octave closer */
+    {
+        MdJson *l, *e;
+        for (l = obj_item(c, "layers")->child; l; l = l->next) {
+            MdJson *a = NULL, *z = NULL;
+            int n = 0;
+            for (e = l->child; e; e = e->next) if (!j_drum(e) && j_has(e, "m") && !j_kind(e, "pad")) { if (!a) a = e; z = e; n++; }
+            if (n < 3) continue;
+            {
+                double am = j_num(a, "m"), zm = j_num(z, "m"), alt;
+                if (fabs(zm - am) > 9) { alt = zm + (zm > am ? -12 : 12); if (fabs(alt - am) < fabs(zm - am) && put_dbl(z, "m", alt)) goto fail; }
+            }
+        }
+    }
+    /* keep, bars, chords, key, scale, loop, saved, made, fitFrom, fitTo (Object.assign onto a copy of the original) */
+    if (!(keep = obj_put(c, "keep", MDJ_OBJ))) goto fail;
+    for (layers = obj_item(c, "layers"), layers = layers->child; layers; layers = layers->next) if (!obj_put(keep, layers->key, MDJ_TRUE)) goto fail;
+    {
+        int bars = (newLen + 15) / 16, b;
+        const MdJson *rch = md_json_get(ref, "chords"), *sch = md_json_get(src, "chords");
+        if (bars < 1) bars = 1;
+        if (put_int(c, "bars", bars) || !(chords = obj_put(c, "chords", MDJ_ARR))) goto fail;
+        for (b = 0; b < bars; b++) {
+            const MdJson *x;
+            MdJson *y;
+            if (notes_on) x = chord_node(rch, (R->st0 + (b * 16) % R->len) / 16);
+            else {
+                int p = 0;
+                for (k = 0; k < np; k++) if (b * 16 >= parts[k].to && b * 16 < parts[k].to + parts[k].len) { p = k; break; }
+                x = chord_node(sch, (int)floor((parts[p].from + (b * 16 - parts[p].to)) / 16.0));
+            }
+            if (!(y = x ? md_json_copy(x, NULL) : md_json_new(MDJ_NULL, NULL))) goto fail;
+            md_json_append(chords, y);
+        }
+    }
+    {
+        const MdJson *kx = md_json_get(notes_on ? ref : src, "key"), *sx = md_json_get(notes_on ? ref : src, "scale");
+        if (kx ? put_copy(c, "key", kx) : (obj_del(c, "key"), 0)) goto fail;
+        if (sx ? put_copy(c, "scale", sx) : (obj_del(c, "scale"), 0)) goto fail;
+    }
+    if (put_int(c, "loopStart", 0) || put_int(c, "loopLen", newLen) || !obj_put(c, "saved", MDJ_FALSE) || put_dbl(c, "made", made)) goto fail;
+    if (put_copy(c, "fitFrom", md_json_get(src, "id")) || put_copy(c, "fitTo", md_json_get(ref, "id"))) goto fail;
+    free(parts); free(ev);
+    return c;
+fail:
+    for (k = 0; k < nev; k++) md_json_free(ev[k].e);
+    free(parts); free(ev); md_json_free(c);
+    return NULL;
+}
+
+/* Object.assign({}, p.fx) as the web app has it now, named key; NULL if the pad has none (or out of memory) */
+static MdJson *pad_fx_obj(const MdSong *s, int i, const char *key)
+{
+    RecEntry rx;
+    const PadDef *d = &s->pads[i];
+    if (!d->has_fx) return NULL;
+    memset(&rx, 0, sizeof rx);
+    rx.has_fx = 1; rx.fx = d->fx; rx.fx_json = s->j_pad_fx[i];
+    return fx_json(&rx, key);
+}
+/* { fx: p.fx || null, snd: p.snd || null } for pad i */
+static MdJson *pad_sound_obj(const MdSong *s, int i)
+{
+    MdJson *o = md_json_new(MDJ_OBJ, NULL), *f;
+    if (!o) return NULL;
+    if (s->pads[i].has_fx) { if (!(f = pad_fx_obj(s, i, "fx"))) goto fail; md_json_append(o, f); }
+    else if (!obj_put(o, "fx", MDJ_NULL)) goto fail;
+    if (s->pads[i].has_snd && s->j_pad_snd[i] ? put_copy(o, "snd", s->j_pad_snd[i]) : !obj_put(o, "snd", MDJ_NULL)) goto fail;
+    return o;
+fail:
+    md_json_free(o);
+    return NULL;
+}
+/* the pad takes its fx and snd from own ({fx, snd}); own stays the caller's */
+static void pad_use(MdSong *s, int i, const MdJson *own)
+{
+    PadDef *d = &s->pads[i];
+    const MdJson *fx = md_json_get(own, "fx"), *snd = md_json_get(own, "snd");
+    d->has_fx = md_json_is(fx, MDJ_OBJ);
+    if (d->has_fx) load_fx(fx, &d->fx); else md_pad_fx_default(&d->fx);
+    d->has_snd = md_json_is(snd, MDJ_OBJ);
+    if (d->has_snd) load_snd(snd, &d->snd); else d->snd.kit = d->snd.pad = d->snd.bass = d->snd.mel = -1;
+    s->j_pad_fx[i] = d->has_fx ? fx : NULL;
+    s->j_pad_snd[i] = d->has_snd ? snd : NULL;
+}
+/* the pad's settings become own's for good (savePads writes them) */
+static void pad_own_set(MdSong *s, int i, MdJson *own)
+{
+    pad_use(s, i, own);
+    md_json_free(s->pad_own[i]);
+    s->pad_own[i] = own;
+    s->pad_fit_set[i] = 1; s->pad_fx_set[i] = 0;
+}
+static MdJson *default_fx(const char *key)   /* padFxDefault() */
+{
+    static const char *const v[10] = { "1", "0", "0", "0", "1", "0", "0", "0", "0", "0" };
+    MdJson *o = md_json_new(MDJ_OBJ, key);
+    int k;
+    for (k = 0; o && k < 10; k++) if (put_num(o, fx_keys[k], v[k])) { md_json_free(o); return NULL; }
+    return o;
+}
+static int assign_items(MdJson *to, const MdJson *from)   /* Object.assign(to, from) */
+{
+    const MdJson *c;
+    for (c = md_json_is(from, MDJ_OBJ) ? from->child : NULL; c; c = c->next) if (c->key && put_copy(to, c->key, c)) return -1;
+    return 0;
+}
+
+/* fitSound: the fitted pad's { fx, snd } */
+static MdJson *fit_sound(const MdSong *s, const struct FitState *F)
+{
+    const MdJson *pfx = md_json_get(F->pv, "fx"), *psnd = md_json_get(F->pv, "snd");
+    MdJson *own = md_json_new(MDJ_OBJ, NULL), *fx = NULL, *snd = NULL, *rf = NULL, *src = NULL, *ref = NULL;
+    const PadDef *rp = &s->pads[F->ref];
+    if (!own) return NULL;
+    if (F->opt.tone) {
+        static const char *const tk[5] = { "low", "mid", "high", "tone", "res" };
+        const char *ln = F->orig.lane >= 0 ? md_layer_name((MdLayer)F->orig.lane) : NULL;
+        double cap = ln && (!strcmp(ln, "bass") || !strcmp(ln, "drums")) ? 0.12 : 0.4;
+        MdJson *rfx = pad_fx_obj(s, F->ref, NULL);
+        int k;
+        fx = default_fx("fx"); rf = default_fx(NULL);
+        if (!fx || !rf || assign_items(fx, pfx) || assign_items(rf, rfx)) { md_json_free(rfx); goto fail; }
+        md_json_free(rfx);
+        for (k = 0; k < 5; k++) if (put_copy(fx, tk[k], md_json_get(rf, tk[k]))) goto fail;
+        /* fitSpace: reverb and echo meet the other pad's halfway, capped (bass and drums stay nearly dry) */
+        if (put_dbl(fx, "reverb", fmin(cap, (md_json_num(md_json_get(fx, "reverb"), 0) + md_json_num(md_json_get(rf, "reverb"), 0)) / 2)) ||
+            put_dbl(fx, "delay", fmin(cap, (md_json_num(md_json_get(fx, "delay"), 0) + md_json_num(md_json_get(rf, "delay"), 0)) / 2))) goto fail;
+    } else if (md_json_is(pfx, MDJ_OBJ) ? !(fx = md_json_copy(pfx, "fx")) : !(fx = md_json_new(MDJ_NULL, "fx"))) goto fail;
+    md_json_append(own, fx); fx = NULL;
+    if (md_json_is(psnd, MDJ_OBJ) && !(snd = md_json_copy(psnd, "snd"))) goto fail;
+    if (F->opt.inst) {   /* sharedCats: the sounds both pads have; the other pad's instrument for each */
+        const char *a[4], *b[4];
+        int na, nb, i, j;
+        if (!(src = clip_now(s, F->src)) || !(ref = clip_now(s, rp->clip))) goto fail;
+        na = sound_cats(src, F->orig.lane, a); nb = sound_cats(ref, rp->lane, b);
+        for (i = 0; i < na; i++) {
+            const char *v;
+            for (j = 0; j < nb && strcmp(a[i], b[j]); j++) {}
+            if (j == nb || !(v = ref_inst(s->j_pad_snd[F->ref], ref, rp->lane, a[i]))) continue;
+            if (!snd && !(snd = md_json_new(MDJ_OBJ, "snd"))) goto fail;
+            if (put_str(snd, a[i], v)) goto fail;
+        }
+    }
+    if (!snd && !(snd = md_json_new(MDJ_NULL, "snd"))) goto fail;
+    md_json_append(own, snd);
+    md_json_free(rf); md_json_free(src); md_json_free(ref);
+    return own;
+fail:
+    md_json_free(own); md_json_free(fx); md_json_free(snd); md_json_free(rf); md_json_free(src); md_json_free(ref);
+    return NULL;
+}
+
+/* the pad back as it was (the fitting's preview ends) */
+static void fit_restore(MdSong *s, struct FitState *F)
+{
+    int i = F->pad;
+    s->pads[i] = F->orig;
+    s->j_pad_fx[i] = F->orig_fx; s->j_pad_snd[i] = F->orig_snd;
+    s->pad_own[i] = F->orig_own; F->orig_own = NULL;
+    s->pad_fx_set[i] = F->orig_fx_set; s->pad_fit_set[i] = F->orig_fit_set;
+}
+static void fit_drop(MdSong *s)   /* the pending catch goes (fitEnd without keeping) */
+{
+    if (s->xpend >= 0) {
+        int ci = s->xclip[s->xpend];
+        clip_free(&s->clips[ci]); memset(&s->clips[ci], 0, sizeof(Clip));
+        md_json_free(s->xjson[s->xpend]);
+        s->nx--; s->xpend = -1;   /* it is always the last one made */
+        if (ci == s->nclips - 1) s->nclips--;
+    }
+}
+static void fit_state_free(struct FitState *F)
+{
+    if (!F) return;
+    md_json_free(F->pv); md_json_free(F->heard); md_json_free(F->orig_own);
+    free(F);
+}
+static void fit_free(MdSong *s)
+{
+    if (!s->fit) return;
+    fit_restore(s, s->fit);
+    fit_drop(s);
+    fit_state_free(s->fit); s->fit = NULL;
+}
+
+/* fitApply: build the fitted catch again, and the pad plays it (or its original) */
+static int fit_apply(MdSong *s)
+{
+    struct FitState *F = s->fit;
+    int refc = s->pads[F->ref].clip, ci;
+    MdJson *src = clip_now(s, F->src), *ref = clip_now(s, refc), *j = NULL, *heard = NULL;
+    char id[48], *name = NULL;
+    const char *sn;
+    Clip nc;
+    memset(&nc, 0, sizeof nc);
+    if (!src || !ref) goto fail;
+    if (!(j = fit_build(src, &s->clips[F->src], F->orig.lane, ref, &s->clips[refc], &F->opt, floor(s->now_ms), F))) goto fail;
+    if (s->xpend >= 0) snprintf(id, sizeof id, "%s", s->clips[s->xclip[s->xpend]].id);
+    else new_id(s, "fit", id);
+    sn = md_json_str(md_json_get(src, "name"));
+    if (!(name = (char *)malloc(strlen(sn ? sn : "undefined") + 16))) goto fail;
+    sprintf(name, "%s (fitting\xE2\x80\xA6)", sn ? sn : "undefined");
+    if (put_str(j, "id", id) || put_str(j, "name", name)) goto fail;
+    if (load_clip(j, &nc) || !(heard = fit_sound(s, F))) goto fail;
+    if (s->xpend >= 0) {
+        ci = s->xclip[s->xpend];
+        clip_free(&s->clips[ci]); s->clips[ci] = nc;
+        md_json_free(s->xjson[s->xpend]); s->xjson[s->xpend] = j;
+    } else {
+        if ((ci = x_add(s, j, &nc)) < 0) goto fail;
+        s->xpend = s->nx - 1;
+    }
+    md_json_free(F->heard); F->heard = heard;
+    if (F->hearing) { s->pads[F->pad].clip = ci; pad_use(s, F->pad, heard); }
+    else { struct FitState t = *F; s->pads[F->pad] = t.orig; s->j_pad_fx[F->pad] = t.orig_fx; s->j_pad_snd[F->pad] = t.orig_snd; }
+    free(name); md_json_free(src); md_json_free(ref);
+    return 0;
+fail:
+    clip_free(&nc);
+    free(name); md_json_free(src); md_json_free(ref); md_json_free(j); md_json_free(heard);
+    return -1;
+}
+
+int md_song_fit(MdSong *s, int pad, int ref)
+{
+    struct FitState *F;
+    int N, L;
+    if (pad < 0 || pad >= NPAD || ref < 0 || ref >= NPAD || pad == ref || s->pads[ref].clip < 0) return -1;
+    if (s->fit && s->fit->pad != pad) md_song_fit_end(s, NULL, 0, 0);
+    if (!s->fit) {   /* fitStartPreview */
+        if (s->pads[pad].clip < 0 || !(F = (struct FitState *)calloc(1, sizeof *F))) return -1;
+        F->pad = pad; F->src = s->pads[pad].clip; F->orig = s->pads[pad];
+        if (!(F->pv = pad_sound_obj(s, pad))) { free(F); return -1; }
+        F->orig_own = s->pad_own[pad]; s->pad_own[pad] = NULL;
+        F->orig_fx = s->j_pad_fx[pad]; F->orig_snd = s->j_pad_snd[pad];
+        F->orig_fx_set = s->pad_fx_set[pad]; F->orig_fit_set = s->pad_fit_set[pad];
+        s->pad_fx_set[pad] = s->pad_fit_set[pad] = 0;
+        s->fit = F;
+    }
+    F = s->fit;
+    F->ref = ref;
+    N = s->clips[F->src].len; L = s->clips[s->pads[ref].clip].len;   /* defaultFitOpt */
+    memset(&F->opt, 0, sizeof F->opt);
+    F->opt.len = N > L ? MD_FIT_FOLD : N < L && L % N ? MD_FIT_REPEAT : MD_FIT_LEAVE;
+    F->opt.notes = MD_FIT_GENTLE; F->opt.tone = 1;
+    F->hearing = 1;
+    if (fit_apply(s)) { if (s->xpend < 0) fit_free(s); return -1; }
+    return 0;
+}
+
+int md_song_fit_set(MdSong *s, const MdFitOpt *o, int hearing)
+{
+    MdFitOpt keep;
+    if (!s->fit || !o) return -1;
+    keep = s->fit->opt;
+    s->fit->opt = *o;
+    if (s->fit->opt.oct < -2) s->fit->opt.oct = -2;
+    if (s->fit->opt.oct > 2) s->fit->opt.oct = 2;
+    s->fit->hearing = !!hearing;
+    if (fit_apply(s)) { s->fit->opt = keep; return -1; }
+    return 0;
+}
+
+int md_song_fit_end(MdSong *s, MdPlayer *p, int keep, int free_pad)
+{
+    struct FitState *F = s->fit;
+    MdJson *snd = NULL, *j;
+    int i, ci, at = -1;
+    if (!F) return -1;
+    i = F->pad;
+    if (keep && s->xpend >= 0 && (snd = fit_sound(s, F)) != NULL) {
+        Clip *c;
+        char *name;
+        const char *sn = s->clips[F->src].name;
+        MdJson *orig;
+        ci = s->xclip[s->xpend]; j = s->xjson[s->xpend]; c = &s->clips[ci];
+        if (!(name = (char *)malloc(strlen(sn) + 32)) || !(orig = md_json_copy(F->pv, "fitOrig"))) { free(name); md_json_free(snd); goto cancel; }
+        sprintf(name, "%s (fits pad %d)", sn, F->ref + 1);
+        if (put_str(j, "name", name) || !obj_put(j, "saved", MDJ_TRUE)) { free(name); md_json_free(orig); md_json_free(snd); goto cancel; }
+        obj_set_node(j, orig);
+        free(c->name); c->name = name;
+        fit_restore(s, F);
+        s->clips[F->src].saved_set = 1;   /* if (!src.saved) src.saved = true */
+        if (free_pad) {
+            int k;
+            for (k = 0; k < NPAD && (k == i || s->pads[k].clip >= 0); k++) {}
+            if (k < NPAD) {
+                s->pads[k].clip = ci; s->pads[k].lane = F->orig.lane;
+                pad_own_set(s, k, snd);
+                if (p) { p->pads[k].playing = 0; p->pads[k].queued = 0; }
+                at = k;
+            }
+        }
+        if (at < 0) { s->pads[i].clip = ci; pad_own_set(s, i, snd); at = i; }   /* the pad keeps playing if it was */
+        s->xpend = -1;
+        s->changes++;
+        fit_state_free(F); s->fit = NULL;
+        return at;
+    }
+cancel:
+    fit_free(s);
+    return -1;
+}
+
+int md_song_fit_info(const MdSong *s, MdFitInfo *o)
+{
+    const struct FitState *F = s->fit;
+    MdJson *src, *ref;
+    const char *ls[NLANE], *sc;
+    int n, k, st;
+    memset(o, 0, sizeof *o);
+    o->pad = o->ref = -1;
+    if (!F) return 0;
+    o->on = 1; o->pad = F->pad; o->ref = F->ref; o->opt = F->opt; o->hearing = F->hearing; o->src = clip_cat(s, F->src);
+    o->src_len = s->clips[F->src].len; o->ref_len = s->clips[s->pads[F->ref].clip].len;
+    o->notes = F->notes; o->moved = F->moved; o->npicks = F->npicks;
+    memcpy(o->picks, F->picks, sizeof o->picks);
+    src = clip_now(s, F->src); ref = clip_now(s, s->pads[F->ref].clip);
+    n = pad_lanes(src, F->orig.lane, ls);
+    for (k = 0; k < n; k++) if (strcmp(ls[k], "drums")) o->melodic = 1;
+    o->ref_key = (int)j_num(ref, "key");
+    sc = md_json_str(md_json_get(ref, "scale"));
+    k = sc ? find_name(MODE_KEYS, 6, sc) : -1;
+    snprintf(o->ref_scale, sizeof o->ref_scale, "%s", k >= 0 ? MODE_SAY[k] : sc ? sc : "undefined");
+    {
+        const Clip *R = &s->clips[s->pads[F->ref].clip];
+        size_t len = 0;
+        for (st = R->st0; st < R->st0 + R->len && len + 8 < sizeof o->ref_chords; st += 16) {
+            const char *c = md_json_str(md_json_at(md_json_get(ref, "chords"), (size_t)(st / 16)));
+            len += (size_t)snprintf(o->ref_chords + len, sizeof o->ref_chords - len, "%s%s", len ? " " : "", c ? c : "?");
+        }
+    }
+    {
+        const char *a[4], *b[4];
+        int na = sound_cats(src, F->orig.lane, a), nb = sound_cats(ref, s->pads[F->ref].lane, b), i, j;
+        size_t len = 0;
+        for (i = 0; i < na; i++) {
+            const char *v;
+            for (j = 0; j < nb && strcmp(a[i], b[j]); j++) {}
+            if (j == nb || !(v = ref_inst(s->j_pad_snd[F->ref], ref, s->pads[F->ref].lane, a[i]))) continue;
+            if (len + strlen(v) + 3 < sizeof o->insts) len += (size_t)snprintf(o->insts + len, sizeof o->insts - len, "%s%s", len ? ", " : "", v);
+        }
+    }
+    md_json_free(src); md_json_free(ref);
+    return 1;
+}
+
+int md_song_fitted_from(const MdSong *s, int pad)
+{
+    char buf[32];
+    if (pad < 0 || pad >= NPAD || s->pads[pad].clip < 0 || (s->fit && s->fit->pad == pad)) return -1;
+    return clip_cat(s, catch_by_id(s, json_id(md_json_get(clip_json(s, s->pads[pad].clip), "fitFrom"), buf, sizeof buf)));
+}
+
+int md_song_put_original_back(MdSong *s, int pad)
+{
+    const MdJson *c, *fo;
+    MdJson *own;
+    int o = cat_clip(s, md_song_fitted_from(s, pad));
+    if (o < 0) return -1;
+    c = clip_json(s, s->pads[pad].clip);
+    fo = md_json_get(c, "fitOrig");
+    if (md_json_truthy(fo)) {   /* fx: c.fitOrig ? c.fitOrig.fx : P.fx (and snd) */
+        const MdJson *f = md_json_get(fo, "fx"), *n = md_json_get(fo, "snd");
+        MdJson *x;
+        if (!(own = md_json_new(MDJ_OBJ, NULL))) return -1;
+        if (!(x = f ? md_json_copy(f, "fx") : md_json_new(MDJ_NULL, "fx"))) { md_json_free(own); return -1; }
+        md_json_append(own, x);
+        if (!(x = n ? md_json_copy(n, "snd") : md_json_new(MDJ_NULL, "snd"))) { md_json_free(own); return -1; }
+        md_json_append(own, x);
+    } else if (!(own = pad_sound_obj(s, pad))) return -1;
+    s->pads[pad].clip = o;
+    pad_own_set(s, pad, own);
+    s->changes++;
+    return 0;
+}
+
+/* ================================================================ composing on the handheld */
+
+static int load_obj(const char *json, size_t len, MdJson **j, Clip *c)
+{
+    memset(c, 0, sizeof *c);
+    if (!(*j = md_json_parse_ex(json, len, 1, NULL, 0)) || (*j)->type != MDJ_OBJ) { md_json_free(*j); *j = NULL; return -1; }
+    if (!md_json_get(*j, "id") && put_str(*j, "id", "scratch")) goto fail;
+    if (load_clip(*j, c)) goto fail;
+    return 0;
+fail:
+    clip_free(c); md_json_free(*j); *j = NULL;
+    return -1;
+}
+
+int md_song_scratch(MdSong *s, const char *json, size_t len)
+{
+    MdJson *j;
+    Clip c;
+    if (load_obj(json, len, &j, &c)) return -1;
+    md_json_free(j);
+    if (s->scratch < 0) {
+        if (clips_room(s)) { clip_free(&c); return -1; }
+        s->scratch = s->nclips++;
+    } else clip_free(&s->clips[s->scratch]);
+    s->clips[s->scratch] = c;
+    return 0;
+}
+
+void md_song_scratch_drop(MdSong *s)
+{
+    if (s->scratch < 0) return;
+    clip_free(&s->clips[s->scratch]); memset(&s->clips[s->scratch], 0, sizeof(Clip));
+    if (s->scratch == s->nclips - 1) s->nclips--;
+    s->scratch = -1;
+}
+
+int md_song_add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int *pad)
+{
+    MdJson *j = NULL, *own = NULL;
+    Clip c;
+    char id[48];
+    int ci, k;
+    if (pad) *pad = -1;
+    if (s->fit) return -1;   /* (a fitting's pending catch is the last one made) */
+    memset(&c, 0, sizeof c);
+    if (!(j = md_json_parse_ex(json, len, 1, NULL, 0)) || j->type != MDJ_OBJ) goto fail;
+    new_id(s, "", id);   /* Date.now() + '' + a random number to 1000 */
+    if (put_str(j, "id", id) || !obj_put(j, "saved", MDJ_TRUE) || put_dbl(j, "made", floor(s->now_ms))) goto fail;
+    if (load_clip(j, &c)) goto fail;
+    if ((ci = x_add(s, j, &c)) < 0) goto fail;
+    j = NULL;
+    s->changes++;
+    /* Object.assign(PADS[free], { clipId, lane: null, playing: false, queued: null, fx: null, snd: null }) */
+    for (k = 0; k < NPAD && s->pads[k].clip >= 0; k++) {}
+    if (k < NPAD && (own = md_json_new(MDJ_OBJ, NULL)) && obj_put(own, "fx", MDJ_NULL) && obj_put(own, "snd", MDJ_NULL)) {
+        s->pads[k].clip = ci; s->pads[k].lane = -1;
+        pad_own_set(s, k, own);
+        if (p) { p->pads[k].playing = 0; p->pads[k].queued = 0; }
+        if (pad) *pad = k;
+    } else md_json_free(own);
+    return clip_cat(s, ci);
+fail:
+    clip_free(&c); md_json_free(j);
+    return -1;
+}
+
+int md_song_pad_chord(const MdSong *s, int pad, int bar, char *out, size_t n)
+{
+    const Clip *c;
+    const char *lab;
+    Chord ch;
+    int root;
+    if (pad < 0 || pad >= NPAD || s->pads[pad].clip < 0 || bar < 0) return 0;
+    c = &s->clips[s->pads[pad].clip];
+    lab = chord_label(md_json_get(clip_json(s, s->pads[pad].clip), "chords"), (c->st0 + (bar * 16) % c->len) / 16);
+    if (!chord_info(lab, 0, &ch)) return 0;
+    root = ((int)ch.root + s->key - c->key) % 12;
+    if (root < 0) root += 12;
+    snprintf(out, n, "%s%s", NOTE_NAMES[root], ch.minor ? "m" : "");
+    return 1;
+}
+
+void md_player_play_now(MdPlayer *p, const char *json, size_t len)
+{
+    MdJson *j = md_json_parse(json, len, NULL, 0);
+    Ev e;
+    int lane;
+    if (!j) return;
+    lane = lane_index(md_json_str(md_json_get(j, "lane")));
+    load_event(j, lane < 0 ? MD_LAY_LEAD : lane, &e);
+    md_json_free(j);
+    md_route_band(p->e);
+    play_event(p, &e, md_time(p->e) + 0.005, 0, NULL, -1);
+}
