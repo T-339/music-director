@@ -37,8 +37,10 @@ play through once, quit with Select, and send back `md-bench.log` and `md-bench-
 - [x] Terry's song: the one-pass mix alone identical, bit for bit; with the plucked-string loop within one step of
   16-bit sound (-112 dB), the same voices stolen
 - [x] Cross-compiled and run under QEMU: the new timings and the CPU-time split appear in the log
-- [ ] Run on the real RG280V
+- [x] Run on the real RG280V (test 6): about 5% saved (45.1% at 44.1 kHz, 30.1% at 32 kHz); the whole song played
+  live at 32 kHz with a 2048-frame buffer, 64 voices, with no gaps
 - [x] Web app files not touched
 
 ## Open questions
-None yet: waiting for test 6's numbers.
+Whether to cut further now (a 48-voice cap, cheaper plucked strings) or move on to the Phase 2 planning, with
+those cuts held in reserve.

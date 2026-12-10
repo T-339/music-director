@@ -228,6 +228,10 @@ samples, still sounding: 99.9% of the samples in Terry's song), each sample out 
 string, so a short loop does it with none of the general loop's tests, two samples side by side. Its smoothing is
 written as one multiply-add on the last value rather than two steps, so the chip waits one step instead of two; that
 changes the rounding only (Terry's song within one step of 16-bit sound of before, -112 dB).
+On the device (test 6) these saved about 5% (45.1% at 44.1 kHz, 30.1% at 32 kHz). The chip test then showed why:
+storing costs under 2 cycles a sample, but the float unit takes about 4.5 cycles for every operation. So what sets
+the speed is the number of float operations per sample, and the next savings must leave some out. At 32 kHz with a
+2048-frame buffer the whole of Terry's song now plays live with no gaps, at most 73% of the chip over 5 seconds.
 
 ## Rules the engine keeps
 

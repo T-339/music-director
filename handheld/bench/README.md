@@ -172,6 +172,21 @@ It also times storing and reading memory on their own, and, for the worst buffer
 the sound thread's own (the rest was taken by something else on the chip). Live now starts at **32 kHz with a
 2048-frame buffer**, Terry's choice: step entry doesn't need a quick response.
 
+Seventh run (10 December), test 6:
+
+- **The whole song played live at 32 kHz with a 2048-frame buffer, 64 voices, with no gaps.** Load over each 5
+  seconds: 23 to 52% up to 1:20, 68 to 73% in the busiest stretch (1:25 to 2:00, 64 voices), 53 to 66% after.
+- **The worst buffers aren't the engine.** Offline, the 240% buffer was only 59% of the program's own time, and the
+  124% one 59%: the rest was taken by something else on the chip. Live, the worst buffers reached 144%, but the
+  sound itself never took more than 78% of one.
+- **Fewer passes saved about 5%:** the song's first 30 s took 45.1% of the chip at 44.1 kHz (was 47.7%), 30.1% at
+  32 kHz (was 31.9%).
+- **Why so little:** storing a block costs 1.7 cycles a sample and reading one 6.9, so memory is cheap. The limit
+  is the float unit, which takes about 4.5 cycles for each operation even when they don't wait on each other. So
+  speed now comes from doing fewer float operations, not from moving memory less.
+- **The profile:** plucked strings 21%, a note's last step (envelope, buses, sends) 16%, filters 17% with their
+  conversions, reverb 9%, the other sources 7%.
+
 ## Building
 
 From `handheld/bench/`, with the same toolchain settings as Phase 0 (see `../phase0/Makefile`):

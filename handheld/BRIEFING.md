@@ -180,6 +180,12 @@ sequencer. Measure early and adjust.
   answer on composing (step entry) settles the delay question: 2048 frames is fine. Version 6 makes fewer passes over
   memory per note and gives plucked notes a shorter loop, and the engine test now plays live at 32 kHz with 2048
   frames, the running plan unless 44.1 kHz comes within reach.*
+  *Test 6 (10 December): **the whole song played live at 32 kHz, 2048 frames, 64 voices, with no gaps**, at up to
+  73% of the chip in the busiest stretch. The worst buffers were mostly time taken by something else on the chip,
+  not the engine. The chip's float unit takes about 4.5 cycles an operation, so from here savings mean fewer float
+  operations (leaving things out), not fewer passes over memory. Performance is now good enough to start Phase 2's
+  planning; cuts held in reserve if the UI needs room: a 48-voice cap, cheaper plucked strings, filters that skip
+  the fixed-point conversions.*
   - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
     listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*
   - *Voices: the demo song needs up to 45 at once and Terry's song up to 101; plan on 64, not 32.*
