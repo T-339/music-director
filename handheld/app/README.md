@@ -1,4 +1,4 @@
-# MD Build 3.3: your song on the RG280V: pads, catches, recording, the song line, Fit and composing
+# MD Build 4: your song on the RG280V, and a music and video player
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -14,12 +14,14 @@ The handheld app itself. It plays your song from the phone with md-core:
   Build 3.3 adds **Fit** on Pads (make one pad fit another, as on the phone) and **Put the original back**.
 - **Compose** (new in Build 3.3) writes bass, lead and drums a step at a time on the face buttons, plays it back
   (alone or with a pad), and saves it to a free pad as a new catch the phone can load.
+- **Media** (new in Build 4) plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and
+  the song if you like. Videos take the whole screen; make them on the PC with `tools/to_handheld_video`.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
 "Load a backup file…" button. Everything else in the backup is written back exactly as it was.
 
-**Band, Drums and Media are still the mock-up** from the screen tests. They're marked "mock-up" at the
+**Band and Drums are still the mock-up** from the screen tests. They're marked "mock-up" at the
 top and play nothing; they come in later phases.
 
 ## Running it
@@ -28,7 +30,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 3.3** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 4** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -96,6 +98,17 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
 | | R1 | the options (below) |
 | Compose options | Left/Right or A | **Part** (bass, lead, drums), **Notes** (chord or scale), **Length** (1, 2 or 4 bars), **Chords** (ready-made ones, or any pad's), **Play along with** (a pad), **Sound** (the part's instrument), **Clear this bar**, **Clear this part** (twice), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Media | Up/Down | pick a file (music, then videos, by folder) |
+| | A | play it; on the one playing, pause or carry on. A track that ends goes on to the next music file |
+| | Y | stop |
+| | Left/Right | back or forward 10 seconds |
+| | L2/R2 | quieter or louder (0 to 150%) |
+| | X | **under the band** on (it plays on under the pads and the song wherever you go) or off (it waits when you leave this screen) |
+| | R1 | look on the card again (after copying files over USB) |
+| Video (full screen) | A or Start | pause or carry on |
+| | Left/Right | back or forward 10 seconds |
+| | L2/R2 | quieter or louder |
+| | B or Y | stop, back to the list. The bar along the bottom shows for a moment after each button, and while paused |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -162,6 +175,24 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 4: the media player (Phase 4)
+
+**Music.** MP3, FLAC, WAV and Ogg Vorbis files anywhere on the storage card (the second card; the app finds it by its
+device, `/dev/mmcblk1`, wherever the firmware mounts it), plus `Music` and `Videos` folders in Home. A decoder runs on
+its own thread and keeps about 4 seconds ready in a buffer; the sound thread only adds that buffer in as one more
+channel, so music under the pads costs the pads almost nothing. Files stream from the card, never loaded whole.
+Other sample rates (22, 44.1, 48 kHz) are changed to the sound's 32 kHz as they play. Starting, skipping and pausing
+fade over 8 ms so they don't click.
+
+**Video.** MPEG-1 `.mpg` files, made on the PC with `tools/to_handheld_video.bat` (Windows: drag videos onto it) or
+`tools/to_handheld_video.sh`; both need ffmpeg. They make 320 x 240 pictures at 25 a second with MP2 sound at 32 kHz,
+the lightest kind the chip can play. The video's sound goes through the same buffer, and each picture is shown when
+the sound reaches its time. When a video stops, the log (`md-app.log`) says how many pictures were shown and how many
+were skipped because the drawing fell behind: that's the number to watch on the RG280V.
+
+Not yet: a playlist or shuffle, and video while the pads play (it works, but the chip may be too busy: try it and
+check the log for sound gaps).
 
 ## Build 3.3: Fit, and composing
 

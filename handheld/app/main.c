@@ -38,8 +38,9 @@
 #include "md_core.h"
 #include "md_song.h"
 #include "screens.h"
+#include "media.h"
 
-#define BUILD "3.3"
+#define BUILD "4"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -148,6 +149,7 @@ static char *g_text; static size_t g_text_len;   /* the backup as loaded or last
 static double g_text_t;                          /* when it was loaded or saved (now_s) */
 static double g_load_t;                          /* when it was loaded (now_s): catches made here are timed from it */
 double app_clock(void) { return now_s() - g_load_t; }
+const char *app_home(void) { return g_home; }
 
 static char *read_file(const char *path, size_t *len)
 {
@@ -279,6 +281,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         int n = frames - done > 512 ? 512 : frames - done;
         if (app.player) md_player_run(app.player, md_time(a->e) + (double)n / a->freq + 0.25);
         md_render(a->e, a->buf, n);
+        media_mix(a->buf, n);   /* the Media screen's track: one more channel, decoded on its own thread */
         for (i = 0; i < 2 * n; i++) {
             float x = a->buf[i] * 32767.0f;
             out[2 * done + i] = (Sint16)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int)x);
@@ -313,7 +316,6 @@ double app_heard_step(const MdPlayerState *ps)
 static void live_open(void)
 {
     SDL_AudioSpec want, have;
-    if (!app.song) return;
     SDL_zero(want);
     want.freq = 32000; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 2048;
     want.callback = audio_cb; want.userdata = &g_live;
@@ -321,7 +323,8 @@ static void live_open(void)
     if (!g_dev) { app_log("sound: could not open: %s", SDL_GetError()); return; }
     g_live.freq = have.freq; g_live.frames = have.samples;
     g_live.e = md_create(have.freq, 64, 12345u);
-    if (!g_live.e || !(app.player = md_player_new(g_live.e, app.song, 1u))) { app_log("sound: could not start the engine"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return; }
+    if (!g_live.e || (app.song && !(app.player = md_player_new(g_live.e, app.song, 1u)))) { app_log("sound: could not start the engine"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return; }
+    if (media_init(have.freq, have.samples)) app_log("media: could not start its decoder");
     md_set_pad_volume(g_live.e, app.pad_vol);
     app.rate = have.freq; app.buffer = have.samples; app.voices = 64;
     app_log("sound: %d Hz, buffer %d frames, 64 voices, SDL sound driver %s", have.freq, have.samples,
@@ -555,6 +558,7 @@ static int slide_off(double t, int *ox, int *oy)
 static void go(int to, double t)
 {
     if (to == A.cur) return;
+    if (A.cur == S_MEDIA) scr_media_leaving();
     A.prev = A.cur;
     A.from = A.cur; A.cur = to;
     A.dx = PICK_DX[to]; A.dy = PICK_DY[to];
@@ -702,6 +706,72 @@ static int frame(double t)
     return 1;
 }
 
+/* ---- a video: the whole screen, from the decoder's frames (Phase 4) ---- */
+
+static SDL_Texture *g_vid;
+static int g_vid_w, g_vid_h, g_vid_new, g_vid_was;
+static long g_kosd = -2;
+
+static MediaState g_vst;   /* the video's last state, for the log when it ends */
+static int video_frame(double t)
+{
+    const MediaFrame *f = media_frame_due();
+    long k = scr_video_osd_key(t);
+    media_state(&g_vst);
+    if (f) {
+        if (!g_vid || f->w != g_vid_w || f->h != g_vid_h) {
+            if (g_vid) SDL_DestroyTexture(g_vid);
+            g_vid = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_IYUV, SDL_TEXTUREACCESS_STREAMING, f->w, f->h);
+            g_vid_w = f->w; g_vid_h = f->h;
+            if (!g_vid) app_log("video: no texture: %s", SDL_GetError());
+            else app_log("video: %d x %d", f->w, f->h);
+        }
+        if (g_vid) { SDL_Rect r = { 0, 0, f->w, f->h }; SDL_UpdateYUVTexture(g_vid, &r, f->y, f->ypitch, f->cb, f->cpitch, f->cr, f->cpitch); }
+        media_frame_done();
+        g_vid_new = 1;
+    }
+    if (k != g_kosd) {   /* its bar, and any message, on the layer over the screens */
+        UiCanvas c;
+        g_pop_empty = k == -1 && !top_layer_used(t);
+        memset(g_bpop[g_ipop ^ 1], 0, sizeof g_bpop[0]);
+        if (!g_pop_empty) {
+            ui_canvas(&c, g_bpop[g_ipop ^ 1], W, H, W);
+            if (k != -1) scr_draw_video_osd(&c, t);
+            draw_top_layer(&c, t);
+        }
+        send_layer(g_lpop, g_bpop[g_ipop ^ 1], g_bpop[g_ipop], H, &g_vpop);
+        g_ipop ^= 1;
+        g_kosd = k; g_kpop = -3;   /* the screens' own layer is drawn again afterwards */
+        g_vid_new = 1;
+    }
+    if (!g_vid_new) return 0;
+    g_vid_new = 0;
+    SDL_RenderClear(g_ren);
+    if (g_vid && g_vid_w > 0 && g_vid_h > 0) {   /* as big as fits, keeping its shape */
+        SDL_Rect d;
+        double sc = (double)W / g_vid_w < (double)H / g_vid_h ? (double)W / g_vid_w : (double)H / g_vid_h;
+        d.w = (int)(g_vid_w * sc + 0.5); d.h = (int)(g_vid_h * sc + 0.5); d.x = (W - d.w) / 2; d.y = (H - d.h) / 2;
+        SDL_RenderCopy(g_ren, g_vid, NULL, &d);
+    }
+    if (!g_pop_empty) { SDL_Rect full = { 0, 0, W, H }; SDL_RenderCopy(g_ren, g_lpop, NULL, &full); }
+    save_frame();
+    SDL_RenderPresent(g_ren);
+    M.frames++;
+    return 1;
+}
+
+/* the screens come back after a video: draw them all again */
+static void video_over(void)
+{
+    int i;
+    app_log("video: stopped at %.0f s; %d pictures shown, %d skipped (the drawing fell behind); decoder %.0f%% of the chip; sound ran dry %d times",
+            g_vst.pos, g_vst.shown, g_vst.skipped, 100 * g_vst.cpu, g_vst.underruns);
+    g_ktop = -5; g_kpop = -5; g_kosd = -2;
+    for (i = 0; i < S_COUNT; i++) g_kscr[i] = -5;
+    g_vtop = g_vpop = 0;
+    for (i = 0; i < S_COUNT; i++) g_vscr[i] = 0;
+}
+
 /* ------------------------------------------------------------------ buttons */
 
 static int key_button(SDL_Keycode k)
@@ -746,6 +816,7 @@ static void press(int b, double t)
         else if (b == B_B) A.pick = 0;
         return;
     }
+    if (scr_video_on()) { scr_press(S_MEDIA, b, t); return; }   /* a video has the screen and every button */
     if (A.menu) { menu_press(b, t); return; }
     if (b == B_SELECT) { A.menu = 1; A.menu_sel = 0; return; }
     if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
@@ -925,11 +996,21 @@ int main(int argc, char **argv)
                     t, M.frames / wall, 100 * (cpu_s() - M.c0) / wall, 100 * M.draw / wall, 100 * M.up / wall, M.frames ? (double)M.rows / M.frames : 0,
                     aud > 0 ? 100 * busy / aud : 0, 100 * pk, aud > 0 ? 100 * cpu / aud : 0, 100 * cpk, vs.voices_peak, vs.voices_stolen,
                     g_live.gaps - M.gaps0, scr_title(A.cur));
+            {
+                MediaState ms;
+                media_state(&ms);
+                if (ms.on) app_log("%.0f s: media: %s, decoder %.1f%% of the chip, buffer ran dry %d times", t, ms.video ? "video" : "music", 100 * ms.cpu, ms.underruns);
+            }
             measure_start();
             last_log = t;
         }
-        if (!frame(t)) SDL_Delay(4);
-        else if (!(ri.flags & SDL_RENDERER_PRESENTVSYNC)) SDL_Delay(12);
+        {
+            int vid = scr_video_on(), shown;
+            if (vid) { scr_poll(t); g_vid_was = 1; shown = video_frame(t); }
+            else { if (g_vid_was) { g_vid_was = 0; video_over(); } shown = frame(t); }
+            if (!shown) SDL_Delay(4);
+            else if (!(ri.flags & SDL_RENDERER_PRESENTVSYNC)) SDL_Delay(vid ? 4 : 12);
+        }
     }
     if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
     app_log("quit: sound gaps %d in all", g_live.gaps);
@@ -964,6 +1045,9 @@ int main(int argc, char **argv)
        MD_FREE_AT_EXIT=1), where the memory checker can look at it. On the handheld the system takes all of it
        back at once when the app ends, which is quicker and can't go wrong. */
     if (test_secs || getenv("MD_FREE_AT_EXIT")) {
+        quit_step("quit: stopping the media player");
+        media_shutdown();
+        if (g_vid) SDL_DestroyTexture(g_vid);
         quit_step("quit: freeing the player");
         if (app.player) md_player_free(app.player);
         quit_step("quit: freeing the engine");

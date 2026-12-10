@@ -3,6 +3,7 @@
  * phases come. Layouts follow the text size, so larger text shows fewer rows (the lists scroll) and shorter labels. */
 #include "screens.h"
 #include "app.h"
+#include "media.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +47,6 @@ static const char *KITS[5] = { "Gated", "Tight", "Heavy", "Brushes", "Industrial
 static const char *BSTYLES[8] = { "Synthwave", "Industrial", "Trance", "Bossa nova", "Country", "Cinematic", "Lo-fi", "Heavy rock" };
 static const char *FEELS[4] = { "Calm", "Steady", "Tense", "Danger" };
 static const char *PARTS[3] = { "Bass", "Lead", "Drums" };
-static const struct { const char *n, *len; } TRACKS[5] = { { "Sunday tape", "3:41" }, { "Harbour lights", "4:12" }, { "Ghost signal", "2:58" }, { "Low tide", "5:05" }, { "Video: Rooftop jam", "1:47" } };
 
 static struct {
     int sel, pop, popsel;        /* pop: 0 none, 1 pad settings, 2 a catch, 3 the button test, 4 record into a section,
@@ -66,7 +66,7 @@ static struct {
     struct { int area, sel, ssel; char loop; } song;   /* loop: the section looping, 0 for the song */
     struct { int part, cur, oct, len, flash; double ft; } comp;   /* Compose: the part, the cursor (a step), octave, note length */
     struct { int on, row, style, kit, intro; const char *part, *next, *verse; } dm;
-    struct { int sel, play, under; } media;
+    struct { int sel, under, scanned, video_was; double osd_t, ended_t; } media;   /* Media: the picked file, under the band */
     int setup_row;
     int last_bar;
     MdPlayerState ps; int have;  /* the player, read once a frame (scr_poll) */
@@ -107,7 +107,7 @@ void scr_close_popup(void)   /* also puts back a pad being moved, and ends a fit
     S.sure = 0;
     if (S.move) { S.move = 0; S.sel = S.move_from; scr_ver++; }
 }
-int scr_is_mockup(int s) { return s == S_BAND || s == S_DRUMS || s == S_MEDIA; }
+int scr_is_mockup(int s) { return s == S_BAND || s == S_DRUMS; }
 
 static void real_init(void);
 static MdSongInfo g_inf;
@@ -120,7 +120,7 @@ void scr_init(void)
     S.comp.cur = 0; S.comp.len = 2; S.comp.flash = -1;
     CP.bars = 4; CP.with = -1; CP.snd[1] = 5;   /* 4 bars, a plucked lead */
     S.dm.style = 3; S.dm.intro = 1; S.dm.part = "Stopped"; S.dm.next = ""; S.dm.verse = "Verse A";
-    S.media.sel = 1; S.media.play = 1; S.media.under = 1;
+    S.media.sel = 0; S.media.under = 1; S.media.osd_t = -10;
     S.last_bar = -1;
     real_init();
     scr_ver++;
@@ -162,8 +162,10 @@ int scr_rec_finish(char *msg, size_t n)
     return r;
 }
 
+static void media_poll(double t);
 void scr_poll(double t)
 {
+    media_poll(t);
     S.have = 0;
     if (!app.player) return;
     app_lock(); md_player_state(app.player, &S.ps); S.heard = app_heard_step(&S.ps); app_unlock();
@@ -383,23 +385,112 @@ static void draw_drums(UiCanvas *c, double t)
     hints(c, bh, hb);
 }
 
+static void mtime(double sec, char *o, size_t n) { int x = sec > 0 ? (int)sec : 0; if (x >= 3600) snprintf(o, n, "%d:%02d:%02d", x / 3600, x / 60 % 60, x % 60); else snprintf(o, n, "%d:%02d", x / 60, x % 60); }
+
+static void media_rescan(void)
+{
+    media_scan(app_home());
+    S.media.scanned = 1;
+    if (S.media.sel >= media_count()) S.media.sel = 0;
+}
+
+/* the Media screen (Phase 4): the storage card's music and videos */
 static void draw_media(UiCanvas *c, double t)
 {
-    int bh = body_h(), y = 2, i, pw = 312;
-    Row r[5];
-    char st[64];
-    double p = S.media.play ? (stepnow(t) % 570) / 570.0 : 0.3;
-    snprintf(st, sizeof st, "%s%s", S.media.play ? "Playing" : "Paused", S.media.under ? " " UI_MID " under the band" : "");
-    ui_text(c, 4, y, th.hint, C_DIM, st);
+    int bh = body_h(), y = 2, i, n, pw = 312, tw;
+    MediaState ms;
+    const MediaItem *cur;
+    char st[160], tm[48], a[16], b[16];
+    Row *r;
+    (void)t;
+    if (!S.media.scanned) media_rescan();
+    media_state(&ms);
+    n = media_count();
+    cur = ms.on ? media_item(ms.index) : NULL;
+    if (ms.error) snprintf(st, sizeof st, "Couldn't play it: %s", ms.msg);
+    else if (cur) snprintf(st, sizeof st, "%s%s " UI_MID " volume %d%%%s", ms.seeking ? "Finding the place" : ms.paused ? "Paused" : "Playing",
+                           S.media.under ? " " UI_MID " under the band" : "", (int)(media_volume() * 100 + 0.5), ms.cpu > 0.005 ? "" : "");
+    else snprintf(st, sizeof st, "%d file%s " UI_MID " %s", n, n == 1 ? "" : "s", media_where());
+    ui_text_fit(c, 4, y, 312, th.hint, ms.error ? 0xFFFF6B6Bu : C_DIM, st);
     y += ui_lh(th.hint);
-    ui_text_fit(c, 4, y, 312, th.big, C_INK, TRACKS[S.media.sel].n);
+    ui_text_fit(c, 4, y, 312, th.big, cur ? C_INK : C_DIM, cur ? cur->name : "Nothing playing");
     y += ui_lh(th.big) + 3;
-    ui_fill(c, 4, y, pw, 4, C_TRACK);
-    ui_fill(c, 4, y, (int)(pw * p), 4, 0xFF35E6FFu);
-    y += 9;
-    for (i = 0; i < 5; i++) r[i] = row(TRACKS[i].n, TRACKS[i].len);
-    scr_rows(c, r, 5, S.media.sel, 4, y, 308, bh - y - 2);
-    hints(c, bh, UI_EM "A" UI_EN " play/pause|" UI_EM UI_ARL UI_ARR UI_EN " 10 s|" UI_EM "X" UI_EN " under the band");
+    mtime(ms.pos, a, sizeof a);
+    if (!cur) tm[0] = 0;
+    else if (ms.len > 0) { mtime(ms.len, b, sizeof b); snprintf(tm, sizeof tm, "%s / %s", a, b); } else snprintf(tm, sizeof tm, "%s", a);
+    tw = tm[0] ? ui_text_w(th.hint, tm) + 6 : 0;
+    ui_fill(c, 4, y + 2, pw - tw, 4, C_TRACK);
+    if (cur && ms.len > 0) ui_fill(c, 4, y + 2, (int)((pw - tw) * (ms.pos / ms.len > 1 ? 1 : ms.pos / ms.len)), 4, 0xFF35E6FFu);
+    if (tm[0]) ui_text(c, 4 + pw - tw + 6, y + 4 - ui_lh(th.hint) / 2, th.hint, C_DIM, tm);
+    y += 10;
+    if (!n) {
+        ui_wrap(c, 8, y + 4, 304, 6, th.body, C_DIM, "No music or videos found. Put MP3, FLAC, WAV or Ogg files on the storage card (in any folder), "
+                "and videos made on the PC with to_handheld_video (MPEG-1 .mpg files). R1 looks again.");
+        hints(c, bh, UI_EM "R1" UI_EN " look again|" UI_EM "L1" UI_EN " screens");
+        return;
+    }
+    if (!(r = (Row *)calloc((size_t)n, sizeof *r))) return;
+    for (i = 0; i < n; i++) {
+        const MediaItem *it = media_item(i);
+        r[i] = row(it->name, it->video ? "video" : it->folder[0] ? it->folder : NULL);
+        if (ms.on && ms.index == i) r[i].dot = 1, r[i].col = 0xFF35E6FFu;
+    }
+    scr_rows(c, r, n, S.media.sel, 4, y, 308, bh - y - 2);
+    free(r);
+    hints(c, bh, ms.on && ms.index == S.media.sel ? UI_EM "A" UI_EN " pause|" UI_EM "Y" UI_EN " stop|" UI_EM UI_ARL UI_ARR UI_EN " 10 s|" UI_EM "L2 R2" UI_EN " volume|" UI_EM "X" UI_EN " under the band"
+                                                  : UI_EM "A" UI_EN " play|" UI_EM "Y" UI_EN " stop|" UI_EM "L2 R2" UI_EN " volume|" UI_EM "X" UI_EN " under the band|" UI_EM "R1" UI_EN " look again");
+}
+
+/* a video takes the whole screen; its bar shows for a moment after a button, and while paused */
+int scr_video_on(void) { MediaState ms; media_state(&ms); return ms.on && ms.video; }
+long scr_video_osd_key(double t)
+{
+    MediaState ms;
+    media_state(&ms);
+    if (!ms.paused && !ms.seeking && t - S.media.osd_t > 2.5 && !scr_toast_on(t)) return -1;
+    return (long)ms.pos * 4 + ms.paused * 2 + ms.seeking + (long)(media_volume() * 20) * 100000L;
+}
+void scr_draw_video_osd(UiCanvas *c, double t)
+{
+    MediaState ms;
+    const MediaItem *it;
+    char a[16], b[16], tm[64];
+    int h = ui_lh(th.body) + ui_lh(th.hint) + 12, y = 240 - h, w;
+    (void)t;
+    media_state(&ms);
+    it = media_item(ms.index);
+    ui_fill(c, 0, y, 320, h, 0xE0101420u);
+    ui_text_fit(c, 6, y + 3, 230, th.body, C_INK, it ? it->name : "");
+    mtime(ms.pos, a, sizeof a); mtime(ms.len, b, sizeof b);
+    snprintf(tm, sizeof tm, "%s%s / %s", ms.paused ? "Paused  " : ms.seeking ? "Finding  " : "", a, b);
+    w = ui_text_w(th.hint, tm);
+    ui_text(c, 320 - 6 - w, y + 3 + (ui_lh(th.body) - ui_lh(th.hint)) / 2, th.hint, C_DIM, tm);
+    ui_fill(c, 6, y + ui_lh(th.body) + 5, 320 - 12, 3, C_TRACK);
+    if (ms.len > 0) ui_fill(c, 6, y + ui_lh(th.body) + 5, (int)((320 - 12) * (ms.pos / ms.len > 1 ? 1 : ms.pos / ms.len)), 3, 0xFF35E6FFu);
+    ui_text_fit(c, 6, y + ui_lh(th.body) + 9, 320 - 12, th.hint, C_DIM, UI_EM "A" UI_EN " pause   " UI_EM UI_ARL UI_ARR UI_EN " 10 s   " UI_EM "L2 R2" UI_EN " volume   " UI_EM "B" UI_EN " stop");
+}
+
+/* leaving the Media screen: a track not "under the band" waits there */
+void scr_media_leaving(void)
+{
+    MediaState ms;
+    media_state(&ms);
+    if (ms.on && !ms.video && !S.media.under && !ms.paused) media_pause(1);
+}
+
+/* once a frame: a track that ended goes on to the next music file; a video that ended goes back to the list */
+static void media_poll(double t)
+{
+    MediaState ms;
+    int i, n = media_count();
+    media_state(&ms);
+    if (S.media.video_was && !ms.video) S.media.osd_t = -10;
+    S.media.video_was = ms.on && ms.video;
+    if (!ms.on || !ms.ended || t - S.media.ended_t < 0.5) return;
+    S.media.ended_t = t;
+    if (ms.video) { media_stop(); return; }
+    for (i = ms.index + 1; i < n; i++) if (!media_item(i)->video) { media_play(i); return; }
+    media_stop();
 }
 
 /* ------------------------------------------------------------------ buttons on the mock-up screens */
@@ -458,11 +549,34 @@ static void press_drums(int b, double t)
 
 static void press_media(int b, double t)
 {
-    if (b == B_UP) S.media.sel = (S.media.sel + 4) % 5;
-    else if (b == B_DOWN) S.media.sel = (S.media.sel + 1) % 5;
-    else if (b == B_A) S.media.play = !S.media.play;
-    else if (b == B_X) { S.media.under = !S.media.under; scr_toast(S.media.under ? "Plays under the band" : "Plays on its own", t); }
-    else if (b == B_LEFT || b == B_RIGHT) scr_toast(b == B_RIGHT ? "Forward 10 s" : "Back 10 s", t);
+    MediaState ms;
+    int n = media_count();
+    char m[96];
+    media_state(&ms);
+    if (ms.on && ms.video) {   /* the video's own buttons */
+        S.media.osd_t = t;
+        if (b == B_B || b == B_Y) { media_stop(); return; }
+        if (b == B_A || b == B_START) { media_pause(!ms.paused); return; }
+        if (b == B_LEFT || b == B_RIGHT) { media_seek(b == B_RIGHT ? 10 : -10); return; }
+        if (b == B_L2 || b == B_R2) { media_set_volume(media_volume() + (b == B_R2 ? 0.1f : -0.1f)); return; }
+        return;
+    }
+    if (b == B_R1) { media_rescan(); snprintf(m, sizeof m, "%d file%s found", media_count(), media_count() == 1 ? "" : "s"); scr_toast(m, t); return; }
+    if (b == B_X) { S.media.under = !S.media.under; scr_toast(S.media.under ? "Plays on under the pads and the song" : "Plays only on this screen", t); return; }
+    if (b == B_L2 || b == B_R2) {
+        media_set_volume(media_volume() + (b == B_R2 ? 0.1f : -0.1f));
+        snprintf(m, sizeof m, "Volume %d%%", (int)(media_volume() * 100 + 0.5)); scr_toast(m, t);
+        return;
+    }
+    if (b == B_Y) { if (ms.on) media_stop(); return; }
+    if (ms.on && (b == B_LEFT || b == B_RIGHT)) { media_seek(b == B_RIGHT ? 10 : -10); return; }
+    if (!n) return;
+    if (b == B_UP) S.media.sel = (S.media.sel + n - 1) % n;
+    else if (b == B_DOWN) S.media.sel = (S.media.sel + 1) % n;
+    else if (b == B_A || b == B_START) {
+        if (ms.on && ms.index == S.media.sel && !ms.error) media_pause(!ms.paused);
+        else { media_play(S.media.sel); S.media.osd_t = t; }
+    }
 }
 
 /* ================================================================== your song: Pads, Catches, Song, Settings */
@@ -2255,7 +2369,7 @@ int scr_anim(int s, double t)
     case S_BAND: return S.band.on ? st : -1;
     case S_COMPOSE: return (S.have && S.ps.listening == MD_SCRATCH ? (int)floor(S.heard) + 1 : 0) * 2 + (S.comp.flash >= 0);
     case S_DRUMS: return S.dm.on ? st : -1;
-    case S_MEDIA: return S.media.play ? st : -1;
+    case S_MEDIA: { MediaState ms; media_state(&ms); return ms.on ? (int)(ms.pos * 2) * 8 + ms.paused * 4 + ms.seeking * 2 + ms.error + ms.index * 7919 : ms.error; }
     default: return -1;
     }
 }

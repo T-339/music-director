@@ -326,6 +326,14 @@ then the drum programmer (`js/24-drums.js`). Done when: "Start the band" works o
   same mixer. Video takes the screen; the band may keep playing if the load meter allows.
 - Plan the player's screens and buttons in the Phase 2 planning session.
 - Done when: music plays alongside the band with no crackles, and a converted video plays smoothly with its sound.
+  ***MD Build 4 (10 December): the media player.** Music (MP3, FLAC, WAV, Ogg with dr_libs and stb_vorbis) and
+  MPEG-1 video (pl_mpeg) from the storage card, as planned: one decoder thread fills a 4-second ring buffer at the
+  sound's rate; the sound callback adds it in as one more channel; video pictures wait in a small queue and are shown
+  when the sound reaches their time (the clock runs on smoothly between the sound's 64 ms buffers, so no pictures
+  are skipped on a PC). Checked on the PC (each format at the right pitch, stereo kept, 22/44.1/48 kHz converted, no
+  sound gaps with Terry's pads playing, clean under ASan) and as a MIPS build under QEMU (every format decodes the
+  same on uClibc). tools/to_handheld_video.bat and .sh convert videos with ffmpeg on the PC. Still to measure on the
+  RG280V: the decoder's share of the chip, and pictures skipped (both in md-app.log).*
 
 **Phase 5: the bespoke system (two or three sessions).**
 *Decided (10 December, Terry): **Phase 5 is wanted.** The goal is the handheld as the Music Director in its own

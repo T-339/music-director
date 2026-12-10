@@ -10,8 +10,8 @@
 # ../fonts, the smooth one from SMOOTH_TTF (DejaVu Sans, which most Linux systems have).
 # The same CROSS, SDL_INCLUDE and SDL_LIBDIR settings as ../phase0/Makefile.
 
-SRC     = main.c screens.c ../screentest/ui_draw.c gen/ui_fonts.c ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_json.c
-HDR     = app.h screens.h ../screentest/ui_draw.h ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_json.h
+SRC     = main.c screens.c media.c media_dec.c ../screentest/ui_draw.c gen/ui_fonts.c ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_json.c
+HDR     = app.h screens.h media.h media_dec.h ../screentest/ui_draw.h ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_json.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I. -I../screentest -I../core
 
 PIXEL_TTF  ?= ../fonts/PixelifySans.ttf

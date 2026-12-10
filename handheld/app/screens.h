@@ -50,7 +50,12 @@ void scr_draw_popups(UiCanvas *c, int s, double t);                  /* a screen
 int scr_popup_open(void);
 int scr_toast_on(double t);
 void scr_close_popup(void);
-void scr_fit_cancel(void);      /* a fitting being listened to ends, unkept (before saving) */
+void scr_fit_cancel(void);
+/* the Media screen (media.c plays): a video takes the whole screen, with a bar shown for a moment after a button */
+int scr_video_on(void);
+long scr_video_osd_key(double t);   /* -1: no bar */
+void scr_draw_video_osd(UiCanvas *c, double t);
+void scr_media_leaving(void);      /* a fitting being listened to ends, unkept (before saving) */
 void scr_press(int s, int b, double t);                              /* every button but L1, R1 and Select */
 void scr_toast(const char *msg, double t);
 
