@@ -74,6 +74,16 @@ the app; pausing the sound is its own step; the log names the sound driver and t
 - [ ] More quits on the RG280V, after playing and after recording: Build 2 froze after a long session, 2.2 after a
   quick one, so one good quit doesn't prove it's gone
 
+## Build 2.4 (same day)
+Terry's next 2.3 log (3.5 minutes of pads, sounded good, closed "after a slight delay"): the delay was the watcher.
+Closing the sound got stuck, and the watcher showed the app's main thread already ended (state Z) inside
+SDL_CloseAudioDevice, the sound thread gone, and SDL's timer, ALSA hotplug and the graphics driver's disk cache
+threads still waiting. So the app could never end by itself. Build 2.4 on the handheld: save, pause the sound, close
+the screen (renderer, window, video), then end at once with _exit; the system closes the sound device.
+- [x] The RG280V build in the emulator: recorded, saved, ended "quit: closed (the system closes the sound)"
+- [x] PC: the long way still ends "quit: closed"
+- [ ] On the RG280V (Terry): quits close straight away, after a long session too
+
 ## Open questions
 - Does the handheld allow real-time priority for the sound? The log's "sound thread:" line will say.
 - If the worst moments are still high with "its own work" low, the waiting is the cause; if its own work is high,

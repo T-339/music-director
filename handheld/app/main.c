@@ -39,7 +39,7 @@
 #include "md_song.h"
 #include "screens.h"
 
-#define BUILD "2.3"
+#define BUILD "2.4"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -935,6 +935,25 @@ int main(int argc, char **argv)
     if (g_dev) {
         quit_step("quit: pausing the sound");   /* waits only for the sound to finish the buffer it's making */
         SDL_PauseAudioDevice(g_dev, 1);
+    }
+#ifdef MD_HANDHELD
+    /* Build 2.3 on the RG280V (Terry, 10 December): after 3.5 minutes of pads, closing the sound never came back.
+       The watcher found the app's main thread had ended inside SDL_CloseAudioDevice (state Z) while SDL's other
+       threads lived on, so the app couldn't end by itself. Everything is saved by now, so on the handheld the app
+       closes the screen properly (the launcher needs it back) and then ends at once: the system closes the sound
+       device, as it does for any app that ends. A PC check still goes the long way, under the memory checker. */
+    if (!test_secs && !getenv("MD_FREE_AT_EXIT")) {
+        quit_step("quit: closing the screen");
+        SDL_DestroyRenderer(g_ren);
+        SDL_DestroyWindow(g_win);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        g_watch_on = 0;
+        app_log("quit: closed (the system closes the sound)");
+        if (g_log) { fflush(g_log); fsync(fileno(g_log)); }
+        _exit(0);
+    }
+#endif
+    if (g_dev) {
         quit_step("quit: closing the sound");   /* waits for the sound thread to end, then closes the device */
         SDL_CloseAudioDevice(g_dev);
     }

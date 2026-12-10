@@ -137,6 +137,14 @@ sound driver), which no app can break out of. Pausing the sound is now its own s
 blocked. Checked on the PC with a copy of the app made to hang while pausing, and started with that signal
 blocked: the watcher still wrote the step and the threads, and ended it.
 
+Terry's Build 2.3 log after 3.5 minutes of pads caught it: the watcher found the app's main thread had ended
+(state Z) inside SDL's "close the sound" call, with the sound thread gone and SDL's other threads still waiting, so
+nothing was left to end the app (a quick quit before that went through). So in Build 2.4 the handheld no longer
+asks SDL to close the sound: once everything is saved it pauses the sound, closes the screen properly (the launcher
+needs it back), and ends the app straight away, and the system closes the sound device as it does for any app that
+ends. The log's last line is "quit: closed (the system closes the sound)". The watcher stays, in case. A PC check
+still closes everything one by one.
+
 ## Building
 
 ```
