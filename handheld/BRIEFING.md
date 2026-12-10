@@ -236,10 +236,16 @@ sequencer. Measure early and adjust.
   blue-green-red first), not presenting. Test 3 draws in that order and sends only the rows that changed.*
   *Decided (10 December, Terry): **pads can be moved.** On Pads, R2 picks up the pad, the D-pad moves it, A puts it
   down and it swaps places with the pad there (B puts it back); also "Move this pad" in the pad's settings. So he
-  can order them by type or however he needs. The phone app can't move pads yet; when the handheld saves its own
-  data, pad positions must stay in step with the phone (anything that refers to a pad by its number moves with it).*
+  can order them by type or however he needs. When the handheld saves its own data, pad positions must stay in step
+  with the phone (anything that refers to a pad by its number moves with it).*
   *Catches' stars are the phone's 0-5 rating (Capture shelf), for marking the good ones; the handheld shows and sets
   the same rating.*
+  *Test 3 results (10 December): drawing in the graphics chip's colour order and sending only the rows that changed
+  cut the drawing thread from 15% to under 10% of the chip at the song's busiest part (8% on Pads with pads
+  playing, 1.5% on Catches), with no sound gaps. That is how the interface draws.*
+  *Decided (10 December, Terry): **text is smooth and large** (DejaVu Sans). **Starred catches come first** (most stars
+  first, then newest), on the handheld. **Moving pads on the phone too**: done on the branch `phone-move-pads`
+  ("Move this pad…" in a pad's sheet, then tap where it goes), so pad positions can match on both.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

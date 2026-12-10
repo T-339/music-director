@@ -156,6 +156,23 @@ All at your song's busiest part, no sound gaps in any:
 - Afterwards: on Pads with pads playing, 12-14 frames a second and 14-18% of the chip (each pad's progress bar
   redraws the screen every step); on Catches, 4-5 frames a second and about 4%.
 
-### Test 3
+### Test 3 (10 December)
 
-*Waiting for the run on the device.*
+All at your song's busiest part, no sound gaps in any:
+
+| Sending | Frames a second | Drawing thread | Of which sending | Rows sent a frame |
+|---|---|---|---|---|
+| As test 2 (SDL swaps each pixel) | 15.0 | 15.2% | 8.9% | 128 |
+| In the chip's colour order | 15.9 | 11.2% | 4.4% | 124 |
+| Changed rows only | 18.1 | 9.6% | 2.5% | 27 |
+
+- Drawing in the chip's order halved the sending; sending only changed rows halved it again. All three together
+  cost about 60% of what Test 2 did, with more frames a second.
+- Afterwards, with pads playing on Pads: about 8% of the chip, 4-19 rows a frame. Our own drawing (3.5%) is now
+  the largest part, because the whole Pads screen is redrawn each step for the progress bars; drawing only the
+  tiles that change would cut it, if it's ever needed. On Catches: 1.5%.
+- The app started at niceness -5 (higher priority than normal; the launcher seems to start apps that way), then
+  went to 10 after the test.
+- Decided: **changed rows only, in the chip's colour order**, is how the handheld interface draws.
+
+Terry's choice of text: **smooth, large** (DejaVu Sans, 22/18/15 px for titles, body and hints).

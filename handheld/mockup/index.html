@@ -154,7 +154,7 @@ kbd{font:600 13px/1 ui-monospace,monospace;border:1px solid var(--rule);border-b
     </div>
     <div>
       <h2>Questions for you</h2>
-      <p><b>Decided on 10 December:</b> the screen order stays as it is, opening on Pads. The face buttons play the notes of the chord in each bar. B is the lowest note, then Y, X, A going round; for drums B kick, Y snare, X hat, A open hat. Text size is being judged on the device with a test app (handheld/screentest).</p>
+      <p><b>Decided on 10 December:</b> the screen order stays as it is, opening on Pads. The face buttons play the notes of the chord in each bar. B is the lowest note, then Y, X, A going round; for drums B kick, Y snare, X hat, A open hat. Text: smooth and large, chosen on the device with the test app (handheld/screentest); this mock-up keeps its pixel look. Since then: hold L1 for the screen picker, R2 on Pads moves a pad, and starred catches come first.</p>
       <p><b>The band.</b> Its screen is here so the plan is whole, but the band brain comes in Phase 3. Until then it would be Pads, Catches (from the phone), Song, Compose and Drums.</p>
     </div>
     <div>
@@ -185,7 +185,9 @@ const BPM = 142, STEP = 60 / BPM / 4;
 const PADS = [['Night drive bass', 'bass', 4], ['Four on the floor', 'drums', 2], ['Glass arp', 'arp', 4], ['Warm chords', 'pad', 4], ['Lead hook', 'lead', 8], ['Power chords', 'guitar', 2], ['Rising line', 'rise', 8], ['Nylon picking', 'acoustic', 4], ['Broken beat', 'drums', 2], ['Sub pulse', 'bass', 2], ['Choir swell', 'pad', 8], ['Bell answer', 'lead', 4], null, null, ['Twang riff', 'guitar', 4], null]
   .map((p, i) => p && { n: p[0], l: p[1], bars: p[2], s: i === 0 || i === 1 || i === 3 ? 'on' : 'off', vol: 7, low: 0, mid: 0, high: 1, rev: 3, echo: 2, pan: 0, turn: 0, start: 0 });
 const CATCHES = [['Catch 12', 4, ['drums', 'bass', 'lead'], 2], ['Catch 11', 8, ['pad', 'arp'], 0], ['Catch 10', 2, ['drums'], 1], ['Catch 9', 4, ['bass', 'guitar'], 3], ['Catch 8', 16, ['lead', 'rise', 'pad'], 0], ['Catch 7', 4, ['acoustic', 'bass'], 1]]
-  .map((c) => ({ n: c[0], bars: c[1], ls: c[2], keep: c[2].map(() => true), stars: c[3] }));
+  .map((c, i) => ({ n: c[0], bars: c[1], ls: c[2], keep: c[2].map(() => true), stars: c[3], made: 12 - i })).sort((a, b) => b.stars - a.stars || b.made - a.made);
+// starred first, most stars first, then newest (Terry, 10 December); the catch picked stays picked
+function sortCatches() { const k = CATCHES[S.cat.sel]; CATCHES.sort((a, b) => b.stars - a.stars || b.made - a.made); S.cat.sel = Math.max(0, CATCHES.indexOf(k)); }
 const SECT = [{ k: 'A', bars: 8, what: 'Night drive bass, Four on the floor, Warm chords' }, { k: 'B', bars: 8, what: 'Glass arp, Lead hook, Sub pulse' }, { k: 'C', bars: 4, what: 'Choir swell, Rising line' }];
 const DPARTS = { A: 'Verse A', B: 'Verse B', C: 'Fill' };
 const CHORDS = [['Dm', 50, 'm'], ['Bb', 46, ''], ['F', 53, ''], ['C', 48, '']];
@@ -223,7 +225,7 @@ const INFO = {
     [['Start', 'Start or stop the band'], ['Up / Down', 'Pick a row'], ['Left / Right', 'Change style, key, tempo or feel; a layer’s level'], ['A', 'A layer on or off'], ['X', 'Hear that layer alone'], ['R2', 'Catch the last bars'], ['L2', 'How many bars a catch takes: 2, 4, 8 or 16'], ['Y', 'Roll the dice: new sounds and style']],
     ['Feel stands in for the game states (calm to danger). Keep it, or leave the game side to the phone?']],
   catches: ['Catches', 'The shelf: keep the layers you want and put them on a pad.',
-    [['Up / Down', 'Pick a catch'], ['A', 'Open it: layers, save to a pad, edit the notes'], ['Y', 'Listen to it'], ['X', 'One more star (0 to 5, then none again): the same rating as on the phone’s Capture shelf, to mark the good ones'], ['B', 'Close what’s open']],
+    [['Up / Down', 'Pick a catch'], ['A', 'Open it: layers, save to a pad, edit the notes'], ['Y', 'Listen to it'], ['X', 'One more star (0 to 5, then none again): the same rating as on the phone’s Capture shelf. Starred catches come first, most stars first (decided 10 December)'], ['B', 'Close what’s open']],
     ['Catches come from the band, so until Phase 3 they come from your phone’s backup.']],
   song: ['Song', 'Sections in order, with the drum part each one gets.',
     [['Up / Down', 'Song order or the sections list'], ['Left / Right', 'Move along the song'], ['A', 'Play from here (order) or loop this section (list)'], ['X', 'Change this block to the next section'], ['R2', 'Add a copy after this block'], ['L2', 'Remove this block'], ['Start', 'Play the whole song from the top, or stop']],
@@ -323,7 +325,7 @@ function scrCatches() {
   const c = S.cat;
   const list = CATCHES.map((k, i) => [`${'★'.repeat(k.stars)}${'☆'.repeat(5 - k.stars)} ${k.n} <span class="dim">${k.bars} bars</span>`, k.ls.map((l) => `<span class="dot" style="background:${LC[l]}"></span>`).join('')]);
   let h = rows(list, c.sel, 4, 4, 312);
-  h += `<div class="dim" style="position:absolute;left:8px;top:${12 + list.length * 13}px;right:8px">Caught on the band screen (R2), or from your phone's backup.</div>`;
+  h += `<div class="dim" style="position:absolute;left:8px;top:${12 + list.length * 13}px;right:8px">Starred first. Caught on the band screen (R2), or from your phone's backup.</div>`;
   if (S.ov === 'catch') {
     const k = CATCHES[c.sel];
     const ol = k.ls.map((l, i) => [`<span class="dot" style="background:${k.keep[i] ? LC[l] : 'transparent'};border:1px solid ${LC[l]}"></span> ${LN[l]}`, k.keep[i] ? 'keep' : 'leave out']).concat([['Save to pad', `${c.pad + 1} ◂▸`], ['Edit the notes', '▸'], ['Delete this catch', '']]);
@@ -502,7 +504,7 @@ function bandPress(b) {
   } else if (b === 'A' && B.row >= 4) { const l = B.lay[B.row - 4]; l.on = !l.on; toast(LN[l.k] + (l.on ? ' back in' : ' stopped')); }
   else if (b === 'X' && B.row >= 4) toast('Listening to ' + LN[B.lay[B.row - 4].k] + ' alone');
   else if (b === 'Start') { B.on = !B.on; toast(B.on ? 'The band starts' : 'The band stops'); }
-  else if (b === 'R2') { if (!B.on) { toast('Start the band first'); return; } CATCHES.unshift({ n: 'Catch ' + (12 + CATCHES.length - 5), bars: B.catchLen, ls: ['drums', 'bass', 'pad'], keep: [true, true, true], stars: 0 }); toast('Caught ' + B.catchLen + ' bars: on the Catches screen'); }
+  else if (b === 'R2') { if (!B.on) { toast('Start the band first'); return; } CATCHES.unshift({ n: 'Catch ' + (12 + CATCHES.length - 5), bars: B.catchLen, ls: ['drums', 'bass', 'pad'], keep: [true, true, true], stars: 0, made: 13 + CATCHES.length }); S.cat.sel++; sortCatches(); toast('Caught ' + B.catchLen + ' bars: on the Catches screen'); }
   else if (b === 'L2') { B.catchLen = { 2: 4, 4: 8, 8: 16, 16: 2 }[B.catchLen]; toast('Catches take ' + B.catchLen + ' bars'); }
   else if (b === 'Y') { B.style = (B.style + 3) % BSTYLES.length; toast('New sounds: ' + BSTYLES[B.style]); }
 }
@@ -526,7 +528,7 @@ function catPress(b) {
   else if (b === 'Down') c.sel = (c.sel + 1) % CATCHES.length;
   else if (b === 'A') { S.ov = 'catch'; S.ovSel = 0; }
   else if (b === 'Y') toast('Playing ' + k.n);
-  else if (b === 'X') k.stars = (k.stars + 1) % 6;
+  else if (b === 'X') { k.stars = (k.stars + 1) % 6; sortCatches(); }
 }
 function songPress(b) {
   const g = S.song;

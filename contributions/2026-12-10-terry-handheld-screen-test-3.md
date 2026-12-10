@@ -3,7 +3,7 @@ title: Handheld Phase 2: screen test 3 (moving pads, cheaper sending to the grap
 who: Terry (T-339)
 ai: Claude Code
 date: 2026-12-10
-status: trying it
+status: ready
 files: handheld/screentest/*, handheld/mockup/index.html, handheld/BRIEFING.md
 idea-board:
 ---
@@ -34,8 +34,8 @@ down. Send `md-screens.log` back. The mock-up (`handheld/mockup/index.html`) doe
 - Speed test parts: as test 2 (ARGB, whole), in the chip's order (whole), changed rows only. The log adds rows sent
   a frame. Afterwards: changed rows only, drawing thread at niceness 10.
 - Moving pads: while a pad is lifted the grid shows the swap (the lifted pad over its new place, drawn last with a
-  shadow; the pad there shown in the old place). Changing screen puts it back. The phone app can't move pads yet;
-  the briefing notes that positions must stay in step with the phone once the handheld saves its own data.
+  shadow; the pad there shown in the old place). Changing screen puts it back. The phone got the same on the branch
+  `phone-move-pads`; the briefing notes that positions must stay in step with the phone once the handheld saves its own data.
 - `MD_FORCE_ABGR=1` checks the swapped colours on a PC.
 
 ## Checked
@@ -44,7 +44,8 @@ down. Send `md-screens.log` back. The mock-up (`handheld/mockup/index.html`) doe
 - [x] Under a virtual X display with `MD_FORCE_ABGR=1`: colours right in the swapped parts, no stale rows in slides
       with changed rows only (frames saved and looked at); rows sent a frame fell from about 120-150 to 45
 - [x] Mock-up in a headless browser: pad 8 picked up, moved to pad 1 and put down ("Pads 8 and 1 swapped"), no errors
-- [ ] On the device: the speed test's results, moving pads, and which text size Terry likes
+- [x] On the device (Terry): no sound gaps; changed rows only cut the drawing thread to under 10% (results in the
+      README). Terry chose smooth, large text, wants moving pads on the phone too, and starred catches first
 
 ## Open questions
 What the stars should do beyond marking (sort the best first, or show only starred catches?). Whether the phone

@@ -49,13 +49,14 @@ static Pad PADS[16] = {
     { NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, { NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { "Twang riff", L_GUITAR, 4, 0, 7, 0, 0, 1, 3, 2, 0, 0, 0 }, { NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 };
-typedef struct { char n[24]; int bars, nl, ls[3], keep[3], stars; } Catch;
+typedef struct { char n[24]; int bars, nl, ls[3], keep[3], stars, made; } Catch;   /* made: higher is newer */
 static Catch CATCHES[12] = {
-    { "Catch 12", 4, 3, { L_DRUMS, L_BASS, L_LEAD }, { 1, 1, 1 }, 2 }, { "Catch 11", 8, 2, { L_PAD, L_ARP }, { 1, 1 }, 0 },
-    { "Catch 10", 2, 1, { L_DRUMS }, { 1 }, 1 }, { "Catch 9", 4, 2, { L_BASS, L_GUITAR }, { 1, 1 }, 3 },
-    { "Catch 8", 16, 3, { L_LEAD, L_RISE, L_PAD }, { 1, 1, 1 }, 0 }, { "Catch 7", 4, 2, { L_ACOUSTIC, L_BASS }, { 1, 1 }, 1 },
+    { "Catch 12", 4, 3, { L_DRUMS, L_BASS, L_LEAD }, { 1, 1, 1 }, 2, 12 }, { "Catch 11", 8, 2, { L_PAD, L_ARP }, { 1, 1 }, 0, 11 },
+    { "Catch 10", 2, 1, { L_DRUMS }, { 1 }, 1, 10 }, { "Catch 9", 4, 2, { L_BASS, L_GUITAR }, { 1, 1 }, 3, 9 },
+    { "Catch 8", 16, 3, { L_LEAD, L_RISE, L_PAD }, { 1, 1, 1 }, 0, 8 }, { "Catch 7", 4, 2, { L_ACOUSTIC, L_BASS }, { 1, 1 }, 1, 7 },
 };
-static int g_ncatch = 6;
+static int g_ncatch = 6, g_made = 12;
+
 static const struct { char k; int bars; const char *what; } SECT[3] = {
     { 'A', 8, "Night drive bass, Four on the floor, Warm chords" }, { 'B', 8, "Glass arp, Lead hook, Sub pulse" }, { 'C', 4, "Choir swell, Rising line" } };
 static const char *DPART(char k) { return k == 'A' ? "Verse A" : k == 'B' ? "Verse B" : "Fill"; }
@@ -84,6 +85,18 @@ static struct {
     int last_bar;
 } S;
 
+/* Starred catches first, most stars first, then newest first (Terry, 10 December). The one picked stays picked. */
+static void sort_catches(void)
+{
+    int i, j, made = S.cat.sel < g_ncatch ? CATCHES[S.cat.sel].made : -1;
+    for (i = 1; i < g_ncatch; i++) {
+        Catch k = CATCHES[i];
+        for (j = i - 1; j >= 0 && (CATCHES[j].stars < k.stars || (CATCHES[j].stars == k.stars && CATCHES[j].made < k.made)); j--) CATCHES[j + 1] = CATCHES[j];
+        CATCHES[j + 1] = k;
+    }
+    for (i = 0; i < g_ncatch; i++) if (CATCHES[i].made == made) S.cat.sel = i;
+}
+
 void scr_toast(const char *msg, double t) { snprintf(S.toast, sizeof S.toast, "%s", msg); S.toast_t = t; scr_ver++; }
 int scr_toast_on(double t) { return S.toast[0] && t - S.toast_t < 1.6; }
 int scr_popup_open(void) { return S.pop != 0; }
@@ -100,6 +113,7 @@ void scr_init(void)
     S.band.style = 0; S.band.key = 0; S.band.tempo = BPM; S.band.feel = 1; S.band.catch_len = 4;
     for (i = 0; i < L_COUNT; i++) { S.band.lay_on[i] = i != L_ACOUSTIC; S.band.lvl[i] = 7; }
     S.cat.pad = 12;
+    sort_catches();
     memcpy(S.song.order, "AABACB", 6); S.song.n = 6;
     S.comp.cur = 10; S.comp.len = 1; S.comp.flash = -1;
     {
@@ -360,7 +374,7 @@ static void draw_catches(UiCanvas *c)
     if (used > bh - 8) used = (bh - 8) / rh * rh;
     scr_rows(c, r, g_ncatch, S.cat.sel, 4, 4, 308, used);
     if (bh - 8 - used >= 2 * ui_lh(th.hint))
-        ui_wrap(c, 8, 8 + used, 304, 2, th.hint, C_DIM, "Caught on the band screen (R2), or from your phone's backup.");
+        ui_wrap(c, 8, 8 + used, 304, 2, th.hint, C_DIM, "Starred first. Caught on the band screen (R2), or from your phone's backup.");
     hints(c, bh, S.pop ? UI_EM "A" UI_EN " keep/leave, save|" UI_EM UI_ARL UI_ARR UI_EN " pick pad|" UI_EM "B" UI_EN " close"
                        : UI_EM "A" UI_EN " open|" UI_EM "Y" UI_EN " listen|" UI_EM "X" UI_EN " star");
 }
@@ -681,7 +695,10 @@ static void press_band(int b, double t)
             CATCHES[0].bars = S.band.catch_len; CATCHES[0].nl = 3; CATCHES[0].stars = 0;
             CATCHES[0].ls[0] = L_DRUMS; CATCHES[0].ls[1] = L_BASS; CATCHES[0].ls[2] = L_PAD;
             CATCHES[0].keep[0] = CATCHES[0].keep[1] = CATCHES[0].keep[2] = 1;
+            CATCHES[0].made = ++g_made;
             g_ncatch++;
+            S.cat.sel++;   /* the one picked moved down a place */
+            sort_catches();
         }
         snprintf(m, sizeof m, "Caught %d bars: on the Catches screen", S.band.catch_len); scr_toast(m, t);
     } else if (b == B_L2) { S.band.catch_len = S.band.catch_len == 16 ? 2 : S.band.catch_len * 2; snprintf(m, sizeof m, "Catches take %d bars", S.band.catch_len); scr_toast(m, t); }
@@ -710,7 +727,7 @@ static void press_catches(int b, double t)
     else if (b == B_DOWN) S.cat.sel = (S.cat.sel + 1) % g_ncatch;
     else if (b == B_A) { S.pop = 2; S.popsel = 0; }
     else if (b == B_Y) { snprintf(m, sizeof m, "Playing %s", k->n); scr_toast(m, t); }
-    else if (b == B_X) k->stars = (k->stars + 1) % 6;
+    else if (b == B_X) { k->stars = (k->stars + 1) % 6; sort_catches(); }   /* it moves, and stays picked */
 }
 
 static void press_song(int b, double t)
