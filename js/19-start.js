@@ -50,4 +50,6 @@ syncGameUi(); syncKeyUi();
 try { migrateSections(); } catch (e) {}
 { let t0 = 'band'; try { t0 = localStorage.getItem('music-director-tab') || 'band'; } catch (e) {} if (!['band', 'capture', 'pads', 'song'].includes(t0)) t0 = 'band'; showTab(t0); }
 window.musicDirector = { conductBar, humanT, humanV, layersAt, get voices() { return voices; }, LEADS, INS, buildModel, startInspire, stopInspire, KB, SK, liveFxOn, skOverrides, showTab, get curTab() { return curTab; }, addAtCursor, rephaseClock, SONG, REC, SP, startRecording, stopRecording, playList, songList, stopSong, live, edPlayPos, livePos, st, state, voices, CAP, PADS, ED, openEditor, assignPad, togglePad, drawEditor, edHit, edGeom, get clips() { return clips; }, catchBars, launchClip, stopClip, start: startMusic, stop: stopMusic, fireBeam, meltdown, analyseTrack, get ac() { return ac; }, get G() { return G; }, notes };
-requestAnimationFrame(frame); // start the screen loop now that every file has loaded
+// start the screen loop once every file has run, add-ons (20 onwards) included: a frame drawn earlier
+// (the browser can paint between scripts on a slow phone) would reach for things they define, such as DRUM_STYLES
+if (document.readyState === 'loading') addEventListener('DOMContentLoaded', () => requestAnimationFrame(frame)); else requestAnimationFrame(frame);
