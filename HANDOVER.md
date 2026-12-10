@@ -77,7 +77,7 @@ tests/drum_machine.py  tests the live drum machine
 contributions/      the change log: one small file per change (see section 8)
 ```
 
-**Important:** the JS files are plain scripts, not modules. They all share one global scope and load **in number order**. A file can use anything defined in an earlier file. If code in an early file needs something from a later file *while the page is loading*, move that call into `19-start.js`. (Function calls made later, when someone presses a button, are fine.)
+**Important:** the JS files are plain scripts, not modules. They all share one global scope and load **in number order**. A file can use anything defined in an earlier file. If code in an early file needs something from a later file *while the page is loading*, move that call into `19-start.js`. (Function calls made later, when someone presses a button, are fine.) Files numbered after `19-start.js` (20 onwards) still load after it, so the screen loop, which draws the tabs, only starts once every file has run (`DOMContentLoaded`); code that runs on each frame can use anything from any file.
 
 Files numbered **after 19** are self-contained add-ons: they load once the app is running, wire up their own buttons, and nothing earlier depends on them. New features that bolt on (rather than change the engine) are best added this way.
 

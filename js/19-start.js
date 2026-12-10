@@ -1,4 +1,4 @@
-// 19-start.js: Tabs, top bar buttons, and start-up. Loads last.
+// 19-start.js: Tabs, top bar buttons, and start-up. Files 20 onwards load after it; the screen loop waits for them.
 // Part of the Shmup Music Director. Read HANDOVER.md first. All files share one global scope and load in number order.
 
 // ---------------------------------------------------------------- tabs: one screen at a time, thumbs on the bar at the bottom
@@ -50,4 +50,7 @@ syncGameUi(); syncKeyUi();
 try { migrateSections(); } catch (e) {}
 { let t0 = 'band'; try { t0 = localStorage.getItem('music-director-tab') || 'band'; } catch (e) {} if (!['band', 'capture', 'pads', 'song'].includes(t0)) t0 = 'band'; showTab(t0); }
 window.musicDirector = { conductBar, humanT, humanV, layersAt, get voices() { return voices; }, LEADS, INS, buildModel, startInspire, stopInspire, KB, SK, liveFxOn, skOverrides, showTab, get curTab() { return curTab; }, addAtCursor, rephaseClock, SONG, REC, SP, startRecording, stopRecording, playList, songList, stopSong, live, edPlayPos, livePos, st, state, voices, CAP, PADS, ED, openEditor, assignPad, togglePad, drawEditor, edHit, edGeom, get clips() { return clips; }, catchBars, launchClip, stopClip, start: startMusic, stop: stopMusic, fireBeam, meltdown, analyseTrack, get ac() { return ac; }, get G() { return G; }, notes };
-requestAnimationFrame(frame); // start the screen loop now that every file has loaded
+// Start the screen loop once every file has run. Files 20 onwards load after this one, and a phone can draw a frame
+// while it fetches them: the Song tab then used DRUM_STYLES (24-drums.js) before it existed, and stopped half drawn.
+// DOMContentLoaded comes after every script tag in the page has run.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(frame)); else requestAnimationFrame(frame);
