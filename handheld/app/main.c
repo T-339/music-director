@@ -1,0 +1,809 @@
+/* main.c: Music Director handheld, Build 1 (MD Build 1 on the RG280V).
+ *
+ * Your song from the phone (the newest backup .json in the home folder) on the handheld: Pads, Catches and Song play
+ * it with md-core; moving pads, pad sound settings and stars are saved back as a backup the phone can load
+ * (music-director-backup-handheld.json in the home folder, the newest from then on). Band, Compose, Drums and Media
+ * are still the mock-up. Hold L1 for the screen picker; Select opens a small menu (save, quit).
+ *
+ * Drawing is what the screen tests settled on: each screen, the top bar and the pop-ups are layers the graphics chip
+ * stacks and slides, sent in the chip's own colour order, only the rows that changed; the drawing thread runs at a
+ * lower priority than the sound. Everything goes to md-app.log in the home folder, with a line every 30 s on the load.
+ *
+ * MD_TEST_SECONDS=n quits after n seconds; MD_SHOTS=dir writes a picture of each screen at each text size there and
+ * quits; MD_FRAMES=dir saves the first 600 frames shown; MD_PRESS="pads:A,wait:2,..." presses buttons by itself
+ * (for checking on a PC); MD_FORCE_ABGR=1 draws in the RG280V's colour order on a PC too.
+ * Plain C99 with SDL2 (2.0.16 on the device). See README.md in this folder. */
+
+#define _GNU_SOURCE
+#include <SDL.h>
+#include <dirent.h>
+#include <errno.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "app.h"
+#include "md_core.h"
+#include "md_song.h"
+#include "screens.h"
+
+#define BUILD "1"
+#define W 320
+#define H 240
+#define SAVE_NAME "music-director-backup-handheld.json"
+
+App app;
+
+/* ------------------------------------------------------------------ log and clocks */
+
+static FILE *g_log;
+void app_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt); vprintf(fmt, ap); va_end(ap); printf("\n");
+    if (g_log) { va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap); fprintf(g_log, "\n"); fflush(g_log); }
+}
+static double g_pf;
+static double now_s(void) { return (double)SDL_GetPerformanceCounter() / g_pf; }
+static double cpu_s(void) { struct timespec ts; return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0 ? ts.tv_sec + ts.tv_nsec * 1e-9 : 0; }
+static const char *g_home = ".";
+
+/* ------------------------------------------------------------------ the song */
+
+static char *g_text; static size_t g_text_len;   /* the backup as loaded or last saved: md_song_save starts from it */
+static double g_text_t;                          /* when it was loaded or saved (now_s) */
+
+static char *read_file(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    char *buf = NULL;
+    long n;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) == 0 && (n = ftell(f)) > 0 && n < 32L * 1024 * 1024 && fseek(f, 0, SEEK_SET) == 0
+        && (buf = (char *)malloc((size_t)n + 1)) != NULL) {
+        if (fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); buf = NULL; }
+        else { buf[n] = 0; *len = (size_t)n; }
+    }
+    fclose(f);
+    return buf;
+}
+
+/* the newest backup in the home folder that loads */
+static void find_song(const char *dir)
+{
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    time_t best = 0;
+    if (!d) return;
+    while ((de = readdir(d)) != NULL) {
+        size_t nl = strlen(de->d_name), len = 0;
+        char path[1024], err[160];
+        struct stat sb;
+        char *text;
+        MdSong *sg;
+        if (nl < 6 || strcmp(de->d_name + nl - 5, ".json")) continue;
+        if (snprintf(path, sizeof path, "%s/%s", dir, de->d_name) >= (int)sizeof path) continue;
+        if (stat(path, &sb) || !S_ISREG(sb.st_mode) || (app.song && sb.st_mtime <= best)) continue;
+        if (!(text = read_file(path, &len))) continue;
+        sg = md_song_load(text, len, err, sizeof err);
+        if (!sg) { app_log("backup: %s is not a backup that loads (%s)", path, err); free(text); continue; }
+        if (app.song) md_song_free(app.song);
+        free(g_text);
+        app.song = sg; g_text = text; g_text_len = len; best = sb.st_mtime;
+        snprintf(app.file, sizeof app.file, "%s", de->d_name);
+    }
+    closedir(d);
+    if (app.song) {
+        MdSongInfo inf;
+        md_song_info(app.song, &inf);
+        app.bpm = inf.bpm;
+        app_log("backup: %s/%s: %.0f bpm, %d catches, %d pads, song %s (%d bars)", dir, app.file, inf.bpm, inf.clips, inf.pads,
+                inf.order[0] ? inf.order : "(empty)", inf.song_bars);
+    } else app_log("backup: none in %s (copy a Music Director backup .json there)", dir);
+}
+
+int app_save(char *msg, size_t n)
+{
+    char path[1024], tmp[1100], err[160];
+    size_t len = 0;
+    char *text;
+    FILE *f;
+    unsigned ch;
+    if (!app.song || !g_text) { snprintf(msg, n, "No song to save"); return 1; }
+    ch = md_song_changes(app.song);
+    if (!ch) { snprintf(msg, n, "Nothing new to save"); return 0; }
+    text = md_song_save(app.song, g_text, g_text_len, now_s() - g_text_t, &len, err, sizeof err);
+    if (!text) { snprintf(msg, n, "Couldn't save: %s", err); app_log("save: failed: %s", err); return 1; }
+    snprintf(path, sizeof path, "%s/%s", g_home, SAVE_NAME);
+    snprintf(tmp, sizeof tmp, "%s.part", path);
+    /* write it whole to a new file, then put it in place, so a flat battery can't leave half a backup */
+    f = fopen(tmp, "wb");
+    if (!f || fwrite(text, 1, len, f) != len || fflush(f) || fsync(fileno(f)) || fclose(f)) {
+        if (f) fclose(f);
+        remove(tmp);
+        free(text);
+        snprintf(msg, n, "Couldn't write the backup (card full?)");
+        app_log("save: couldn't write %s: %s", tmp, strerror(errno));
+        return 1;
+    }
+    if (rename(tmp, path)) { remove(tmp); free(text); snprintf(msg, n, "Couldn't save the backup"); app_log("save: rename failed: %s", strerror(errno)); return 1; }
+    sync();
+    free(g_text);
+    g_text = text; g_text_len = len; g_text_t = now_s();
+    md_song_saved(app.song);
+    snprintf(app.file, sizeof app.file, "%s", SAVE_NAME);
+    snprintf(msg, n, "Saved %u change%s for the phone", ch, ch == 1 ? "" : "s");
+    app_log("save: %u changes saved to %s (%lu bytes)", ch, path, (unsigned long)len);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ live sound */
+
+typedef struct {
+    MdEngine *e;
+    int freq, frames;
+    float buf[2 * 512];
+    volatile double win_busy, win_audio, win_peak, load_avg;
+    volatile int gaps, callbacks;
+    volatile double heard_t, heard_wall;   /* the engine time heard at a moment (now_s) */
+    Uint64 last;
+} Live;
+static Live g_live;
+static SDL_AudioDeviceID g_dev;
+
+static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
+{
+    Live *a = (Live *)ud;
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    Sint16 *out = (Sint16 *)stream;
+    int frames = len / 4, done = 0, i;
+    if (a->last && a->callbacks > a->freq / frames) {
+        double gap = (double)(t0 - a->last) / g_pf;
+        if (gap > 1.8 * frames / a->freq) a->gaps++;
+    }
+    a->last = t0;
+    /* what's heard now started being made a buffer ago: this buffer plays after the one playing now */
+    a->heard_t = md_time(a->e) - (double)frames / a->freq; a->heard_wall = (double)t0 / g_pf;
+    while (done < frames) {
+        int n = frames - done > 512 ? 512 : frames - done;
+        if (app.player) md_player_run(app.player, md_time(a->e) + (double)n / a->freq + 0.25);
+        md_render(a->e, a->buf, n);
+        for (i = 0; i < 2 * n; i++) {
+            float x = a->buf[i] * 32767.0f;
+            out[2 * done + i] = (Sint16)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int)x);
+        }
+        done += n;
+    }
+    {
+        double busy = (double)(SDL_GetPerformanceCounter() - t0) / g_pf, load = busy * a->freq / frames;
+        a->win_busy += busy; a->win_audio += (double)frames / a->freq;
+        if (load > a->win_peak) a->win_peak = load;
+        a->load_avg = a->load_avg * 0.9 + load * 0.1;
+        a->callbacks++;
+    }
+}
+
+void app_lock(void) { if (g_dev) SDL_LockAudioDevice(g_dev); }
+void app_unlock(void) { if (g_dev) SDL_UnlockAudioDevice(g_dev); }
+
+double app_heard_step(const MdPlayerState *ps)
+{
+    double heard, sl = 60.0 / (app.bpm > 0 ? app.bpm : 120) / 4, h;
+    if (!g_dev || !ps->running) return ps->step;
+    heard = g_live.heard_t + (now_s() - g_live.heard_wall);
+    if (heard > md_time(g_live.e)) heard = md_time(g_live.e);
+    h = ps->step - (ps->next_time - heard) / sl;
+    return h < 0 ? 0 : h;
+}
+
+static void live_open(void)
+{
+    SDL_AudioSpec want, have;
+    if (!app.song) return;
+    SDL_zero(want);
+    want.freq = 32000; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 2048;
+    want.callback = audio_cb; want.userdata = &g_live;
+    g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+    if (!g_dev) { app_log("sound: could not open: %s", SDL_GetError()); return; }
+    g_live.freq = have.freq; g_live.frames = have.samples;
+    g_live.e = md_create(have.freq, 64, 12345u);
+    if (!g_live.e || !(app.player = md_player_new(g_live.e, app.song, 1u))) { app_log("sound: could not start the engine"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return; }
+    md_set_pad_volume(g_live.e, app.pad_vol);
+    app.rate = have.freq; app.buffer = have.samples; app.voices = 64;
+    app_log("sound: %d Hz, buffer %d frames, 64 voices", have.freq, have.samples);
+    SDL_PauseAudioDevice(g_dev, 0);
+}
+
+/* ------------------------------------------------------------------ settings (md-handheld.cfg in the home folder) */
+
+static const int SLIDE_MS[6] = { 0, 100, 150, 200, 300, 500 };
+static const char *SIZE_NAME[3] = { "small", "medium", "large" };
+int app_slide_ms(int i) { return SLIDE_MS[(i % 6 + 6) % 6]; }
+
+static void cfg_load(void)
+{
+    char path[1024], line[128];
+    FILE *f;
+    app.style = 1; app.size = 2; app.slide_i = 3; app.pad_vol = 1;   /* smooth large text: Terry, test 3 */
+    snprintf(path, sizeof path, "%s/md-handheld.cfg", g_home);
+    if (!(f = fopen(path, "r"))) return;
+    while (fgets(line, sizeof line, f)) {
+        int v; float x;
+        if (sscanf(line, "text_style %d", &v) == 1) app.style = v & 1;
+        else if (sscanf(line, "text_size %d", &v) == 1) app.size = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (sscanf(line, "slides %d", &v) == 1) app.slide_i = v < 0 ? 0 : v > 5 ? 5 : v;
+        else if (sscanf(line, "pads_volume %f", &x) == 1) app.pad_vol = x < 0 ? 0 : x > 1.5f ? 1.5f : x;
+    }
+    fclose(f);
+}
+static void cfg_save(void)
+{
+    char path[1024];
+    FILE *f;
+    snprintf(path, sizeof path, "%s/md-handheld.cfg", g_home);
+    if (!(f = fopen(path, "w"))) return;
+    fprintf(f, "# Music Director handheld settings\ntext_style %d\ntext_size %d\nslides %d\npads_volume %.2f\n", app.style, app.size, app.slide_i, app.pad_vol);
+    fclose(f);
+}
+
+int app_battery(void)
+{
+    static const char *paths[] = { "/sys/class/power_supply/battery/capacity", "/sys/class/power_supply/jz-battery/capacity", "/sys/class/power_supply/BAT0/capacity" };
+    unsigned i;
+    for (i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        FILE *f = fopen(paths[i], "r");
+        int v;
+        if (!f) continue;
+        if (fscanf(f, "%d", &v) != 1) v = -1;
+        fclose(f);
+        if (v >= 0) return v;
+    }
+    return -1;
+}
+double app_free_gb(void)
+{
+    struct statvfs s;
+    if (statvfs(g_home, &s)) return -1;
+    return (double)s.f_bavail * (double)s.f_frsize / 1e9;
+}
+
+/* ------------------------------------------------------------------ the app's state */
+
+/* The screen picker (Terry's sketch, 10 December): where each screen sits, as a D-pad direction */
+static const int PICK_DX[S_COUNT] = { 0, -1, 0, 1, 1, -1, -1, 1 };   /* pads, band, catches, song, compose, drums, settings, media */
+static const int PICK_DY[S_COUNT] = { -1, 0, 1, -1, 0, -1, 1, 1 };
+static int pick_at(int dx, int dy) { int i; for (i = 0; i < S_COUNT; i++) if (PICK_DX[i] == dx && PICK_DY[i] == dy) return i; return -1; }
+
+static struct {
+    int cur, from, prev, dx, dy;   /* the screen, the slide to it (from which, from which direction), the screen before */
+    double slide_t0;               /* -1: not sliding */
+    int menu, menu_sel;
+    int pick, pick_sel; double pick_t0;
+    int held[4];                   /* the D-pad's directions held down */
+    int load_shown; double load_t;
+    int quit, nice;
+} A;
+
+/* ------------------------------------------------------------------ SDL and the layers */
+
+static SDL_Window *g_win;
+static SDL_Renderer *g_ren;
+static SDL_Texture *g_ltop, *g_lscr[S_COUNT], *g_lpop;
+/* Each layer has two pictures: the one last sent, and the next, drawn whole and then compared row by row */
+static uint32_t g_fb[W * H], g_btop[2][W * H], g_bscr[2][S_COUNT][W * H], g_bpop[2][W * H];
+static int g_itop, g_iscr[S_COUNT], g_ipop;
+static int g_vtop, g_vscr[S_COUNT], g_vpop;      /* 0: the layer's texture is new, send it whole */
+static long g_ktop = -1, g_kscr[S_COUNT], g_kpop = -1;
+static Uint32 g_native = SDL_PIXELFORMAT_ARGB8888;
+static int g_pop_empty = 1;
+
+/* The panel is 320 x 480 with tall pixels, so the 320 x 240 picture is stretched to the whole output */
+static int g_ow = W, g_oh = H;
+static void fit_output(void)
+{
+    SDL_GetRendererOutputSize(g_ren, &g_ow, &g_oh);
+    SDL_RenderSetScale(g_ren, (float)g_ow / W, (float)g_oh / H);
+}
+
+/* the measures since the last log line (CPU seconds of the drawing thread) */
+static struct { double t0, c0, draw, up; int frames; int gaps0; long rows; } M;
+static void measure_start(void)
+{
+    M.t0 = now_s(); M.c0 = cpu_s(); M.draw = M.up = 0; M.frames = 0; M.rows = 0;
+    if (g_dev) { SDL_LockAudioDevice(g_dev); g_live.win_busy = g_live.win_audio = g_live.win_peak = 0; SDL_UnlockAudioDevice(g_dev); }
+    M.gaps0 = g_live.gaps;
+}
+
+static void keys_reset(void)
+{
+    int i;
+    g_ktop = g_kpop = -2;
+    for (i = 0; i < S_COUNT; i++) g_kscr[i] = -2;
+}
+
+static void set_nice(int n)
+{
+    long tid = syscall(SYS_gettid);
+    errno = 0;
+    if (setpriority(PRIO_PROCESS, (id_t)tid, n) != 0) app_log("priority: could not set the drawing thread's niceness to %d (%s)", n, strerror(errno));
+    A.nice = getpriority(PRIO_PROCESS, (id_t)tid);
+}
+
+/* ---- the settings the screens change ---- */
+
+void app_set_text(int style, int size)
+{
+    app.style = style & 1; app.size = size < 0 ? 0 : size > 2 ? 2 : size;
+    scr_theme(app.style, app.size);
+    keys_reset();
+    cfg_save();
+    app_log("text: %s, %s", app.style ? "smooth" : "pixel", SIZE_NAME[app.size]);
+}
+void app_set_slides(int i) { app.slide_i = (i % 6 + 6) % 6; cfg_save(); }
+void app_set_pad_volume(float v)
+{
+    app.pad_vol = v;
+    if (g_live.e) { app_lock(); md_set_pad_volume(g_live.e, v); app_unlock(); }
+    cfg_save();
+}
+void app_quit(void) { A.quit = 1; }
+
+/* ---- the Select menu ---- */
+
+enum { MENU_PART, MENU_SAVE, MENU_QUIT, MENU_CLOSE };
+static int menu_items(int *it)
+{
+    int n = 0;
+    if (A.cur == S_COMPOSE) it[n++] = MENU_PART;
+    it[n++] = MENU_SAVE; it[n++] = MENU_QUIT; it[n++] = MENU_CLOSE;
+    return n;
+}
+static void draw_menu(UiCanvas *c)
+{
+    Row r[4];
+    char v[4][48];
+    int it[4], n = menu_items(it), i, w = 250 + 25 * app.size, h, x, y;
+    unsigned ch = app.song ? md_song_changes(app.song) : 0;
+    memset(r, 0, sizeof r);
+    for (i = 0; i < n; i++) {
+        r[i].lvl = -1; v[i][0] = 0;
+        if (it[i] == MENU_PART) { snprintf(v[i], 48, "%s " UI_LEFT UI_RIGHT, scr_part_name(scr_comp_part())); r[i].l = "Part"; r[i].v = v[i]; }
+        else if (it[i] == MENU_SAVE) { snprintf(v[i], 48, ch ? "%u new" : "nothing new", ch); r[i].l = "Save changes"; r[i].v = v[i]; }
+        else if (it[i] == MENU_QUIT) { r[i].l = "Quit"; r[i].v = ch ? "saves first" : NULL; }
+        else r[i].l = "Close this menu";
+    }
+    h = scr_box_title_h() + n * scr_row_h() + 8;
+    if (w > 312) w = 312;
+    x = (W - w) / 2; y = (H - h) / 2;
+    scr_box(c, x, y, w, h, "Menu");
+    scr_rows(c, r, n, A.menu_sel, x + 5, y + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
+}
+
+/* The screen picker: the eight screens around the middle, each where its D-pad direction points */
+static void draw_picker(UiCanvas *c)
+{
+    int i, f = th.title, cw = 0, ch, gx = 8, gy, cx = W / 2, cy = H / 2;
+    for (i = 0; i < S_COUNT; i++) { int w = ui_text_w(f, scr_title(i)); if (w > cw) cw = w; }
+    cw += 16;
+    if (3 * cw + 2 * gx > W - 8) { f = th.body; cw = 0; for (i = 0; i < S_COUNT; i++) { int w = ui_text_w(f, scr_title(i)); if (w > cw) cw = w; } cw += 12; }
+    if (3 * cw + 2 * gx > W - 8) cw = (W - 8 - 2 * gx) / 3;
+    ch = ui_lh(f) + 14;
+    gy = (H - 3 * ch - 8) / 2 - ch / 2 > 18 ? 18 : 12;
+    ui_fill(c, 0, 0, W, H, 0xC0080A10u);
+    for (i = 0; i < S_COUNT; i++) {
+        int x = cx - cw / 2 + PICK_DX[i] * (cw + gx), y = cy - ch / 2 + PICK_DY[i] * (ch + gy), sel = i == A.pick_sel;
+        int tw = ui_text_w(f, scr_title(i));
+        ui_round(c, x, y, cw, ch, 4, sel ? C_YEL : scr_is_mockup(i) ? 0xFF3A3550u : C_BOXLN);
+        if (!sel) ui_round(c, x + 1, y + 1, cw - 2, ch - 2, 3, C_BOX);
+        ui_text_fit(c, x + (cw - (tw < cw - 8 ? tw : cw - 8)) / 2, y + 7, cw - 8, f, sel ? C_BLACK : scr_is_mockup(i) ? C_DIM : C_INK, scr_title(i));
+        if (i == A.cur && !sel) ui_fill(c, x + cw / 2 - 8, y + ch - 4, 16, 2, C_YEL);   /* where you are */
+    }
+    {
+        const char *l1 = A.pick_sel >= 0 ? "Let go of L1" : "Hold a direction", *l2 = A.pick_sel >= 0 ? "B: stay here" : "then let go of L1";
+        ui_text(c, cx - ui_text_w(th.hint, l1) / 2, cy - ui_lh(th.hint), th.hint, C_INK, l1);
+        ui_text(c, cx - ui_text_w(th.hint, l2) / 2, cy, th.hint, C_DIM, l2);
+    }
+}
+
+static void draw_top_layer(UiCanvas *c, double t)   /* everything over the screens, on screen coordinates */
+{
+    int oy = c->oy;
+    c->oy = oy + scr_top_h();
+    scr_draw_popups(c, A.cur, t);
+    c->oy = oy;
+    if (A.pick) draw_picker(c);
+    if (A.menu) draw_menu(c);
+}
+static long top_layer_key(double t)
+{
+    return scr_ver * 31L + (scr_toast_on(t) ? 7 : 0) + A.menu * 3 + A.menu_sel * 1009L + A.pick * 5003L + (A.pick_sel + 2) * 65537L + A.cur * 257L
+           + (app.song ? (long)md_song_changes(app.song) * 7919L : 0);
+}
+static int top_layer_used(double t) { return scr_popup_open() || scr_toast_on(t) || A.pick || A.menu; }
+
+/* ---- the slide: the new screen comes in from the direction it sits in the picker ---- */
+
+static int slide_off(double t, int *ox, int *oy)
+{
+    double p, e;
+    int sh = H - scr_top_h();
+    *ox = *oy = 0;
+    if (A.slide_t0 < 0) return 0;
+    p = (t - A.slide_t0) * 1000.0 / SLIDE_MS[app.slide_i];
+    if (p >= 1 || SLIDE_MS[app.slide_i] == 0) { A.slide_t0 = -1; return 0; }
+    e = 1 - (1 - p) * (1 - p) * (1 - p);
+    *ox = -A.dx * (int)(e * W + 0.5);
+    *oy = -A.dy * (int)(e * sh + 0.5);
+    return 1;
+}
+
+static void go(int to, double t)
+{
+    if (to == A.cur) return;
+    A.prev = A.cur;
+    A.from = A.cur; A.cur = to;
+    A.dx = PICK_DX[to]; A.dy = PICK_DY[to];
+    A.slide_t0 = SLIDE_MS[app.slide_i] ? t : -1;
+    scr_close_popup();
+}
+
+/* ---- drawing in software (pictures for checking on a PC) ---- */
+
+static void draw_soft(uint32_t *fb, double t, int load)
+{
+    UiCanvas c;
+    int top = scr_top_h();
+    ui_canvas(&c, fb, W, H, W);
+    scr_draw_top(&c, A.cur, load);
+    c.cy0 = top;
+    c.oy = top; scr_draw(&c, A.cur, t);
+    ui_noclip(&c);
+    c.ox = c.oy = 0;
+    draw_top_layer(&c, t);
+}
+
+static const char *g_frames_dir;
+static int g_frames_n;
+static void save_frame(void)
+{
+    char path[512];
+    FILE *f;
+    int k;
+    uint32_t *px;
+    if (!g_frames_dir || g_frames_n >= 600) return;
+    px = (uint32_t *)malloc((size_t)g_ow * (size_t)g_oh * 4);
+    if (px && SDL_RenderReadPixels(g_ren, NULL, SDL_PIXELFORMAT_ARGB8888, px, g_ow * 4) == 0) {
+        snprintf(path, sizeof path, "%s/frame-%03d.ppm", g_frames_dir, g_frames_n++);
+        if ((f = fopen(path, "wb")) != NULL) {
+            fprintf(f, "P6 %d %d 255\n", g_ow, g_oh);
+            for (k = 0; k < g_ow * g_oh; k++) { unsigned char c[3] = { (unsigned char)(px[k] >> 16), (unsigned char)(px[k] >> 8), (unsigned char)px[k] }; fwrite(c, 1, 3, f); }
+            fclose(f);
+        }
+    }
+    free(px);
+}
+
+/* Send a layer's new picture nb to its texture; ob is the one sent last time. Only runs of rows that changed (runs
+   closer than 8 rows are joined, as each send has a cost of its own). */
+static void send_layer(SDL_Texture *tx, const uint32_t *nb, const uint32_t *ob, int h, int *valid)
+{
+    int y = 0;
+    if (!*valid) {
+        SDL_Rect r = { 0, 0, W, h };
+        SDL_UpdateTexture(tx, &r, nb, W * 4);
+        M.rows += h; *valid = 1;
+        return;
+    }
+    while (y < h) {
+        int y0, last;
+        if (!memcmp(nb + y * W, ob + y * W, W * 4)) { y++; continue; }
+        y0 = last = y++;
+        while (y < h && y - last <= 8) { if (memcmp(nb + y * W, ob + y * W, W * 4)) last = y; y++; }
+        {
+            SDL_Rect r = { 0, y0, W, last - y0 + 1 };
+            SDL_UpdateTexture(tx, &r, nb + y0 * W, W * 4);
+            M.rows += last - y0 + 1;
+        }
+    }
+}
+
+static int make_textures(void)
+{
+    int i;
+    g_ltop = SDL_CreateTexture(g_ren, g_native, SDL_TEXTUREACCESS_STREAMING, W, H);
+    g_lpop = SDL_CreateTexture(g_ren, g_native, SDL_TEXTUREACCESS_STREAMING, W, H);
+    for (i = 0; i < S_COUNT; i++) g_lscr[i] = SDL_CreateTexture(g_ren, g_native, SDL_TEXTUREACCESS_STREAMING, W, H);
+    if (!g_ltop || !g_lpop) { app_log("textures failed: %s", SDL_GetError()); return 1; }
+    SDL_SetTextureBlendMode(g_lpop, SDL_BLENDMODE_BLEND);
+    ui_bgr = g_native == SDL_PIXELFORMAT_ABGR8888;
+    keys_reset();
+    return 0;
+}
+
+/* ---- one frame; returns 1 if it presented one ---- */
+
+static int frame(double t)
+{
+    int load = A.load_shown, ox, oy, sliding = slide_off(t, &ox, &oy), changed = 0, i;
+    double c0, c1;
+    long k = load * 7L + A.cur * 1009L;
+    UiCanvas c;
+    scr_poll(t);
+    if (k != g_ktop) {
+        c0 = cpu_s();
+        ui_canvas(&c, g_btop[g_itop ^ 1], W, H, W);
+        scr_draw_top(&c, A.cur, load);
+        c1 = cpu_s(); M.draw += c1 - c0;
+        send_layer(g_ltop, g_btop[g_itop ^ 1], g_btop[g_itop], scr_top_h(), &g_vtop);
+        g_itop ^= 1;
+        M.up += cpu_s() - c1;
+        g_ktop = k; changed |= 1;
+    }
+    for (i = 0; i < S_COUNT; i++) {
+        if (i != A.cur && !(sliding && i == A.from)) continue;
+        k = scr_ver * 1000003L + scr_anim(i, t) * 31L;
+        if (k == g_kscr[i]) continue;
+        c0 = cpu_s();
+        ui_canvas(&c, g_bscr[g_iscr[i] ^ 1][i], W, H, W);
+        scr_draw(&c, i, t);
+        c1 = cpu_s(); M.draw += c1 - c0;
+        send_layer(g_lscr[i], g_bscr[g_iscr[i] ^ 1][i], g_bscr[g_iscr[i]][i], H - scr_top_h(), &g_vscr[i]);
+        g_iscr[i] ^= 1;
+        M.up += cpu_s() - c1;
+        g_kscr[i] = k; changed |= 2;
+    }
+    k = top_layer_used(t) ? top_layer_key(t) : -1;
+    if (k != g_kpop) {
+        g_pop_empty = k == -1;
+        if (!g_pop_empty) {
+            c0 = cpu_s();
+            memset(g_bpop[g_ipop ^ 1], 0, sizeof g_bpop[0]);
+            ui_canvas(&c, g_bpop[g_ipop ^ 1], W, H, W);
+            draw_top_layer(&c, t);
+            c1 = cpu_s(); M.draw += c1 - c0;
+            send_layer(g_lpop, g_bpop[g_ipop ^ 1], g_bpop[g_ipop], H, &g_vpop);
+            g_ipop ^= 1;
+            M.up += cpu_s() - c1;
+        }
+        g_kpop = k; changed |= 4;
+    }
+    if (!changed && !sliding) return 0;
+    {
+        int top = scr_top_h(), sh = H - top;
+        SDL_Rect st = { 0, 0, W, top }, ss = { 0, 0, W, sh }, d, full = { 0, 0, W, H };
+        SDL_RenderClear(g_ren);
+        d.w = W; d.h = sh;
+        if (sliding) {
+            d.x = ox; d.y = top + oy; SDL_RenderCopy(g_ren, g_lscr[A.from], &ss, &d);
+            d.x = ox + A.dx * W; d.y = top + oy + A.dy * sh; SDL_RenderCopy(g_ren, g_lscr[A.cur], &ss, &d);
+        } else { d.x = 0; d.y = top; SDL_RenderCopy(g_ren, g_lscr[A.cur], &ss, &d); }
+        SDL_RenderCopy(g_ren, g_ltop, &st, &st);   /* the top bar last: screens sliding up pass under it */
+        if (!g_pop_empty) SDL_RenderCopy(g_ren, g_lpop, NULL, &full);
+        save_frame();
+        SDL_RenderPresent(g_ren);
+        M.frames++;
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ buttons */
+
+static int key_button(SDL_Keycode k)
+{
+    switch (k) {
+    case SDLK_UP: return B_UP; case SDLK_DOWN: return B_DOWN; case SDLK_LEFT: return B_LEFT; case SDLK_RIGHT: return B_RIGHT;
+    case SDLK_LCTRL: return B_A; case SDLK_LALT: return B_B; case SDLK_SPACE: return B_X; case SDLK_LSHIFT: return B_Y;
+    case SDLK_TAB: return B_L1; case SDLK_BACKSPACE: return B_R1; case SDLK_PAGEUP: return B_L2; case SDLK_PAGEDOWN: return B_R2;
+    case SDLK_RETURN: return B_START; case SDLK_ESCAPE: return B_SELECT;
+    default: return -1;
+    }
+}
+
+static void menu_press(int b, double t)
+{
+    int it[4], n = menu_items(it), d = b == B_RIGHT ? 1 : -1;
+    char m[160];
+    if (b == B_B || b == B_SELECT) { A.menu = 0; return; }
+    if (b == B_UP) { A.menu_sel = (A.menu_sel + n - 1) % n; return; }
+    if (b == B_DOWN) { A.menu_sel = (A.menu_sel + 1) % n; return; }
+    if (it[A.menu_sel] == MENU_PART && (b == B_LEFT || b == B_RIGHT)) { scr_comp_set_part(scr_comp_part() + d); return; }
+    if (b != B_A) return;
+    if (it[A.menu_sel] == MENU_SAVE) { app_save(m, sizeof m); A.menu = 0; scr_toast(m, t); }
+    else if (it[A.menu_sel] == MENU_QUIT) A.quit = 1;
+    else if (it[A.menu_sel] == MENU_CLOSE) A.menu = 0;
+}
+
+/* the picker: only presses choose (letting go of one half of a diagonal a moment before the other doesn't change it) */
+static void pick_dir(void)
+{
+    int dx = A.held[3] - A.held[2], dy = A.held[1] - A.held[0], s;
+    if (!dx && !dy) return;
+    s = pick_at(dx, dy);
+    if (s >= 0) A.pick_sel = s;
+}
+
+static void press(int b, double t)
+{
+    if (scr_buttons_test()) { scr_press(A.cur, b, t); return; }   /* the button test gets every button */
+    if (A.pick) {
+        if (b <= B_RIGHT) pick_dir();
+        else if (b == B_B) A.pick = 0;
+        return;
+    }
+    if (A.menu) { menu_press(b, t); return; }
+    if (b == B_SELECT) { A.menu = 1; A.menu_sel = 0; return; }
+    if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
+    if (b == B_R1) return;   /* free for now */
+    scr_press(A.cur, b, t);
+}
+
+static void release(int b, double t)
+{
+    if (scr_buttons_test()) { scr_release(A.cur, b, t); return; }
+    if (b != B_L1 || !A.pick) return;
+    A.pick = 0;
+    if (A.pick_sel >= 0) go(A.pick_sel, t);
+    else if (t - A.pick_t0 < 0.3) go(A.prev, t);   /* a quick tap: back to the last screen */
+}
+
+/* MD_PRESS: buttons pressed by the app itself, for checking on a PC: "song:Start,wait:3,pads:A,..." where a screen
+   name goes to that screen, wait:s waits, and a button name presses it (and lets go) */
+static const char *g_auto; static double g_auto_next;
+static void auto_press(double t)
+{
+    static const char *names[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select" };
+    char tok[32];
+    int n = 0, i;
+    if (!g_auto || !*g_auto || t < g_auto_next) return;
+    while (g_auto[n] && g_auto[n] != ',' && n < 31) { tok[n] = g_auto[n]; n++; }
+    tok[n] = 0;
+    g_auto += n; if (*g_auto == ',') g_auto++;
+    if (!strncmp(tok, "wait:", 5)) { g_auto_next = t + atof(tok + 5); return; }
+    for (i = 0; i < S_COUNT; i++) if (!strcasecmp(tok, scr_title(i))) { go(i, t); A.slide_t0 = -1; app_log("auto: %s", tok); return; }
+    for (i = 0; i < B_COUNT; i++) if (!strcmp(tok, names[i])) { press(i, t); release(i, t); app_log("auto: %s", tok); return; }
+    app_log("auto: don't know %s", tok);
+}
+
+/* ------------------------------------------------------------------ pictures for checking on a PC */
+
+static void shots(const char *dir)
+{
+    int st, sz, s, k;
+    char path[512];
+    for (st = 0; st < 2; st++) for (sz = 0; sz < 3; sz++) {
+        app.style = st; app.size = sz; scr_theme(st, sz);
+        for (s = 0; s <= S_COUNT + 3; s++) {
+            FILE *f;
+            double t = 7.3;
+            A.menu = 0; A.pick = 0;
+            A.cur = s < S_COUNT ? s : s == S_COUNT ? S_PADS : s == S_COUNT + 1 ? S_CATCHES : S_PADS;
+            if (s == S_COUNT) A.menu = 1;
+            if (s == S_COUNT + 1) scr_press(S_CATCHES, B_A, t);
+            if (s == S_COUNT + 2) { scr_close_popup(); scr_press(S_PADS, B_X, t); }
+            if (s == S_COUNT + 3) { scr_close_popup(); A.pick = 1; A.pick_sel = S_SONG; }
+            scr_poll(t);
+            draw_soft(g_fb, t, 21);
+            scr_close_popup();
+            snprintf(path, sizeof path, "%s/%s-%s-%d.ppm", dir, st ? "smooth" : "pixel", SIZE_NAME[sz], s);
+            if (!(f = fopen(path, "wb"))) continue;
+            fprintf(f, "P6 %d %d 255\n", W, H);
+            for (k = 0; k < W * H; k++) { unsigned char px[3] = { (unsigned char)(g_fb[k] >> 16), (unsigned char)(g_fb[k] >> 8), (unsigned char)g_fb[k] }; fwrite(px, 1, 3, f); }
+            fclose(f);
+        }
+        A.pick = 0;
+    }
+}
+
+/* ------------------------------------------------------------------ main */
+
+static double g_t0;
+static double app_t(void) { return now_s() - g_t0; }
+
+int main(int argc, char **argv)
+{
+    char logpath[1024];
+    const char *home = getenv("HOME"), *test_secs = getenv("MD_TEST_SECONDS"), *shot_dir = getenv("MD_SHOTS");
+    SDL_RendererInfo ri;
+    double last_log, t;
+    int i;
+    (void)argc; (void)argv;
+    g_home = home ? home : ".";
+
+    snprintf(logpath, sizeof logpath, "%s/md-app.log", g_home);
+    if (!shot_dir) g_log = fopen(logpath, "w");
+    memset(&A, 0, sizeof A);
+    A.slide_t0 = -1; A.prev = S_PADS;
+    cfg_load();
+    if (SDL_Init(SDL_INIT_TIMER) == 0) g_pf = (double)SDL_GetPerformanceFrequency(); else g_pf = 1e9;
+    app_log("Music Director handheld, Build %s. Log: %s", BUILD, logpath);
+    find_song(g_home);
+    g_text_t = now_s();
+    scr_theme(app.style, app.size);
+    scr_init();
+    if (shot_dir) { shots(shot_dir); return 0; }
+
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) { app_log("SDL_Init failed: %s", SDL_GetError()); return 1; }
+#ifdef MD_HANDHELD
+    g_win = SDL_CreateWindow("Music Director", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, W, H, SDL_WINDOW_FULLSCREEN);
+#else
+    g_win = SDL_CreateWindow("Music Director (desktop)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W * 3, H * 3, SDL_WINDOW_RESIZABLE);
+#endif
+    if (!g_win) { app_log("window failed: %s", SDL_GetError()); return 1; }
+    g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, 0);
+    if (!g_ren) { app_log("renderer failed: %s", SDL_GetError()); return 1; }
+    SDL_GetRendererInfo(g_ren, &ri);
+    fit_output();
+    SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
+    {   /* the colour order the graphics chip takes, so SDL needn't swap every pixel (screen test 3) */
+        int has_argb = 0, has_abgr = 0;
+        for (i = 0; i < (int)ri.num_texture_formats; i++) {
+            if (ri.texture_formats[i] == SDL_PIXELFORMAT_ARGB8888) has_argb = 1;
+            if (ri.texture_formats[i] == SDL_PIXELFORMAT_ABGR8888) has_abgr = 1;
+        }
+        g_native = has_argb || !has_abgr ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_ABGR8888;
+        if (getenv("MD_FORCE_ABGR")) g_native = SDL_PIXELFORMAT_ABGR8888;
+    }
+    if (make_textures()) return 1;
+    SDL_ShowCursor(SDL_DISABLE);
+    app_log("SDL %s video, renderer %s, pictures as %s, output %d x %d", SDL_GetCurrentVideoDriver(), ri.name, SDL_GetPixelFormatName(g_native), g_ow, g_oh);
+    live_open();
+    g_frames_dir = getenv("MD_FRAMES");
+    g_auto = getenv("MD_PRESS");
+    set_nice(10);   /* the sound goes first (screen tests 2 and 3: this costs the drawing nothing) */
+    app_log("text %s %s, slides %d ms, pads volume %.0f%%, drawing thread niceness %d", app.style ? "smooth" : "pixel", SIZE_NAME[app.size],
+            SLIDE_MS[app.slide_i], app.pad_vol * 100, A.nice);
+
+    g_t0 = now_s();
+    measure_start();
+    last_log = app_t();
+    while (!A.quit) {
+        SDL_Event ev;
+        t = app_t();
+        while (SDL_PollEvent(&ev)) {
+            int b;
+            if (ev.type == SDL_QUIT) A.quit = 1;
+            if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { fit_output(); keys_reset(); }
+            if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) continue;
+            if ((b = key_button(ev.key.keysym.sym)) < 0) continue;
+            if (b <= B_RIGHT) A.held[b] = ev.type == SDL_KEYDOWN;
+            if (ev.type == SDL_KEYUP) { release(b, t); continue; }
+            if (ev.key.repeat && (b > B_RIGHT || A.pick || scr_buttons_test())) continue;   /* only the D-pad repeats, not in the picker */
+            press(b, t);
+        }
+        auto_press(t);
+        if (test_secs && t > atof(test_secs)) A.quit = 1;
+        if (t - A.load_t > 0.25) { A.load_shown = (int)(100 * g_live.load_avg + 0.5); A.load_t = t; }
+        if (t - last_log >= 30) {
+            double wall = now_s() - M.t0, busy = 0, aud = 0, pk = 0;
+            if (g_dev) { SDL_LockAudioDevice(g_dev); busy = g_live.win_busy; aud = g_live.win_audio; pk = g_live.win_peak; SDL_UnlockAudioDevice(g_dev); }
+            app_log("%.0f s: %.1f frames a second, drawing thread %.1f%% of the chip (drawing %.1f%%, sending %.1f%%), %.0f rows a frame; sound %.1f%% (worst %.0f%%), gaps %d; screen %s",
+                    t, M.frames / wall, 100 * (cpu_s() - M.c0) / wall, 100 * M.draw / wall, 100 * M.up / wall, M.frames ? (double)M.rows / M.frames : 0,
+                    aud > 0 ? 100 * busy / aud : 0, 100 * pk, g_live.gaps - M.gaps0, scr_title(A.cur));
+            measure_start();
+            last_log = t;
+        }
+        if (!frame(t)) SDL_Delay(4);
+        else if (!(ri.flags & SDL_RENDERER_PRESENTVSYNC)) SDL_Delay(12);
+    }
+    if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
+    app_log("quit: sound gaps %d in all", g_live.gaps);
+    if (g_dev) SDL_CloseAudioDevice(g_dev);
+    if (app.player) md_player_free(app.player);
+    if (g_live.e) md_destroy(g_live.e);
+    if (app.song) md_song_free(app.song);
+    free(g_text);
+    SDL_DestroyRenderer(g_ren);
+    SDL_DestroyWindow(g_win);
+    SDL_Quit();
+    if (g_log) fclose(g_log);
+    return 0;
+}

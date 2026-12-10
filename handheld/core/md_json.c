@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { const char *s, *end, *start; char *err; size_t errlen; int depth; } P;
+typedef struct { const char *s, *end, *start; char *err; size_t errlen; int depth, keep; } P;
 
 static int fail(P *p, const char *what)
 {
@@ -152,6 +152,10 @@ static MdJson *value(P *p)
             if (e == tmp + n) {
                 if (!(j = node(MDJ_NUM))) { fail(p, "out of memory"); return NULL; }
                 j->num = d; p->s += n;
+                if (p->keep) {   /* the number's own text, to write it back exactly */
+                    if (!(j->str = (char *)malloc(n + 1))) { free(j); fail(p, "out of memory"); return NULL; }
+                    memcpy(j->str, tmp, n + 1); j->len = n;
+                }
                 return j;
             }
         }
@@ -162,11 +166,13 @@ static MdJson *value(P *p)
     return NULL;
 }
 
-MdJson *md_json_parse(const char *text, size_t len, char *err, size_t errlen)
+MdJson *md_json_parse(const char *text, size_t len, char *err, size_t errlen) { return md_json_parse_ex(text, len, 0, err, errlen); }
+
+MdJson *md_json_parse_ex(const char *text, size_t len, int keep_numbers, char *err, size_t errlen)
 {
     P p;
     MdJson *j;
-    p.s = p.start = text; p.end = text + len; p.err = err; p.errlen = errlen; p.depth = 0;
+    p.s = p.start = text; p.end = text + len; p.err = err; p.errlen = errlen; p.depth = 0; p.keep = keep_numbers;
     if (err && errlen) err[0] = 0;
     j = value(&p);
     if (!j) return NULL;
@@ -272,13 +278,15 @@ void md_json_num_text(double d, char out[32])
     *q = 0;
 }
 
-/* a float setting as the fewest digits that are the same float, as a number for md_json_num_text */
-double md_json_float_value(float f)
+/* a float setting as the fewest digits that read back as the same float (settings on the phone's slider steps, such
+   as 1.05 or -2.5, come out as written there) */
+void md_json_float_text(float f, char out[32])
 {
-    char tmp[40];
     int p;
-    for (p = 1; p <= 9; p++) { snprintf(tmp, sizeof tmp, "%.*g", p, (double)f); if ((float)strtod(tmp, NULL) == f) break; }
-    return strtod(tmp, NULL);
+    if (f != f || f - f != 0) { strcpy(out, "null"); return; }
+    if (f == 0) { strcpy(out, "0"); return; }
+    for (p = 1; p <= 9; p++) { snprintf(out, 32, "%.*g", p, (double)f); if ((float)strtod(out, NULL) == f) break; }
+    if (strchr(out, 'e')) { char t[32]; md_json_num_text((double)f, t); strcpy(out, t); }   /* not on any slider step: JavaScript's form */
 }
 
 static void put_str(Out *o, const char *s, size_t len)
@@ -322,7 +330,10 @@ static void write_value(Out *o, const MdJson *j)
     case MDJ_NULL: puts_(o, "null"); break;
     case MDJ_FALSE: puts_(o, "false"); break;
     case MDJ_TRUE: puts_(o, "true"); break;
-    case MDJ_NUM: md_json_num_text(j->num, num); puts_(o, num); break;
+    case MDJ_NUM:
+        if (j->str) put(o, j->str, j->len);   /* the number's text as read (md_json_parse_ex) or as set */
+        else { md_json_num_text(j->num, num); puts_(o, num); }
+        break;
     case MDJ_STR: put_str(o, j->str ? j->str : "", j->str ? j->len : 0); break;
     case MDJ_ARR: case MDJ_OBJ:
         put(o, j->type == MDJ_ARR ? "[" : "{", 1);

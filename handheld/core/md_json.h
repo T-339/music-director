@@ -15,7 +15,7 @@ typedef enum { MDJ_NULL, MDJ_FALSE, MDJ_TRUE, MDJ_NUM, MDJ_STR, MDJ_ARR, MDJ_OBJ
 typedef struct MdJson {
     MdJsonType type;
     double num;                 /* MDJ_NUM */
-    char *str;                  /* MDJ_STR: the text, decoded to UTF-8 and ended with a 0 */
+    char *str;                  /* MDJ_STR: the text, decoded to UTF-8 and ended with a 0; MDJ_NUM: its own text, or NULL */
     size_t len;                 /* MDJ_STR: bytes; MDJ_ARR and MDJ_OBJ: how many items */
     char *key;                  /* the item's name, when it is inside an object */
     struct MdJson *child;       /* first item of an array or object */
@@ -24,6 +24,10 @@ typedef struct MdJson {
 
 /* Read a JSON text. Returns NULL if it isn't valid JSON (err, if given, says where). */
 MdJson *md_json_parse(const char *text, size_t len, char *err, size_t errlen);
+/* The same, and with keep_numbers each number also keeps its own text (in str and len), which md_json_write writes
+ * back as it was. Some C libraries (uClibc on the RG280V) don't read every number back to exactly the same value,
+ * so this is how a backup is written again without changing the numbers it doesn't mean to. */
+MdJson *md_json_parse_ex(const char *text, size_t len, int keep_numbers, char *err, size_t errlen);
 void md_json_free(MdJson *j);
 
 /* Reading. All of them accept NULL (an item that isn't there) and then give the fallback. */
@@ -38,7 +42,7 @@ int md_json_is(const MdJson *j, MdJsonType t);
  * the same escapes), so a tree read and written again comes out as the same text. Free the result with free(). */
 char *md_json_write(const MdJson *j, size_t *outlen);
 void md_json_num_text(double d, char out[32]);        /* a number as JavaScript writes it */
-double md_json_float_value(float f);                  /* a float setting as the shortest number that is that float */
+void md_json_float_text(float f, char out[32]);       /* a float setting as the fewest digits that are that float */
 /* Changing a tree: a new item (with a name, for an object; link it in yourself), and a string's text. */
 MdJson *md_json_new(MdJsonType t, const char *key);
 int md_json_set_str(MdJson *j, const char *s, size_t len);

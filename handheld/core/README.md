@@ -16,8 +16,8 @@ Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 | `md_internal.h` | The engine's inner parts (voices, filters, reverb), shared by the two `.c` files |
 | `md_engine.c` | The building blocks: Web Audio-style parameter ramps, oscillators, filters, plucked strings, the mix and effects |
 | `md_inst.c` | The instruments, drums, pads, bass and guitar chords, each one a port of its JavaScript recipe |
-| `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement |
-| `md_json.h`, `md_json.c` | A small JSON reader for the backup file |
+| `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement. Also what the handheld's screens use: pad and catch details, moving pads, pad sound settings, stars, play now, stop all pads, a catch played alone, and saving those changes back as a backup the phone loads (`md_song_save`) |
+| `md_json.h`, `md_json.c` | A small JSON reader for the backup file, and a writer that gives what `JSON.stringify` would |
 
 The tools that test it are in `handheld/tools/`:
 
@@ -29,6 +29,9 @@ The tools that test it are in `handheld/tools/`:
 | `md_play.c` | Plays a backup's song, one section or some pads through md-core and writes a WAV file |
 | `web_song.js` | Plays the same through the whole web app in headless Chromium; also makes a demo backup |
 | `song_compare.py` | Plays a backup's song, each section and each pad both ways and compares them |
+| `md_song_test.c` | Checks the calls the handheld's screens use, and saving (`make test-api`) |
+| `save_check.js` | Lists what a backup saved on the handheld changed, next to the one it came from |
+| `phone_load_check.js` | Loads a backup into the phone app through its own restore button, in headless Chromium |
 
 ## Building and testing
 
@@ -38,6 +41,7 @@ From `handheld/`:
 make            # builds build/md_render for this computer
 make test       # renders all the test cases with both engines and compares them (needs numpy, Node, Playwright)
 make test-song  # plays a backup both ways and compares (BACKUP=file.json; default: a demo backup it makes)
+make test-api   # checks the song calls the handheld uses, and that saving changes only what it should
 make rg280v CROSS=<toolchain prefix>   # md_render and md_play for the RG280V, to time them there
 ```
 

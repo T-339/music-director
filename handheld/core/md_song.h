@@ -105,6 +105,10 @@ typedef struct {
     unsigned pads_playing;     /* bit i: pad i is playing */
     unsigned pads_queued;      /* bit i: pad i is waiting to start or stop */
     int listening;             /* the catch playing alone (md_player_listen), or -1 */
+    int pad_at[16];            /* a waiting pad: the clock's step it starts or stops on */
+    int pad_start[16];         /* a playing pad: the step it started on (its loop counts from there) */
+    int block;                 /* the song line's block being played (0 = the first), -1 for the drums' intro or ending */
+    double next_time;          /* when (engine seconds) the clock's next step, `step`, is due */
 } MdPlayerState;
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
 

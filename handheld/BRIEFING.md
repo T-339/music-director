@@ -254,6 +254,16 @@ sequencer. Measure early and adjust.
   without it: each pad's sound settings (volume, EQ, tone, reverb, echo, pan; already in md-core), the Pads volume
   for all pads (in md-core; the phone forgets it on reload, a web app bug noted above), and the band's mixer and
   effects (Phase 3, with the band).*
+  ***MD Build 1 (10 December): `handheld/app`.** The first build of the app itself, from the screen tests' picker
+  and drawing. Pads, Catches, Song and Settings play Terry's song with md-core: pads on the loop (A) or straight
+  away (Y), Start stops all pads at the next bar, R2 moves a pad (playing pads keep playing), X opens the pad's
+  sound settings in the phone's units and steps; catches starred first with stars to change, and "play alone" (Y);
+  the song from the top or any block, and section loops; the Pads volume, text and slides in Settings (kept in
+  `md-handheld.cfg`). Saving writes `music-director-backup-handheld.json` in Home with the moved pads, pad
+  settings and stars; every other part of the backup comes back byte for byte (checked on the PC and under the
+  MIPS emulator; uClibc reads some numbers back a hair off, so the writer keeps each number's own text), and the
+  phone app loads it through its own restore button (tools/phone_load_check.js). Band, Compose, Drums and Media are
+  still the mock-up, marked as such.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

@@ -36,7 +36,7 @@ const server = http.createServer((q, r) => {
 
   const fp = JSON.parse(bk.data['music-director-pads'] || '[]'), fc = JSON.parse(bk.data['music-director-clips'] || '[]');
   let bad = 0;
-  console.log('the app said: ' + msg.split('\n')[0]);
+  console.log('the app said: ' + (msg.split('\n').find((l) => l.startsWith('Backup from')) || msg.split('\n')[0]));
   got.pads.forEach((x, i) => {
     const want = fp[i] || {};
     const ok = (x.clipId || null) === (want.clipId || null) && JSON.stringify(x.fx || null) === JSON.stringify(want.fx || null);

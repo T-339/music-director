@@ -1441,9 +1441,12 @@ void md_player_state(const MdPlayer *p, MdPlayerState *o)
     memset(o, 0, sizeof *o);
     o->running = p->running; o->song_on = p->sp_on; o->step = abs_step(p);
     o->item = p->sp_idx; o->items = p->nlist; o->listening = p->live;
+    o->block = p->sp_on && p->sp_what == 0 && p->sp_idx >= 0 && p->sp_idx < p->nlist ? p->list[p->sp_idx].chip : -1;
+    o->next_time = p->next_time;
     for (i = 0; i < NPAD; i++) {
         if (p->pads[i].playing) o->pads_playing |= 1u << i;
         if (p->pads[i].queued) o->pads_queued |= 1u << i;
+        o->pad_at[i] = p->pads[i].at; o->pad_start[i] = p->pads[i].start;
     }
 }
 
@@ -1548,11 +1551,14 @@ static MdJson *obj_put(MdJson *o, const char *key, MdJsonType t)
     *tail = c; o->len++;
     return c;
 }
-static int put_num(MdJson *o, const char *key, double v)
+/* o[key] = a number, written as text (so the C library's reading of numbers can't change it) */
+static int put_num(MdJson *o, const char *key, const char *text)
 {
     MdJson *c = obj_put(o, key, MDJ_NUM);
-    if (!c) return -1;
-    c->num = v;
+    size_t n = strlen(text);
+    if (!c || !(c->str = (char *)malloc(n + 1))) return -1;
+    memcpy(c->str, text, n + 1); c->len = n;
+    c->num = strtod(text, NULL);
     return 0;
 }
 
@@ -1636,8 +1642,10 @@ static MdJson *save_pads(const MdSong *s, MdJson *old)
             for (k = 0; k < 10; k++) {
                 float v = fx_field(&s->pads[i].fx, k);
                 const MdJson *o = md_json_get(fx, fx_keys[k]);
+                char t[32];
                 if (o && o->type == MDJ_NUM && (float)o->num == v) continue;   /* unchanged: keep its exact number */
-                if (put_num(fx, fx_keys[k], md_json_float_value(v))) goto fail;
+                md_json_float_text(v, t);
+                if (put_num(fx, fx_keys[k], t)) goto fail;
             }
         }
     }
@@ -1659,7 +1667,9 @@ static int save_clips(const MdSong *s, MdJson *clips)
         if (s->clips[i].stars_set) {
             const MdJson *o = md_json_get(c, "stars");
             if (!(o && o->type == MDJ_NUM && o->num == s->clips[i].stars)) {
-                if (put_num(c, "stars", s->clips[i].stars) || !obj_put(c, "saved", MDJ_TRUE)) return -1;
+                char t[8];
+                snprintf(t, sizeof t, "%d", s->clips[i].stars);
+                if (put_num(c, "stars", t) || !obj_put(c, "saved", MDJ_TRUE)) return -1;
             }
         }
         i++;
@@ -1691,7 +1701,7 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     char *out = NULL;
     int i, pads_changed = 0, stars_changed = 0;
     if (err && errlen) err[0] = 0;
-    root = md_json_parse(orig, len, err, errlen);
+    root = md_json_parse_ex(orig, len, 1, err, errlen);
     data = obj_item(root, "data");
     if (!root || !data || data->type != MDJ_OBJ) { if (err && errlen && !err[0]) snprintf(err, errlen, "That isn't a Music Director backup"); goto done; }
     for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i]) pads_changed = 1;
@@ -1699,7 +1709,7 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     if (pads_changed) {
         MdJson *old = NULL, *arr;
         const char *t = md_json_str(obj_item(data, "music-director-pads"));
-        if (t) old = md_json_parse(t, strlen(t), NULL, 0);
+        if (t) old = md_json_parse_ex(t, strlen(t), 1, NULL, 0);
         arr = save_pads(s, old);
         md_json_free(old);
         if (!arr || set_data(data, "music-director-pads", arr)) { md_json_free(arr); goto nomem; }
@@ -1707,7 +1717,7 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     }
     if (stars_changed) {
         const MdJson *t = obj_item(data, "music-director-clips");
-        if (md_json_str(t) && (clips = md_json_parse(t->str, t->len, NULL, 0)) != NULL) {
+        if (md_json_str(t) && (clips = md_json_parse_ex(t->str, t->len, 1, NULL, 0)) != NULL) {
             if (save_clips(s, clips) || set_data(data, "music-director-clips", clips)) goto nomem;
         }
     }

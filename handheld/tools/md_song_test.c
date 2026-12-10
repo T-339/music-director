@@ -71,7 +71,7 @@ int main(int argc, char **argv)
     {
         size_t n2;
         char *t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err), *t1;
-        MdJson *j = md_json_parse(text, len, NULL, 0);
+        MdJson *j = md_json_parse_ex(text, len, 1, NULL, 0);
         size_t n1 = 0;
         t1 = j ? md_json_write(j, &n1) : NULL;   /* the file as the web app writes one (JSON.stringify): no spaces */
         md_json_free(j);

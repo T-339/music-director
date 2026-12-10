@@ -1,0 +1,42 @@
+/* app.h: what the screens (screens.c) need from the app (main.c): your song, the player, the sound thread's
+ * lock, and the app's own settings. */
+#ifndef APP_H
+#define APP_H
+
+#include <stddef.h>
+#include "md_core.h"
+#include "md_song.h"
+
+typedef struct {
+    MdSong *song;              /* NULL when there's no backup in the home folder */
+    MdPlayer *player;          /* NULL without a song or without sound */
+    char file[96];             /* the backup's file name */
+    float bpm;
+    /* the app's settings (kept in md-handheld.cfg in the home folder) */
+    int style, size, slide_i;  /* text: 0 pixel, 1 smooth; 0 small, 1 medium, 2 large; slide length (app_slide_ms) */
+    float pad_vol;             /* the Pads volume, 0..1.5 (st.padVol) */
+    /* the sound */
+    int rate, buffer, voices;
+} App;
+extern App app;
+
+/* Hold the lock around every md_player and md_song change, and around md_player_state. */
+void app_lock(void);
+void app_unlock(void);
+/* The clock's position as heard now, in 16th-note steps (with a fraction), from a state read under the lock. */
+double app_heard_step(const MdPlayerState *ps);
+
+int app_slide_ms(int i);   /* i 0..5 */
+void app_set_text(int style, int size);
+void app_set_slides(int i);
+void app_set_pad_volume(float v);
+/* Save the handheld's changes as a backup the phone can load (music-director-backup-handheld.json in the home
+ * folder). Returns 0 when saved; msg says what happened, for a toast. */
+int app_save(char *msg, size_t n);
+void app_quit(void);
+void app_log(const char *fmt, ...);
+/* For Settings: the battery's charge (-1 unknown), the storage card's free space in GB (-1 unknown). */
+int app_battery(void);
+double app_free_gb(void);
+
+#endif
