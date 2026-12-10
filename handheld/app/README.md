@@ -1,4 +1,4 @@
-# MD Build 3: your song on the RG280V: pads, catches, recording and the song line
+# MD Build 3.1: your song on the RG280V: pads, catches, recording and the song line
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -7,7 +7,9 @@ The handheld app itself. It plays your song from the phone with md-core:
 - **Catches** shows your shelf, starred first, with stars you can change. You can play a catch on its own, keep or
   leave out its layers, and **put it on a pad** (new in Build 3). Pads can be emptied too.
 - **Song** plays the song from the top or from any block, or loops a section. You can **add and take out blocks of
-  the song line, and undo a section's last take** (new in Build 3), as on the phone's Song tab.
+  the song line, and undo a section's last take** (new in Build 3), as on the phone's Song tab. Build 3.1 adds
+  **the ready-made song lines, clearing the line, and a section's bars: play from a bar, repeat it, delete it, or
+  clear the section**, and each pad's **turnaround**.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
@@ -22,7 +24,7 @@ top and play nothing; they come in later phases.
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 3** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 3.1** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -40,6 +42,7 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | L2 | record into a section (below); while recording, L2 stops |
 | Pad settings | Up/Down, Left/Right | the phone's pad sheet: volume, bass, middle, treble, tone, reverb, echo and pan, in the phone's steps. Changes are heard from the pad's next notes |
 | | A on "Move this pad" | move it, as with R2 |
+| | Left/Right or A on "Turnaround" | off, when the pad ends, or every loop (only for pads 32 steps long or more), as the phone's turnaround button. Heard from the pad's next turnaround |
 | | A on "Put the sound back to normal" | all eight settings back to the start |
 | | A on "Empty this pad", twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
 | | Y | start or stop the pad straight away, to hear the change |
@@ -53,10 +56,18 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | Song | Left/Right | pick a block of the song line |
 | | A | play the song from that block |
 | | Start | play the song from the top, or stop |
-| | X | add a block after the picked one: pick the section and press A (the phone's "+ A") |
+| | X | add a block after the picked one: pick the section and press A (the phone's "+ A"). Below the sections are the phone's ready-made lines ("Make it A B A B C B", "A A B A", "A B A B") and "Clear the line": A twice. A ready-made line makes any section it needs that isn't there yet, empty; empty sections are skipped when the song plays |
 | | Y | take the picked block out of the song line (the phone's "Remove the picked block") |
 | | Down, then A | loop a section |
 | | Down, then Y twice | undo that section's last take: its bars go back to before the take (the phone's "Undo last take"). Not while recording into it |
+| | Down, then X | the section's bars (below) |
+| Section's bars | Left/Right | pick a bar (L2/R2: 8 bars at a time). The row shows how many pads play in it |
+| | A on "Play from this bar" | play the section once from that bar |
+| | A on "Repeat this bar" | a copy of the bar goes in after it (the phone's "Repeat") |
+| | A on "Delete this bar", twice | the bar is taken out (the phone's "Delete") |
+| | A on "Undo last take", twice | as Y twice on the Song screen |
+| | A on "Clear section", twice | all its bars and takes go (the phone's "Clear section"). Unlike the phone, a song playing isn't stopped: it plays on, and the cleared section plays nothing |
+| | B | close. None of these work while recording into that section |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -122,8 +133,22 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   press of Y, as the phone asks "Sure?" before clearing things. The section's copies of catches stay, as on the
   phone.
 
-Not yet on the handheld: changing a pad's turnaround, repeating or deleting single bars, editing a bar's cells,
-clearing a section, and the song line's ready-made patterns. The phone does those.
+Not yet on the handheld: editing a bar's cells (the phone's cell editor). The phone does that.
+
+## Build 3.1: turnarounds, single bars and ready-made song lines
+
+Terry asked for all of the phone-only features left after Build 3 ("that kind of versatility is vital"):
+
+- **A pad's turnaround** (the phone's `turnButton`): off → when the pad ends → every loop (only if the pad is
+  32 steps long or more) → off. Saved as the phone writes `turn` (`false`, `'end'`, `'every'`), on empty pads too.
+- **Single bars** of a section: play from a bar (once), repeat a bar (a copy goes in after it; later takes move up
+  one), delete a bar (later takes move down one; takes past the end go). The section's copies of catches stay.
+- **Clear section**: `bars` and `takes` emptied. The phone also stops the song; the handheld lets it play on, and
+  the empty section plays nothing.
+- **Ready-made song lines** (`ABABCB`, `AABA`, `ABAB`) and **Clear the line**, as the phone's buttons: missing
+  sections are made empty (`{bars: [], takes: []}`).
+
+All are saved as the phone writes them and checked by `tools/save_check.js` and `tools/phone_load_check.js`.
 
 ## The sound's load (Build 2)
 

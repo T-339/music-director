@@ -75,6 +75,9 @@ int md_song_put_on_pad(MdSong *s, int catch_index);
 void md_song_empty_pad(MdSong *s, int pad);
 /* The shelf's layer buttons (c.keep[k]): pads and "play alone" play only the kept layers, from their next notes. */
 void md_song_set_keep(MdSong *s, int catch_index, int lane, int keep);
+/* The pad's turnaround (p.turn): 0 off, 1 when it ends, 2 every loop (the phone offers 2 only for loops of 2 bars
+ * or more). Heard from the pad's next bars. */
+void md_song_set_turn(MdSong *s, int pad, int turn);
 
 /* The backup again, with the handheld's changes, for the web app (or the handheld) to load: every other part
  * is written exactly as it was. text: the backup as it was loaded, or as last saved. Only the pads list and
@@ -93,6 +96,7 @@ void md_player_free(MdPlayer *p);
 
 void md_player_song(MdPlayer *p, int from_block);       /* "Play the song" (from a block of the song line, 0 = the start) */
 void md_player_section(MdPlayer *p, char section, int loop);   /* play a section once, or loop it */
+void md_player_section_from(MdPlayer *p, char section, int bar);   /* "From bar n": the section from bar n (0 = the first), once */
 void md_player_pad(MdPlayer *p, int pad);               /* press a pad (0..15): start or stop it, on the launch timing */
 void md_player_pad_now(MdPlayer *p, int pad);           /* start or stop a pad straight away */
 void md_player_stop_pads(MdPlayer *p);                  /* "Stop all pads": the ones playing stop at the next bar */
@@ -141,6 +145,18 @@ int md_song_line_remove(MdSong *s, int at);
  * or -1 if it has no takes. Not while recording into that section. */
 int md_song_takes(const MdSong *s, char name);
 int md_song_undo_take(MdSong *s, char name);
+/* A section's bars, as the Song tab changes them (hold the player's lock; not while recording into it). A song or
+ * section playing carries on, reading the bars as they are now. Each returns 0, or -1 (no such section or bar, or
+ * out of memory). entries: the pads (and drum machine) playing in bar b, or -1. repeat: a copy goes in after bar b
+ * (the player, or NULL, makes room). delete: bar b goes. clear: no bars and no takes. */
+int md_song_bar_entries(const MdSong *s, char name, int b);
+int md_song_bar_repeat(MdSong *s, MdPlayer *p, char name, int b);
+int md_song_bar_delete(MdSong *s, char name, int b);
+int md_song_section_clear(MdSong *s, char name);
+/* The song line made a ready-made pattern ("ABABCB", "AABA", "ABAB"), making the sections it needs (empty), or
+ * cleared. Return 0, or -1 (more than 8 sections, or out of memory). */
+int md_song_line_pattern(MdSong *s, MdPlayer *p, const char *pattern);
+int md_song_line_clear(MdSong *s);
 
 typedef struct {
     int running;               /* the clock is running */

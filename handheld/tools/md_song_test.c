@@ -392,6 +392,53 @@ int main(int argc, char **argv)
             CHECK(i1.section_bars[i] == 0, "section %c is empty, and stays in the song (%s)", rec_sec, i1.order);
             play(4 * bar);
             md_player_stop(P);
+            /* Build 3.1: turnarounds, repeating and deleting bars, clearing a section, ready-made lines */
+            {
+                char A = i1.sections[0], nm[2] = { 0, 0 };
+                int nb = i1.section_bars[0], e0, ok;
+                md_song_pad(S, b, &pi);
+                md_song_set_turn(S, b, 2); md_song_set_turn(S, b, 7);
+                md_song_pad(S, b, &pb);
+                CHECK(pb.turn == 2 && md_song_changes(S) > 0, "pad %d's turnaround goes to every loop (was %d); a value it can't be changes nothing", b + 1, pi.turn);
+                takes = md_song_takes(S, A);
+                e0 = md_song_bar_entries(S, A, 0);
+                md_player_section(P, A, 1);
+                play(bar * 0.5);
+                ok = md_song_bar_repeat(S, P, A, 0) == 0;
+                md_song_info(S, &i1);
+                CHECK(ok && i1.section_bars[0] == nb + 1 && md_song_bar_entries(S, A, 1) == e0 && md_song_takes(S, A) == takes,
+                      "repeat bar 1 of %c, while it plays: %d bars, the copy has the same %d pads", A, i1.section_bars[0], e0);
+                loud = play(3 * bar);
+                CHECK(state().song_on && loud > 0.001, "it plays on (level %.3f)", loud);
+                CHECK(md_song_bar_delete(S, A, 1) == 0, "and the copy is deleted again");
+                md_song_info(S, &i1);
+                CHECK(i1.section_bars[0] == nb && md_song_bar_entries(S, A, 0) == e0, "back to %d bars", nb);
+                CHECK(md_song_bar_repeat(S, P, A, nb) == -1 && md_song_bar_delete(S, A, -1) == -1 && md_song_bar_entries(S, A, nb) == -1,
+                      "a bar past the end says no");
+                md_player_section_from(P, A, nb - 1);
+                loud = play(0.5 * bar);
+                CHECK(state().song_on && state().items == 1, "from bar %d plays just the rest of the section (%d bar)", nb, state().items);
+                play(2 * bar);
+                CHECK(!state().song_on, "and stops at its end");
+                /* a pattern that needs a new section, then cleared, then made again */
+                md_song_info(S, &i0);
+                ok = md_song_line_pattern(S, P, "ABABCB") == 0;
+                md_song_info(S, &i1);
+                CHECK(ok && !strcmp(i1.order, "ABABCB") && strchr(i1.sections, 'C') && strlen(i1.sections) >= strlen(i0.sections),
+                      "the line made ABABCB (sections %s, were %s)", i1.sections, i0.sections);
+                CHECK(md_song_line_clear(S) == 0 && (md_song_info(S, &i1), i1.order[0] == 0 && i1.song_bars == 0), "the line cleared");
+                CHECK(md_song_line_pattern(S, P, "AABA") == 0 && (md_song_info(S, &i1), !strcmp(i1.order, "AABA")), "then made AABA");
+                md_player_song(P, 0);
+                loud = play(4 * bar);
+                CHECK(state().song_on && loud > 0.001, "and it plays (level %.3f)", loud);
+                /* clear a section that has bars, while the song plays it */
+                nm[0] = 'A';
+                CHECK(md_song_section_clear(S, nm[0]) == 0 && (md_song_info(S, &i1), i1.section_bars[0] == 0) && md_song_takes(S, nm[0]) == 0,
+                      "section A cleared while it plays: no bars, no takes");
+                play(4 * bar);
+                CHECK(md_song_bar_repeat(S, P, 'A', 0) == -1, "an empty section has no bar to repeat");
+                md_player_stop(P);
+            }
             /* a full grid */
             while (md_song_put_on_pad(S, 0) >= 0) filled++;
             md_song_info(S, &i1);

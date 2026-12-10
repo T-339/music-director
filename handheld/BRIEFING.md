@@ -287,6 +287,11 @@ sequencer. Measure early and adjust.
   and taking out blocks of the song line (SONG.order); and undoing a section's last take. All are saved as the
   phone writes them (tools/save_check.js lists them) and the phone loads the result exactly
   (tools/phone_load_check.js now also checks turnarounds, kept layers and saved marks).*
+  ***MD Build 3.1 (10 December): the rest of the phone's song editing.** Terry asked for all the features left
+  phone-only after Build 3: a pad's turnaround (off, at the end, every loop), a section's single bars (play from,
+  repeat, delete), clearing a section, and the ready-made song lines (ABABCB, AABA, ABAB) with Clear the line.
+  Saved as the phone writes them; the phone loads the results exactly. Only the phone's cell editor (single pads in a
+  bar) is still phone-only.*
 - Screens: Pads (4 x 4 grid; D-pad moves, A starts or stops, X opens the pad's settings), Band (start/stop, intensity,
   key, tempo, layer on/off), Song (play, record a section, pick blocks), Drum machine.
 - **Composing on the face buttons** (Terry, 10 December): notes assigned to the buttons, each press marks a note on a

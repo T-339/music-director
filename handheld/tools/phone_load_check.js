@@ -38,10 +38,10 @@ const server = http.createServer((q, r) => {
   // each section: chosen and drawn on the Song tab, then played for a moment
   const played = [];
   for (const s of Object.keys(JSON.parse(got.song).sections).sort()) {
-    const r = await p.evaluate((s) => { SONG.cur = s; drawSong(); playList(songList().filter((x) => x.sec === s), false, 'section'); return { on: SP.on, n: SP.list.length }; }, s);
+    const r = await p.evaluate((s) => { stopSong(); SONG.cur = s; drawSong(); const l = SONG.sections[s].bars.map((_, b) => ({ sec: s, bar: b })); if (l.length) playList(l, false, 'section'); return { on: SP.on, n: SP.list.length, empty: !l.length }; }, s);
     await p.waitForTimeout(700);
-    played.push(s + (r.on ? ' plays (' + r.n + ' bars)' : ' did not play'));
-    if (!r.on) errs.push('section ' + s + ' did not play');
+    played.push(s + (r.empty ? ' is empty' : r.on ? ' plays (' + r.n + ' bars)' : ' did not play'));
+    if (!r.on && !r.empty) errs.push('section ' + s + ' did not play');
   }
   server.close(); await b.close();
 
