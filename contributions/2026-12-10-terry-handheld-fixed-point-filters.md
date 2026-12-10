@@ -50,4 +50,4 @@ real-time priority for the sound.
 
 ## Open questions
 - If the device shows the filters weren't enough: more of each voice in fixed point (oscillators, plucked
-  strings, envelopes), and/or 32 kHz. Is 32 kHz acceptable to Terry's ears?
+  strings, envelopes), and/or 32 kHz. Terry says 32 kHz is fine (10 December).

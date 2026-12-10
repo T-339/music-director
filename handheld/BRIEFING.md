@@ -162,6 +162,8 @@ sequencer. Measure early and adjust.
   Speed), 1.4 times faster on a PC, all tests still matching; the engine test compares them on the device (button B)
   and tries real-time priority against the spikes. Next, by what that shows: more of the voice in fixed point
   (oscillators, plucked strings, envelopes), and/or 32 kHz.*
+  *Terry (10 December): 32 kHz is fine by him. So 32 kHz is an accepted fallback: about 27% less work, kept as the
+  plan if 44.1 kHz can't be made to fit.*
   - *The tests play with auto mix off on both sides. Terry's phone has it on (it rides each part's level as it
     listens), so the phone sounds a little different from both. Port it, or leave it to the phone?*
   - *Voices: the demo song needs up to 45 at once and Terry's song up to 101; plan on 64, not 32.*
