@@ -1061,6 +1061,7 @@ struct MdPlayer {
     Item *list; int nlist, cap;
     PadState pads[NPAD];
     int live, live_start, live_begin;   /* a catch from the shelf playing on its own (live.clip): -1 none */
+    int live_pad;                       /* ... as this pad plays it (md_player_listen_pad), or -1 */
     /* REC: recording pads into a section */
     int rec_on, rec_done, rec_started, rec_from, rec_limit; char rec_sec;
     RecEntry *rec_x; int rec_nx, rec_capx;
@@ -1202,6 +1203,22 @@ static void play_live(MdPlayer *p, double t)
     c = &S->clips[p->live];
     rel = c->st0 + (abs - p->live_start) % c->len;
     shift = S->key - c->key;
+    if (p->live_pad >= 0) {   /* as the pad plays it: its layer, sound settings and channel strip */
+        const PadDef *pd = &S->pads[p->live_pad];
+        route_pad(p, p->live_pad, pd->has_fx, &pd->fx);
+        for (k = 0; k < c->norder; k++) {
+            int lane = c->order[k], j;
+            const EvList *L = &c->lane[lane];
+            if (pd->lane >= 0 ? pd->lane != lane : !(c->keep & (1u << lane))) continue;
+            for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
+                const Ev *e = &L->ev[j];
+                double tt = human_t(p, t, feel_lane(lane, e->kind), abs % 16);
+                play_event(p, e, tt, IS_DRUM(e->kind) ? 0 : shift, pd->has_snd ? &pd->snd : NULL, -1);
+            }
+        }
+        md_route_band(p->e);
+        return;
+    }
     for (k = 0; k < c->norder; k++) {
         int lane = c->order[k], j;
         const EvList *L = &c->lane[lane];
@@ -1676,6 +1693,13 @@ void md_player_listen(MdPlayer *p, int c)
     p->live_begin = others ? launch_point(p, -1, 1) : abs_step(p);
     p->live_start = p->live_begin;
     p->live = c;
+    p->live_pad = -1;
+}
+
+void md_player_listen_pad(MdPlayer *p, int c, int pad)
+{
+    md_player_listen(p, c);
+    if (p->live >= 0 && pad >= 0 && pad < NPAD && p->s->pads[pad].clip >= 0) p->live_pad = pad;
 }
 
 void md_player_skip(MdPlayer *p, int bars)
@@ -1922,7 +1946,7 @@ MdPlayer *md_player_new(MdEngine *e, const MdSong *s, uint32_t seed)
     MdPlayer *p = (MdPlayer *)calloc(1, sizeof(MdPlayer));
     int i;
     if (!p) return NULL;
-    p->e = e; p->s = s; p->rng = seed ? seed : 1; p->live = -1;
+    p->e = e; p->s = s; p->rng = seed ? seed : 1; p->live = -1; p->live_pad = -1;
     p->dm.intro = 1; p->dm.autofill = 1; p->dm.verse = P_A; p->dm.part = -1; p->dm.rec = -1;
     for (i = 0; i < 8; i++) prand(p);
     if (player_fit(p) || !(p->band = md_band_new((seed ? seed : 1) * 2654435761u + 12345))) { free(p->list); free(p); return NULL; }
@@ -4280,6 +4304,268 @@ int md_song_put_original_back(MdSong *s, int pad)
     pad_own_set(s, pad, own);
     s->changes++;
     return 0;
+}
+
+/* ================================================================ editing a catch's notes (Compose's "Edit notes") */
+
+static int drum_of(const MdJson *e)
+{
+    const char *k = md_json_str(md_json_get(e, "kind"));
+    if (!k) return MD_DRUM_OTHER;
+    if (!strcmp(k, "kick")) return MD_DRUM_KICK;
+    if (!strcmp(k, "snare")) return MD_DRUM_SNARE;
+    if (!strcmp(k, "hat")) return md_json_truthy(md_json_get(e, "open")) ? MD_DRUM_OPEN : MD_DRUM_HAT;
+    if (!strcmp(k, "tom")) return MD_DRUM_TOM;
+    if (!strcmp(k, "crash")) return MD_DRUM_CRASH;
+    return MD_DRUM_OTHER;
+}
+static int note_len(const MdJson *e) { int d = (int)ceil(md_json_num(md_json_get(e, "d"), 1) - 1e-9); return d < 1 ? 1 : d; }
+static int note_m(const MdJson *e) { return (int)floor(md_json_num(md_json_get(e, "m"), 0) + 0.5); }
+
+/* every note of the catch, in the order md_song_catch_notes numbers them (the lanes as load_clip takes them) */
+static int each_note(const MdJson *c, const MdJson **out, int *lanes, int max)
+{
+    const MdJson *layers = md_json_get(c, "layers"), *l, *x;
+    int n = 0, seen = 0;
+    for (l = layers && layers->type == MDJ_OBJ ? layers->child : NULL; l; l = l->next) {
+        int lane = lane_index(l->key);
+        if (lane < 0 || l->type != MDJ_ARR || (seen >> lane & 1)) continue;
+        seen |= 1 << lane;
+        for (x = l->child; x; x = x->next) { if (n < max) { out[n] = x; lanes[n] = lane; } n++; }
+    }
+    return n;
+}
+
+int md_song_catch_notes(const MdSong *s, int ci, MdNote *out, int max, MdCatchShape *shape)
+{
+    int c = cat_clip(s, ci), n, i, k;
+    const MdJson *j, **ev;
+    int *ln;
+    if (c < 0 || !(j = clip_json(s, c))) return -1;
+    n = each_note(j, NULL, NULL, 0);
+    ev = (const MdJson **)malloc(sizeof *ev * (size_t)(n ? n : 1)); ln = (int *)malloc(sizeof *ln * (size_t)(n ? n : 1));
+    if (!ev || !ln) { free(ev); free(ln); return -1; }
+    each_note(j, ev, ln, n);
+    for (i = 0; i < n && i < max; i++) {
+        MdNote *o = &out[i];
+        o->lane = ln[i]; o->src = i;
+        o->rel = (int)floor(md_json_num(md_json_get(ev[i], "rel"), 0) + 0.5);
+        o->d = note_len(ev[i]);
+        o->drum = ln[i] == MD_LAY_DRUMS ? drum_of(ev[i]) : -1;
+        o->m = o->drum < 0 || o->drum == MD_DRUM_TOM ? note_m(ev[i]) : 0;
+    }
+    free(ev); free(ln);
+    if (shape) {
+        const Clip *k2 = &s->clips[c];
+        const MdJson *ch = md_json_get(j, "chords"), *x;
+        memset(shape, 0, sizeof *shape);
+        shape->bars = k2->bars; shape->key = k2->key; shape->loop_start = k2->st0; shape->loop_len = k2->len; shape->keep = k2->keep;
+        for (x = ch && ch->type == MDJ_ARR ? ch->child : NULL, k = 0; x && k < 16; x = x->next, k++) {
+            const char *t = md_json_str(x);
+            snprintf(shape->chords[k], sizeof shape->chords[k], "%s", t ? t : "");
+        }
+        shape->nchords = k;
+    }
+    return n;
+}
+
+/* a new note for a lane: the phone's TEMPLATE, then what the lane's first note has (its sound), then the note */
+static MdJson *new_note(const MdJson *first, int lane, const MdNote *x)
+{
+    static const char *const DK[] = { "kick", "snare", "hat", "hat", "tom", "crash", "hat" };
+    MdJson *e;
+    int ok = 1;
+    if (lane != MD_LAY_DRUMS && first) {
+        const MdJson *f;
+        if (!(e = md_json_new(MDJ_OBJ, NULL))) return NULL;
+        for (f = first->child; f; f = f->next) {   /* ({ rel, m, d, v, ...o }) => o */
+            MdJson *cp;
+            if (!f->key || !strcmp(f->key, "rel") || !strcmp(f->key, "m") || !strcmp(f->key, "d") || !strcmp(f->key, "v")) continue;
+            if (!(cp = md_json_copy(f, f->key))) { md_json_free(e); return NULL; }
+            md_json_append(e, cp);
+        }
+    } else {
+        if (!(e = md_json_new(MDJ_OBJ, NULL))) return NULL;
+        if (lane == MD_LAY_DRUMS) {
+            const MdJson *kit = first ? md_json_get(first, "kit") : NULL;
+            ok = !put_str(e, "kind", DK[x->drum < 0 ? 0 : x->drum]);
+            if (ok && kit) ok = !put_copy(e, "kit", kit);
+        } else {
+            static const char *const TK[8] = { "", "bass", "pad", "arp", "pc", "mel", "mel", "pluck" };
+            ok = !put_str(e, "kind", TK[lane]);
+            if (ok && lane == MD_LAY_GUITAR) ok = !!obj_put(e, "mute", MDJ_FALSE);
+            if (ok && (lane == MD_LAY_LEAD || lane == MD_LAY_RISE)) ok = !put_str(e, "inst", "synth");
+        }
+    }
+    ok = ok && !put_str(e, "lane", md_layer_name((MdLayer)lane)) && !put_int(e, "rel", x->rel) && !put_int(e, "d", x->d) && !put_dbl(e, "v", 0.9);
+    if (lane == MD_LAY_DRUMS) {
+        ok = ok && !put_int(e, "m", x->drum == MD_DRUM_TOM ? x->m : 0) && !put_str(e, "kind", DK[x->drum < 0 ? 0 : x->drum]);
+        if (ok && x->drum == MD_DRUM_OPEN) ok = !!obj_put(e, "open", MDJ_TRUE);
+        else if (ok && x->drum == MD_DRUM_HAT) ok = !!obj_put(e, "open", MDJ_FALSE);
+    } else ok = ok && !put_int(e, "m", x->m);
+    if (!ok) { md_json_free(e); return NULL; }
+    return e;
+}
+static int cmp_note_rel(const void *a, const void *b)
+{
+    const MdNote *x = *(const MdNote *const *)a, *y = *(const MdNote *const *)b;
+    return x->rel != y->rel ? x->rel - y->rel : (x < y ? -1 : x > y);
+}
+/* the catch as edited: a copy of it with its layers written from the notes (each note it had keeps everything about
+   it but what changed), and the loop */
+static MdJson *edited_json(const MdSong *s, int clip, const MdNote *notes, int n, int ls, int ll)
+{
+    const MdJson *src = clip_json(s, clip), *layers0 = md_json_get(src, "layers"), **ev = NULL, *keep0 = md_json_get(src, "keep");
+    MdJson *j = NULL, *layers, *keep;
+    const MdNote **srt = NULL;
+    int nev, *ln = NULL, i, k, order[NLANE], nord = 0, total, had = 0, hadn = 0;
+    const MdJson *l;
+    if (!src || !(j = md_json_copy(src, NULL))) return NULL;
+    nev = each_note(src, NULL, NULL, 0);
+    ev = (const MdJson **)malloc(sizeof *ev * (size_t)(nev + 1)); ln = (int *)malloc(sizeof *ln * (size_t)(nev + 1));
+    srt = (const MdNote **)malloc(sizeof *srt * (size_t)(n + 1));
+    if (!ev || !ln || !srt) goto fail;
+    each_note(src, ev, ln, nev);
+    for (i = 0; i < nev; i++) hadn |= 1 << ln[i];
+    for (l = layers0 && layers0->type == MDJ_OBJ ? layers0->child : NULL; l; l = l->next) {   /* the lanes in the catch's order */
+        int lane = lane_index(l->key);
+        if (lane < 0 || l->type != MDJ_ARR || (had >> lane & 1)) continue;
+        had |= 1 << lane; order[nord++] = lane;
+    }
+    for (k = 0; k < NLANE; k++) if (!(had >> k & 1)) for (i = 0; i < n; i++) if (notes[i].lane == k) { order[nord++] = k; break; }
+    if (!(layers = obj_put(j, "layers", MDJ_OBJ))) goto fail;   /* (in its place, emptied) */
+    for (k = 0; k < nord; k++) {
+        int lane = order[k], m = 0;
+        const MdJson *first = NULL;
+        MdJson *arr;
+        for (i = 0; i < nev; i++) if (ln[i] == lane) { first = ev[i]; break; }
+        for (i = 0; i < n; i++) if (notes[i].lane == lane) srt[m++] = &notes[i];
+        if (!m && !(had >> lane & 1)) continue;
+        qsort(srt, (size_t)m, sizeof *srt, cmp_note_rel);
+        if (!(arr = md_json_new(MDJ_ARR, md_layer_name((MdLayer)lane)))) goto fail;
+        md_json_append(layers, arr);
+        for (i = 0; i < m; i++) {
+            const MdNote *x = srt[i];
+            MdJson *e;
+            if (x->src >= 0 && x->src < nev && ln[x->src] == lane) {
+                const MdJson *o = ev[x->src];
+                int same_drum = lane != MD_LAY_DRUMS || drum_of(o) == x->drum;
+                if (same_drum) {
+                    if (!(e = md_json_copy(o, NULL))) goto fail;
+                    if ((int)floor(md_json_num(md_json_get(o, "rel"), 0) + 0.5) != x->rel && put_int(e, "rel", x->rel)) { md_json_free(e); goto fail; }
+                    if (note_len(o) != x->d && put_int(e, "d", x->d)) { md_json_free(e); goto fail; }
+                    if ((lane != MD_LAY_DRUMS || x->drum == MD_DRUM_TOM) && note_m(o) != x->m && put_int(e, "m", x->m)) { md_json_free(e); goto fail; }
+                } else if (!(e = new_note(o, lane, x))) goto fail;
+            } else if (!(e = new_note(first, lane, x))) goto fail;
+            md_json_append(arr, e);
+        }
+        /* a lane that had no notes before is kept once it has some, so it's heard */
+        if (m && !(hadn >> lane & 1)) {
+            if (!(keep = obj_item(j, "keep")) || keep->type != MDJ_OBJ) keep = obj_put(j, "keep", MDJ_OBJ);
+            if (!keep || !obj_put(keep, md_layer_name((MdLayer)lane), MDJ_TRUE)) goto fail;
+        }
+    }
+    (void)keep0;
+    total = s->clips[clip].bars * 16;
+    if (ll < 4) ll = 4;
+    if (ll > total) ll = total;
+    if (ls < 0) ls = 0;
+    if (ls > total - ll) ls = total - ll;
+    if (put_int(j, "loopStart", ls) || put_int(j, "loopLen", ll)) goto fail;
+    free(ev); free(ln); free(srt);
+    return j;
+fail:
+    free(ev); free(ln); free(srt); md_json_free(j);
+    return NULL;
+}
+
+int md_song_note_json(const MdSong *s, int ci, const MdNote *x, int shift, char *out, size_t n)
+{
+    int c = cat_clip(s, ci), nev, i;
+    const MdJson *j, **ev, *first = NULL;
+    int *ln;
+    MdJson *e;
+    MdNote y = *x;
+    char *t;
+    size_t len;
+    if (c < 0 || !(j = clip_json(s, c)) || !out || n < 2) return -1;
+    nev = each_note(j, NULL, NULL, 0);
+    ev = (const MdJson **)malloc(sizeof *ev * (size_t)(nev + 1)); ln = (int *)malloc(sizeof *ln * (size_t)(nev + 1));
+    if (!ev || !ln) { free(ev); free(ln); return -1; }
+    each_note(j, ev, ln, nev);
+    for (i = 0; i < nev; i++) if (ln[i] == x->lane) { first = ev[i]; break; }
+    if (x->lane != MD_LAY_DRUMS) y.m += shift;
+    y.rel = 0;
+    e = new_note(first, x->lane, &y);
+    free(ev); free(ln);
+    if (!e) return -1;
+    t = md_json_write(e, &len);
+    md_json_free(e);
+    if (!t) return -1;
+    if (len >= n) { free(t); return -1; }
+    memcpy(out, t, len + 1);
+    free(t);
+    return 0;
+}
+
+int md_song_notes_scratch(MdSong *s, int ci, const MdNote *notes, int n, int loop_start, int loop_len)
+{
+    int c = cat_clip(s, ci), r;
+    MdJson *j;
+    char *t;
+    size_t len;
+    if (c < 0 || !(j = edited_json(s, c, notes, n, loop_start, loop_len))) return -1;
+    t = md_json_write(j, &len);
+    md_json_free(j);
+    if (!t) return -1;
+    r = md_song_scratch(s, t, len);
+    free(t);
+    return r;
+}
+
+int md_song_pad_overwrite(MdSong *s, MdPlayer *p, int pad, int ci, const MdNote *notes, int n, int loop_start, int loop_len)
+{
+    int c = cat_clip(s, ci), nc;
+    const MdJson *src;
+    MdJson *j = NULL, *own = NULL;
+    Clip k;
+    char id[48], buf[32];
+    memset(&k, 0, sizeof k);
+    if (c < 0 || pad < 0 || pad >= NPAD || s->fit || !(src = clip_json(s, c))) return -1;
+    if (!(j = edited_json(s, c, notes, n, loop_start, loop_len))) return -1;
+    new_id(s, "", id);
+    if (put_str(j, "id", id) || !obj_put(j, "saved", MDJ_TRUE) || put_dbl(j, "made", floor(s->now_ms)) || !obj_put(j, "edited", MDJ_TRUE)) goto fail;
+    {   /* "<name> (edited)" (not twice) */
+        const char *nm = md_json_str(md_json_get(src, "name"));
+        char name[200];
+        size_t L;
+        if (!nm) nm = "";
+        L = strlen(nm);
+        if (L >= 9 && !strcmp(nm + L - 9, " (edited)")) snprintf(name, sizeof name, "%.190s", nm);
+        else snprintf(name, sizeof name, "%s (edited)", nm);
+        if (put_str(j, "name", name)) goto fail;
+    }
+    /* where "Put the original back" goes: the catch it came from, with the pad's settings as they are now; an edited
+       catch edited again keeps pointing at the first */
+    if (!(md_json_truthy(md_json_get(src, "edited")) && md_json_get(src, "fitFrom"))) {
+        MdJson *fo = pad_sound_obj(s, pad);
+        if (!fo) goto fail;
+        if (put_str(j, "fitFrom", json_id(md_json_get(src, "id"), buf, sizeof buf))) { md_json_free(fo); goto fail; }
+        if (put_copy(j, "fitOrig", fo)) { md_json_free(fo); goto fail; }
+        md_json_free(fo);
+    }
+    if (load_clip(j, &k)) goto fail;
+    if ((nc = x_add(s, j, &k)) < 0) goto fail;
+    j = NULL;
+    if (!(own = pad_sound_obj(s, pad))) return -1;   /* (the catch is on the shelf by now) */
+    s->pads[pad].clip = nc;
+    pad_own_set(s, pad, own);
+    s->changes++;
+    (void)p;   /* a playing pad plays on, from the new catch */
+    return clip_cat(s, nc);
+fail:
+    clip_free(&k); md_json_free(j);
+    return -1;
 }
 
 /* ================================================================ composing on the handheld */

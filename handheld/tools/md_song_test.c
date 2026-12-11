@@ -276,6 +276,90 @@ out:
     md_song_free(S);
 }
 
+/* Build 5.6: a pad's notes edited in Compose, and written over the pad (the original kept) */
+static int notes_same(const MdNote *a, int na, const MdNote *b, int nb)
+{
+    int i, j, used[4096];
+    if (na != nb || na > 4096) return 0;
+    memset(used, 0, sizeof(int) * (size_t)na);
+    for (i = 0; i < na; i++) {   /* the same notes, in any order */
+        for (j = 0; j < nb; j++) if (!used[j] && a[i].lane == b[j].lane && a[i].rel == b[j].rel && a[i].m == b[j].m && a[i].d == b[j].d && a[i].drum == b[j].drum) break;
+        if (j == nb) return 0;
+        used[j] = 1;
+    }
+    return 1;
+}
+static void build56(const char *text, size_t len)
+{
+    char err[200], *t2;
+    MdSong *S = md_song_load(text, len, err, sizeof err), *S2;
+    static MdNote a[4096], b[4096], c[4096];
+    MdCatchShape sh, sh2;
+    MdPadInfo pi;
+    MdCatchInfo ci;
+    int pad = -1, src, na, nb, nc, e1, e2, i, del = -1, bass = 0, bm = 48;
+    size_t n2;
+    double loud;
+    if (!S) { CHECK(0, "Build 5.6: the backup loads (%s)", err); return; }
+    md_song_set_clock(S, 9);
+    E = md_create(44100, 32, 7);
+    P = md_player_new(E, S, 7);
+    for (i = 0; i < 16 && pad < 0; i++) if (md_song_pad(S, i, &pi) && md_song_catch(S, pi.catch_index, &ci) && ci.bars >= 2) pad = i;
+    if (pad < 0) { printf("      (Build 5.6 checks need a pad with a catch of 2 bars or more)\n"); goto out; }
+    md_song_pad(S, pad, &pi); src = pi.catch_index;
+    na = md_song_catch_notes(S, src, a, 4096, &sh);
+    CHECK(na > 0 && na <= 4096 && sh.bars >= 2 && sh.loop_len >= 4, "pad %d's catch: %d notes, %d bars, loop %d steps from %d", pad + 1, na, sh.bars, sh.loop_len, sh.loop_start);
+    /* unchanged, it comes out the same */
+    e1 = md_song_pad_overwrite(S, P, pad, src, a, na, sh.loop_start, sh.loop_len);
+    nb = e1 >= 0 ? md_song_catch_notes(S, e1, b, 4096, &sh2) : -1;
+    CHECK(e1 >= 0 && notes_same(a, na, b, nb) && sh2.loop_start == sh.loop_start && sh2.loop_len == sh.loop_len && sh2.bars == sh.bars,
+          "written over unchanged: the same %d notes and loop", nb);
+    md_song_pad(S, pad, &pi); md_song_catch(S, pi.catch_index, &ci);
+    CHECK(pi.catch_index == e1 && strstr(ci.name, "(edited)") && md_song_fitted_from(S, pad) == src, "pad %d now has \"%s\", and knows its original", pad + 1, ci.name);
+    /* edited: a note out, a kick and a bass note in, the loop the second bar */
+    memcpy(b, a, sizeof(MdNote) * (size_t)na); nb = na;
+    for (i = 0; i < nb; i++) if (b[i].lane != MD_LAY_DRUMS) { del = i; break; }
+    if (del >= 0) b[del] = b[--nb];
+    for (i = 0; i < nb; i++) if (b[i].lane == MD_LAY_BASS) { bass = 1; bm = b[i].m; break; }
+    b[nb].lane = MD_LAY_DRUMS; b[nb].rel = 17; b[nb].m = 0; b[nb].d = 1; b[nb].drum = MD_DRUM_KICK; b[nb].src = -1; nb++;
+    b[nb].lane = MD_LAY_BASS; b[nb].rel = 18; b[nb].m = bm + 7; b[nb].d = 2; b[nb].drum = -1; b[nb].src = -1; nb++;
+    CHECK(md_song_notes_scratch(S, pi.catch_index, b, nb, 16, 16) == 0, "the edited version to listen to");
+    md_player_listen_pad(P, MD_SCRATCH, pad);
+    loud = play(2.0);
+    CHECK(state().listening == MD_SCRATCH && loud > 0.0005, "heard as pad %d plays it (level %.4f)", pad + 1, loud);
+    md_player_listen(P, -1); md_player_stop(P);
+    e2 = md_song_pad_overwrite(S, P, pad, pi.catch_index, b, nb, 16, 16);
+    nc = e2 >= 0 ? md_song_catch_notes(S, e2, c, 4096, &sh2) : -1;
+    CHECK(e2 >= 0 && notes_same(b, nb, c, nc) && sh2.loop_start == 16 && sh2.loop_len == 16, "written over again, edited: %d notes, the loop bar 2 (%s bass before)", nc, bass ? "a" : "no");
+    md_song_catch(S, e2, &ci);
+    CHECK(strstr(ci.name, "(edited)") && !strstr(ci.name, "(edited) (edited)") && md_song_fitted_from(S, pad) == src,
+          "edited twice: \"%s\", and the original is still the first one", ci.name);
+    md_player_pad_now(P, pad);
+    loud = play(2.0);
+    CHECK(loud > 0.0005, "pad %d plays it (level %.4f)", pad + 1, loud);
+    md_player_stop(P);
+    /* saved, loaded back */
+    t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err);
+    CHECK(t2 != NULL, "it saves (%s)", t2 ? "ok" : err);
+    if (t2 && (S2 = md_song_load(t2, n2, err, sizeof err))) {
+        MdPadInfo p2;
+        MdCatchInfo c2;
+        md_song_pad(S2, pad, &p2);
+        md_song_catch(S2, p2.catch_index, &c2);
+        nc = md_song_catch_notes(S2, p2.catch_index, c, 4096, &sh2);
+        CHECK(strstr(c2.name, "(edited)") && notes_same(b, nb, c, nc) && sh2.loop_start == 16 && sh2.loop_len == 16 && md_song_fitted_from(S2, pad) >= 0,
+              "and loads back: pad %d with \"%s\", its notes and loop, and its original", pad + 1, c2.name);
+        CHECK(md_song_put_original_back(S2, pad) == 0 && (md_song_pad(S2, pad, &p2), md_song_catch(S2, p2.catch_index, &c2), !strstr(c2.name, "(edited)")),
+              "\"Put the original back\": \"%s\"", c2.name);
+        md_song_free(S2);
+    } else CHECK(0, "the save loads back (%s)", err);
+    free(t2);
+    CHECK(md_song_put_original_back(S, pad) == 0 && (md_song_pad(S, pad, &pi), pi.catch_index == src), "and here: pad %d has its own catch again", pad + 1);
+out:
+    md_player_free(P); md_destroy(E); P = NULL; E = NULL;
+    md_song_free(S);
+}
+
 static void build33(const char *text, size_t len)
 {
     char err[200], nm[64];
@@ -902,6 +986,7 @@ done:
     build51(text, len);
     build54(text, len);
     build55(text, len);
+    build56(text, len);
     free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);

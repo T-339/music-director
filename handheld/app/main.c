@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.5"
+#define BUILD "5.6"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -647,7 +647,7 @@ enum { MENU_PART, MENU_SAVE, MENU_QUIT, MENU_CLOSE };
 static int menu_items(int *it)
 {
     int n = 0;
-    if (A.cur == S_COMPOSE) it[n++] = MENU_PART;
+    if (A.cur == S_COMPOSE && !scr_comp_editing()) it[n++] = MENU_PART;
     it[n++] = MENU_SAVE; it[n++] = MENU_QUIT; it[n++] = MENU_CLOSE;
     return n;
 }
@@ -997,6 +997,7 @@ static void press(int b, double t)
     if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
     if (b == B_R1 && A.cur != S_COMPOSE && A.cur != S_BAND) return;   /* Compose's options; Band's parts or its energy and strip */
     scr_press(A.cur, b, t);
+    if (scr_goto >= 0) { int to = scr_goto; scr_goto = -1; go(to, t); }   /* Pad sound's "Edit notes", and back */
 }
 
 static void release(int b, double t)
@@ -1034,7 +1035,7 @@ static void shots(const char *dir)
     char path[512];
     for (st = 0; st < 2; st++) for (sz = 0; sz < 3; sz++) {
         app.style = st; app.size = sz; scr_theme(st, sz);
-        for (s = 0; s <= S_COUNT + 3; s++) {
+        for (s = 0; s <= S_COUNT + 5; s++) {
             FILE *f;
             double t = 7.3;
             A.menu = 0; A.pick = 0;
@@ -1043,9 +1044,16 @@ static void shots(const char *dir)
             if (s == S_COUNT + 1) scr_press(S_CATCHES, B_A, t);
             if (s == S_COUNT + 2) { scr_close_popup(); scr_press(S_PADS, B_X, t); }
             if (s == S_COUNT + 3) { scr_close_popup(); A.pick = 1; A.pick_sel = S_SONG; }
+            if (s >= S_COUNT + 4) {   /* Edit notes on pad 1 (Pad sound's button), and its options */
+                static const int K[7] = { B_X, B_DOWN, B_DOWN, B_RIGHT, B_RIGHT, B_A, B_R1 };
+                A.pick = 0; A.cur = S_PADS;
+                scr_close_popup();
+                for (k = 0; k < (s == S_COUNT + 5 ? 7 : 6); k++) { scr_press(A.cur, K[k], t); if (scr_goto >= 0) { A.cur = scr_goto; scr_goto = -1; } }
+            }
             scr_poll(t);
             draw_soft(g_fb, t, 21);
             scr_close_popup();
+            if (scr_comp_editing()) scr_edit_end();
             snprintf(path, sizeof path, "%s/%s-%s-%d.ppm", dir, st ? "smooth" : "pixel", SIZE_NAME[sz], s);
             if (!(f = fopen(path, "wb"))) continue;
             fprintf(f, "P6 %d %d 255\n", W, H);
@@ -1093,7 +1101,8 @@ static void shots(const char *dir)
                 { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
                 { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
                 { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rX", "band-part-guitar" },
-                { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" } };
+                { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" },
+                { S_PADS, "XddrrA", "edit-notes" }, { S_PADS, "XddrrA1ddd", "edit-options" } };
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
                 FILE *f;
                 const char *q;
@@ -1103,6 +1112,7 @@ static void shots(const char *dir)
                     int b = *q == 'd' ? B_DOWN : *q == 'u' ? B_UP : *q == 'l' ? B_LEFT : *q == 'r' ? B_RIGHT : *q == 'A' ? B_A : *q == 'B' ? B_B
                           : *q == 'X' ? B_X : *q == 'Y' ? B_Y : *q == '1' ? B_R1 : *q == 'L' ? B_L2 : B_R2;
                     scr_press(A.cur, b, t);
+                    if (scr_goto >= 0) { A.cur = scr_goto; scr_goto = -1; scr_close_popup(); }
                     scr_poll(t);
                 }
                 draw_soft(g_fb, t, 34);
@@ -1114,6 +1124,7 @@ static void shots(const char *dir)
                 }
                 if (POPS[s].scr == S_BAND) { scr_close_popup(); if (strchr(POPS[s].keys, '1')) scr_press(S_BAND, B_R1, t); }
                 if (POPS[s].scr == S_SETTINGS) scr_release(S_SETTINGS, B_A, t);
+                if (scr_comp_editing()) scr_edit_end();
             }
             scr_close_popup();
         }

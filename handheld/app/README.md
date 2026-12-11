@@ -1,4 +1,4 @@
-# MD Build 5.5: Music Director on the RG280V
+# MD Build 5.6: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -15,6 +15,8 @@ backup file (`.json`); that's the only link it needs.
 - **Song** plays the song from the top or from any block, or loops a section; edit the song line and a section's bars
   (play from a bar, repeat, delete, swap single pads, turnarounds), with undo.
 - **Compose** writes bass, lead and drums a step at a time on the face buttons and saves the result as a new catch.
+  **Edit notes** (new in Build 5.6, on a pad's sound screen) opens a pad's catch in Compose: set its loop, change
+  its notes, and write it back over the pad, with the original kept.
 - **Media** plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and the song if you like.
 - **Settings** has the Pads volume, **Sound out** (new in Build 5.5), text size, slide length, saving, a button test
   and quit.
@@ -25,7 +27,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 5.5** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 5.6** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -192,6 +194,35 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.6: a pad's notes edited in Compose
+
+Terry asked, after Build 5.3: "I go into the pad sound, and maybe an option to open up into compose ... its notes are
+in the compose screen, and in here I want the ability to set the loop ... the loop starts here ... the loop stops there,
+and then I want to be able to edit the notes in between, and then from there that option to overwrite the existing pad."
+
+- **Edit notes** is a new button on Pad sound (X on a pad; the short name is **Notes** when the row is full). It opens
+  Compose with that pad's catch: the top bar says **EDIT NOTES** and which pad and catch.
+- **The layer**: a pad that plays one layer edits that layer. A pad that plays the catch's kept layers can edit any
+  of them, or a layer the catch doesn't have yet (R1, **Layer**); a new layer is kept, so the pad plays it.
+- **Notes as the pad plays them**: pitched notes are shown in the song's key, as the pad moves them, and the buttons
+  give the notes of each bar's own chord (or of the scale; R1, **Notes**). ▲▼ moves an octave, R2 sets the length.
+  A button puts its note in **at the cursor**; the same button again takes it out. The cursor stays put, so several
+  buttons make a chord. ◀▶ moves the cursor a step.
+- **Drums**: six rows (kick, snare, hat, open hat, toms, crash). B Y X A are kick, snare, hat and open hat; ▲ gives
+  low, mid and high tom and crash, ▼ goes back.
+- **The loop**: teal markers show where it starts and ends; steps outside it are darker, and so are notes there
+  (they stay in the catch but the pad doesn't play them). R1, **Loop starts** or **Loop ends**: A puts the marker at
+  the cursor, ◀▶ moves it a beat. The loop is at least a beat long.
+- **Start** hears the loop as the pad plays it (its one layer or its kept layers, its sound settings and strip); every
+  change is heard straight away. If the pad was playing it stops, so it isn't heard twice.
+- **L2** undoes (24 steps, loop changes too). R1, **Clear this step** takes out this layer's notes that start here.
+- **Write over pad N** (A twice) puts the edited version on the pad as a new catch, "<name> (edited)", with the pad's
+  sound settings. The original stays in Catches, and **Put original back** on Pad sound returns to it (edit an edited
+  catch again and it still goes back to the first). You stay in the editor, on the new catch, and can write again.
+- **Back to Pads** (or **Leave without saving** if something changed, A twice) returns to Pads with that pad picked.
+- Notes that were already in the catch keep everything about them (velocity, sound, articulation); only what you
+  changed is rewritten. New notes take the layer's sound from its first note, as the phone's editor does.
 
 ## Build 5.5: the drum machine, sound made for the RG280V, and a handheld of its own
 

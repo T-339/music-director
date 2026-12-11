@@ -371,6 +371,13 @@ of Terry's song), and Sound out in Settings (Auto from the headphone socket, Hea
 170 Hz, levelled, about 5 dB louder). With no backup it starts a new song; the screens stop talking about the phone.
 `make test` still checks the web app's sound, which `md_create` starts with.*
 
+***MD Build 5.6 (11 December): a pad's notes edited in Compose.** Pad sound's Edit notes opens the pad's catch in
+Compose (EDIT NOTES): any layer the pad plays, notes in the song's key, chord or scale buttons that toggle the exact
+note at the cursor (so chords), drums in six rows, loop start and end markers set from the cursor, undo, Start to hear
+it as the pad plays it (`md_song_notes_scratch`, `md_player_listen_pad`), and Write over pad N: a new catch
+"<name> (edited)" on the pad, notes it had keeping all their fields, the original kept for Put original back
+(`md_song_pad_overwrite`). Checked: md_song_test 154/154 (demo) and 155/155 (Terry's copy) with the save loaded back.*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

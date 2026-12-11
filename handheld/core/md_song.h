@@ -141,6 +141,38 @@ int md_song_fit_info(const MdSong *s, MdFitInfo *out);
 int md_song_fitted_from(const MdSong *s, int pad);
 int md_song_put_original_back(MdSong *s, int pad);
 
+/* Editing a pad's notes (Compose's "Edit notes", the phone's note editor on the handheld). A catch's notes, lane by
+ * lane, as written in it (pitches in the catch's own key: it plays them moved by the song's key minus its key). */
+enum { MD_DRUM_KICK, MD_DRUM_SNARE, MD_DRUM_HAT, MD_DRUM_OPEN, MD_DRUM_TOM, MD_DRUM_CRASH, MD_DRUM_OTHER };
+typedef struct {
+    int lane;                  /* MdLayer */
+    int rel;                   /* its step from the catch's start */
+    int m;                     /* the pitch as written (a tom's too); drums otherwise 0 */
+    int d;                     /* its length in steps (at least 1) */
+    int drum;                  /* drums: MD_DRUM_*; -1 for the other lanes */
+    int src;                   /* which of the catch's notes it was (as md_song_catch_notes numbers them), -1 if new */
+} MdNote;
+typedef struct {
+    int bars, key, loop_start, loop_len;   /* the loop the pads play, in steps */
+    int nchords; char chords[16][8];       /* each bar's chord as the catch names it ("Cm", "D#"), in the catch's key */
+    unsigned keep;                         /* the kept layers (bit per MdLayer) */
+} MdCatchShape;
+/* The catch's notes into out (up to max); returns how many it has (more than max: some left out), or -1. */
+int md_song_catch_notes(const MdSong *s, int catch_index, MdNote *out, int max, MdCatchShape *shape);
+/* The catch with these notes and this loop, as the composition being written (md_song_scratch), to listen to. */
+int md_song_notes_scratch(MdSong *s, int catch_index, const MdNote *notes, int n, int loop_start, int loop_len);
+/* Overwrite the pad: the catch with these notes and this loop becomes a new catch, "<name> (edited)", put on the pad
+ * in place of the one it had, with the pad's sound settings kept. The catch it came from stays on the shelf and
+ * "Put the original back" returns the pad to it (editing an edited catch again still goes back to the first one).
+ * catch_index is the catch the notes came from. Returns the new catch (md_song_catch index), or -1. */
+int md_song_pad_overwrite(MdSong *s, MdPlayer *p, int pad, int catch_index, const MdNote *notes, int n, int loop_start, int loop_len);
+/* Listen to a catch (or MD_SCRATCH) as the pad plays it: the pad's one layer or the kept ones, its sound settings
+ * and its channel strip. md_player_listen(p, -1) stops it. */
+void md_player_listen_pad(MdPlayer *p, int catch_index, int pad);
+/* One note as an event to hear on its own (md_player_play_now), in the sound the catch gives that lane; pitched notes
+   moved by shift (the song's key less the catch's). Returns 0, or -1 if it doesn't fit in n. */
+int md_song_note_json(const MdSong *s, int catch_index, const MdNote *x, int shift, char *out, size_t n);
+
 /* Composing on the handheld. The screen writes the part as a catch object (the web app's: bars, key, scale, bpm,
  * chords, layers, keep...). Hold the player's lock. scratch: the composition as it stands, for md_player_listen with
  * MD_SCRATCH (a new version plays on from where the old one was); never saved. scratch_drop: gone (stop listening
