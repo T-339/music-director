@@ -7,7 +7,9 @@
  *   rate 44100                      sample rate (default 44100)
  *   length 3                        seconds to render (default: last note + 3)
  *   set <name> <value>              a setting: reverb delay feedback drive sidechain width warmth
- *                                   bpm filter gate pad_inst bass_inst kit, or mix.<layer>
+ *                                   bpm filter gate pad_inst bass_inst kit gtr_tone, or mix.<layer>
+ *                                   (sampled sounds by the web app's names: gm:N, and gmd:N for kits;
+ *                                   inst gm:N too. The sample pack: $MD_GM or build/md-gm.pack)
  *   inst <name> <layer> t m d v     a melodic instrument note (synth, guitar, square, brass, bell,
  *                                   pluck, supersaw, organ, nylon, twang, lofi, choir)
  *   pad t m d v                     a pad note (sound from pad_inst)
@@ -45,9 +47,10 @@ static int set_setting(MdSettings *s, const char *name, const char *val)
     else if (!strcmp(name, "bpm")) s->bpm = f;
     else if (!strcmp(name, "filter")) s->filter = f;
     else if (!strcmp(name, "gate")) s->gate = atoi(val);
-    else if (!strcmp(name, "pad_inst")) { int k = md_pad_from_name(val); if (k < 0) return -1; s->pad_inst = (MdPadInst)k; }
-    else if (!strcmp(name, "bass_inst")) { int k = md_bass_from_name(val); if (k < 0) return -1; s->bass_inst = (MdBassInst)k; }
-    else if (!strcmp(name, "kit")) { int k = md_kit_from_name(val); if (k < 0) return -1; s->kit = (MdKit)k; }
+    else if (!strcmp(name, "pad_inst")) { int k = md_gm_code(val) >= MD_GM && md_gm_code(val) < MD_GMD ? md_gm_code(val) : md_pad_from_name(val); if (k < 0) return -1; s->pad_inst = (MdPadInst)k; }
+    else if (!strcmp(name, "bass_inst")) { int k = md_gm_code(val) >= MD_GM && md_gm_code(val) < MD_GMD ? md_gm_code(val) : md_bass_from_name(val); if (k < 0) return -1; s->bass_inst = (MdBassInst)k; }
+    else if (!strcmp(name, "kit")) { int k = md_gm_code(val) >= MD_GMD ? md_gm_code(val) : md_kit_from_name(val); if (k < 0) return -1; s->kit = (MdKit)k; }
+    else if (!strcmp(name, "gtr_tone")) { int k = md_gm_code(val); s->gtr_tone = k >= MD_GM && k < MD_GMD ? k : -1; }
     else return -1;
     return 0;
 }
@@ -81,6 +84,8 @@ static void play(MdEngine *e, const char *line)
 static void put32(FILE *f, uint32_t v) { fputc(v & 255, f); fputc((v >> 8) & 255, f); fputc((v >> 16) & 255, f); fputc((v >> 24) & 255, f); }
 static void put16(FILE *f, uint16_t v) { fputc(v & 255, f); fputc((v >> 8) & 255, f); }
 
+int gm_open_pack(const char *path);   /* gm_decode.c */
+
 int main(int argc, char **argv)
 {
     static Cmd cmds[MAXCMD];
@@ -99,10 +104,12 @@ int main(int argc, char **argv)
     in = fopen(argv[ai], "r");
     if (!in) { perror(argv[ai]); return 1; }
     md_default_settings(&st);
+    gm_open_pack(NULL);
     while (fgets(line, sizeof line, in)) {
         char a[64], b[64];
-        char *h = strchr(line, '#');
+        char *h = strchr(line, '#'), *g;
         if (h) *h = 0;
+        for (g = strstr(line, "gm"); g; g = strstr(g + 2, "gm")) { int c = md_gm_code(g); if (c >= 0) md_gm_prepare(c); }   /* sampled sounds ready */
         if (sscanf(line, "%63s", a) != 1) continue;
         if (!strcmp(a, "rate")) rate = atoi(line + 5);
         else if (!strcmp(a, "length")) length = atof(line + 7);

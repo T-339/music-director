@@ -127,6 +127,21 @@ def compare(a, b):
     return la - lb, env, spec
 
 
+# sampled sounds (js/26-samples.js): the phone's General MIDI instruments and kits, from the sample pack
+for n, m in [(0, 60), (5, 67), (40, 72), (11, 72), (56, 65), (73, 79)]:
+    CASES[f'gm-inst-{n}'] = DRY + f'length 3\ninst gm:{n} lead 0 {m} 0.6 0.9\ninst gm:{n} lead 0.8 {m - 7} 0.4 0.5\ninst gm:{n} lead 1.4 {m + 5} 1 1.1\n'
+CASES['gm-inst-0-low'] = DRY + 'length 3\ninst gm:0 lead 0 36 0.6 0.9\ninst gm:0 lead 0.5 31 1 0.3\n'
+CASES['gm-verb'] = 'set delay 0\nlength 4\ninst gm:40 lead 0 69 0.8 0.9\n'
+CASES['gm-strum-25'] = DRY + 'length 3\nstrum 0 52 0,4,7,12 1 0.9 gm:25 acoustic\n'
+CASES['gm-pad-48'] = DRY + 'set pad_inst gm:48\nlength 4.5\npad 0 60 2 0.8\npad 0 64 2 0.8\npad 0 67 2 0.8\n'
+CASES['gm-pad-89'] = DRY + 'set pad_inst gm:89\nlength 4.5\npad 0 60 2 0.8\npad 0 67 2 0.8\n'
+CASES['gm-bass-33'] = DRY + 'set bass_inst gm:33\nlength 2\nbass 0 36 0.4 1\nbass 0.5 43 0.25 0.8\n'
+CASES['gm-bass-38'] = DRY + 'set bass_inst gm:38\nlength 2\nbass 0 36 0.4 1\nbass 0.5 43 0.25 0.8\n'
+CASES['gm-power-open'] = DRY + 'set gtr_tone gm:30\nlength 2\npower 0 40 0.5 1 0\n'
+CASES['gm-power-mute'] = DRY + 'set gtr_tone gm:30\nlength 1.5\npower 0 40 0.15 1 1\npower 0.25 40 0.15 1 1\n'
+for k in [0, 16, 25, 40]:
+    CASES[f'gm-kit-{k}'] = DRY + f'set kit gmd:{k}\nset gate 0\nlength 2.5\nkick 0 1\nsnare 0.25 0.9\nhat 0.5 0.8 1\nhat 0.625 0.8 0\ntom 0.75 50 0.8\ncrash 1 0.9\n'
+CASES['gm-kit-gate'] = 'set delay 0\nset kit gmd:0\nset gate 1\nlength 2\nsnare 0 1\n'
 def takes(name):
     """The file names of a case's takes."""
     return [f'{name}@{s}' for s in range(1, TAKES + 1)] if name.startswith(RANDOM) else [name]

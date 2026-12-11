@@ -67,6 +67,10 @@ static void inst_play(MdEngine *e, MdInst inst, int dest, double t, int m, doubl
     float hz = md_mtof((float)m);
     MdVoice *v;
     MdFilter *f;
+    if ((int)inst >= MD_GM) {   /* INST['gm:N'] (26-samples.js): the recording, into the reverb too; or its stand-in */
+        if (md_gm_note(e, (int)inst, dest, t, (float)m, d, vel, 1.6f, 1, dry, 0)) return;
+        inst = (MdInst)md_gm_standin((int)inst, 0);
+    }
     switch (inst) {
     case MD_INST_SYNTH:                 /* INST.synth: saw through a sweeping resonant low-pass, vibrato */
         if (!(v = voice(e, t, t + d, 0.65, dest, hz, dry))) return;
@@ -221,6 +225,10 @@ void md_pad_note(MdEngine *e, double t, int m, double d, float vel)
     MdFilter *lp;
     int k;
     float pl, pr;
+    if ((int)kind >= MD_GM) {   /* a sampled pad sound: into the pads' duck and the reverb (GM_TRIM.pad) */
+        if (md_gm_note(e, (int)kind, DEST_DUCKPAD, t, (float)m, d, vel, 0.47f, 1, 1, 0)) return;
+        kind = (MdPadInst)md_gm_standin((int)kind, 1);
+    }
     {   /* pan(G.duckPad, rnd(-0.7, 0.7)) */
         MdVoice tmp; memset(&tmp, 0, sizeof tmp);
         md_voice_pan(e, &tmp, md_rnd(e, -0.7f, 0.7f));
@@ -280,6 +288,10 @@ void md_bass_note(MdEngine *e, double t, int m, double d, float vel)
     float hz = md_mtof((float)m);
     MdVoice *v;
     MdFilter *lp;
+    if ((int)k >= MD_GM) {   /* a sampled bass: into the duck, no reverb (GM_TRIM.bass) */
+        if (md_gm_note(e, (int)k, DEST_DUCK, t, (float)m, d, vel, 1.7f, 0, 1, 0)) return;
+        k = (MdBassInst)md_gm_standin((int)k, 2);
+    }
     if (k == MD_BASS_UPRIGHT) {
         MdVoice *s = md_voice_new(e, t, t + maxd(d, 0.15) + 0.5, DEST_DUCK);
         if (s) {
@@ -316,7 +328,18 @@ void md_bass_note(MdEngine *e, double t, int m, double d, float vel)
 /* ---------------------------------------------------------------- powerChord: into the shared drive and cabinet */
 void md_power_chord(MdEngine *e, double t, int m, double d, float vel, int mute)
 {
-    MdVoice *v = voice(e, t, t + d, 0.2, DEST_GUITARIN, md_mtof((float)m), 1);
+    MdVoice *v;
+    int g = e->st.gtr_tone;
+    if (g >= MD_GM && g < MD_GM + 128 && md_gm_ready(g)) {
+        /* st.gtrTone: root and fifth ("Lighter sound"; the octave too otherwise) on a real guitar, straight into the
+           guitar layer (not the drive and cabinet), a little apart */
+        double dd = mute ? mind(d, 0.11) : d;
+        float vv = (mute ? 0.75f : 1.0f) * vel;
+        md_gm_note(e, g, MD_LAY_GUITAR, t, (float)m, dd, vv, 3.2f, 0, 1, 0);
+        md_gm_note(e, g, MD_LAY_GUITAR, t + 7 * 0.0006, (float)(m + 7), dd, vv * 0.8f, 3.2f, 0, 1, 0);
+        return;
+    }
+    v = voice(e, t, t + d, 0.2, DEST_GUITARIN, md_mtof((float)m), 1);
     if (!v) return;
     md_voice_add_src(v, SRC_SAW, 1, -4, 1, 0, 0);
     md_voice_add_src(v, SRC_SAW, powf(2.0f, 7.0f / 12.0f), 3, 1, 0, 0);
@@ -325,9 +348,20 @@ void md_power_chord(MdEngine *e, double t, int m, double d, float vel, int mute)
 }
 
 /* ---------------------------------------------------------------- drums */
+/* a sampled kit (st.drumKit 'gmd:N'): General MIDI drum notes into the drums layer (GM_TRIM.drums). 0 if it isn't
+   ready: the kit's stand-in plays */
+static int gm_drum(MdEngine *e, int n, double t, float vel, int gate)
+{
+    int k = e->st.kit;
+    return k >= MD_GMD && md_gm_note(e, k, MD_LAY_DRUMS, t, (float)n, 0.1, vel, 1.1f, gate ? 2 : 0, 1, k);
+}
+static MdKit kit_now(MdEngine *e) { int k = e->st.kit; return (MdKit)(k >= MD_GMD ? md_gm_standin(k, 3) : k); }
+
 void md_kick(MdEngine *e, double t, float vel)
 {
-    MdKit kit = e->st.kit;
+    MdKit kit;
+    if (gm_drum(e, 36, t, vel, 0)) { md_duck(e, t); return; }   /* and the same sidechain duck */
+    kit = kit_now(e);
     int brush = kit == MD_KIT_BRUSHES, ind = kit == MD_KIT_INDUSTRIAL;
     MdVoice *v = voice(e, t, t + 0.5, 0.02, MD_LAY_DRUMS, 150, 1);
     if (v) {
@@ -344,7 +378,9 @@ void md_kick(MdEngine *e, double t, float vel)
 
 void md_snare(MdEngine *e, double t, float vel)
 {
-    MdKit kit = e->st.kit;
+    MdKit kit;
+    if (gm_drum(e, 38, t, vel, e->st.gate)) return;   /* with the gated reverb, if on */
+    kit = kit_now(e);
     MdVoice *o, *n;
     if (kit == MD_KIT_BRUSHES) {
         MdVoice *b = md_voice_new(e, t, t + 0.3, MD_LAY_DRUMS);
@@ -386,7 +422,9 @@ void md_snare(MdEngine *e, double t, float vel)
 
 void md_hat(MdEngine *e, double t, float vel, int open)
 {
-    MdKit kit = e->st.kit;
+    MdKit kit;
+    if (gm_drum(e, open ? 46 : 42, t, vel, 0)) return;
+    kit = kit_now(e);
     MdVoice *v;
     if (kit == MD_KIT_INDUSTRIAL) {
         v = metal_hit(e, t, MD_LAY_DRUMS, vel, open ? 0.3 : 0.05, 330, 1);
@@ -408,7 +446,9 @@ void md_hat(MdEngine *e, double t, float vel, int open)
 
 void md_crash(MdEngine *e, double t, float vel)
 {
-    MdVoice *v = noise_hit(e, t, MD_LAY_DRUMS, FT_HIGHPASS, 4500, 0.5f, 0.3f * vel, 1.8, 1);
+    MdVoice *v;
+    if (gm_drum(e, 49, t, vel, 0)) return;
+    v = noise_hit(e, t, MD_LAY_DRUMS, FT_HIGHPASS, 4500, 0.5f, 0.3f * vel, 1.8, 1);
     md_voice_pan(e, v, -0.3f);
     sends(v, 1, 0);
 }
@@ -416,7 +456,9 @@ void md_crash(MdEngine *e, double t, float vel)
 void md_tom(MdEngine *e, double t, int m, float vel)
 {
     float hz = md_mtof((float)m);
-    MdVoice *v = voice(e, t, t + 0.5, 0.02, MD_LAY_DRUMS, hz, 1);
+    MdVoice *v;
+    if (gm_drum(e, m >= 53 ? 50 : m >= 49 ? 48 : m >= 46 ? 47 : m >= 43 ? 45 : m >= 41 ? 43 : 41, t, vel, 0)) return;
+    v = voice(e, t, t + 0.5, 0.02, MD_LAY_DRUMS, hz, 1);
     if (!v) return;
     md_voice_add_src(v, SRC_SINE, 1, 0, 1, 0, 0);
     md_param_set(&v->pitch, t, hz); md_param_exp(&v->pitch, t + 0.25, hz * 0.6f);
@@ -439,8 +481,8 @@ static int find(const char *const *names, int n, const char *s)
     for (i = 0; i < n; i++) if (strcmp(names[i], s) == 0) return i;
     return -1;
 }
-const char *md_inst_name(MdInst i) { return (i >= 0 && i < MD_INST_COUNT) ? inst_names[i] : "?"; }
-int md_inst_from_name(const char *s) { return find(inst_names, MD_INST_COUNT, s); }
+const char *md_inst_name(MdInst i) { return (i >= 0 && i < MD_INST_COUNT) ? inst_names[i] : (int)i >= MD_GM && (int)i < MD_GM + 128 ? md_gm_key((int)i) : "?"; }
+int md_inst_from_name(const char *s) { int g = md_gm_code(s); return g >= MD_GM && g < MD_GM + 128 ? g : find(inst_names, MD_INST_COUNT, s); }
 const char *md_layer_name(MdLayer l) { return (l >= 0 && l < MD_LAY_COUNT) ? lay_names[l] : "?"; }
 int md_layer_from_name(const char *s) { return find(lay_names, MD_LAY_COUNT, s); }
 int md_pad_from_name(const char *s) { return find(pad_names, MD_PAD_COUNT, s); }

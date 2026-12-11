@@ -459,7 +459,7 @@ static void play_step(MdBand *b, double t)
             static const MdBassInst snd[MD_BSTY_COUNT] = { MD_BASS_PULSE, MD_BASS_PULSE, MD_BASS_SUB, MD_BASS_PICK, MD_BASS_UPRIGHT, MD_BASS_GRIT };
             MdBassInst keep = E->st.bass_inst;
             double bt = TT(FL_BASS);
-            E->st.bass_inst = snd[k];
+            if ((int)keep < MD_GM) E->st.bass_inst = snd[k];   /* a sampled bass (st.bassInst 'gm:N') plays itself */
             note_ctx(b, MD_LAY_BASS, bt, 1, 0);
             md_bass_note(E, bt, m, sx * (k == MD_BSTY_SUB ? 7.5 : 1.8) * (B && k != MD_BSTY_SUB && !b->kick_now ? 0.85 : 1), bv);
             note_done(b);

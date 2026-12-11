@@ -13,11 +13,23 @@
 //
 // Run from handheld/. Needs Playwright with Chromium. The app runs with "Lighter sound" (the phone sounds
 // md-core copies) and auto mix off (it rides levels in real time, which an offline render can't follow).
+// The app is served over a local web server so its sampled instruments (sounds/gm) can be fetched; every sampled
+// sound the settings and catches use is ready before the render starts (--no-samples: their stand-ins play).
 const { chromium } = require('playwright');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
-const APP = path.resolve(__dirname, '..', '..', 'index.html');
+const ROOT = path.resolve(__dirname, '..', '..');
+function serve() {
+  const types = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png' };
+  return http.createServer((q, r) => {
+    let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html';
+    const f = path.join(ROOT, path.normalize(u));
+    if (!f.startsWith(ROOT)) { r.writeHead(403); r.end(); return; }
+    fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d); });
+  }).listen(0, '127.0.0.1');
+}
 
 function wavFloat(l, r, rate) {
   const n = l.length, data = Buffer.alloc(n * 8), h = Buffer.alloc(44);
@@ -51,6 +63,12 @@ function initPage(data) {
 async function renderInPage(opts) {
   const rate = 44100, PRE = 0.5, Q = 128 / rate;
   const seedRandom = (a) => { a = a >>> 0; Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let x = Math.imul(a ^ (a >>> 15), 1 | a); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; };
+  if (opts.samples && typeof gmPrepare === 'function') {   // every sampled sound in use, catches included, ready first
+    const keys = new Set(gmInUse());
+    for (const c of (typeof clips !== 'undefined' ? clips : [])) for (const e of Object.values(c.layers || {}).flat()) for (const k of [e.inst, e.kit, e.tone]) if (isGM(k)) keys.add(k);
+    const ok = await Promise.all([...keys].map((k) => gmPrepare(k, false)));
+    window.__dbg = Object.assign(window.__dbg || {}, { samples: [...keys].filter((k, i) => ok[i]) });
+  }
   seedRandom(opts.seed || 12345);
   if (opts.human != null) st.feel = Object.assign(feel(), { human: opts.human });
   let list, what = 'song';
@@ -76,7 +94,10 @@ async function renderInPage(opts) {
     AudioParam.prototype.setTargetAtTime = function (v, t, tc) { snaps.push([this, v]); return sta.call(this, v, t, tc); };
     try { return fn.apply(this, arguments); } finally { AudioParam.prototype.setTargetAtTime = sta; for (const [p, v] of snaps) { p.cancelScheduledValues(0); p.value = v; } }
   };
+  // auto mix off, as md-core has none: the app doesn't restore it from the save (00-core.js), so set it here
+  if (st.automix) st.automix.on = false;
   snapping(buildGraph)();
+  if (typeof mixAttach === 'function') { mixAttach(); snapping(mixApplyPreset)(true); }
   if (opts.evalAfterBuild) (0, eval)(opts.evalAfterBuild);   // a test hook: run code once the graph is built
   applyPadFx = snapping(applyPadFx);
   const realResume = OfflineAudioContext.prototype.resume;
@@ -165,27 +186,30 @@ async function makeDemoInPage() {
   const [cmd, ...args] = process.argv.slice(2);
   const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; };
   if (cmd !== 'render' && cmd !== 'demo') { console.error('usage: node web_song.js render backup.json out.wav [--what song|section:A] [--human X] | demo backup.json'); process.exit(2); }
+  const server = serve(); await new Promise((res) => server.on('listening', res));
+  const APP = 'http://127.0.0.1:' + server.address().port + '/index.html';
   const browser = await chromium.launch();
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   if (cmd === 'demo') {
     await page.addInitScript(initPage, {});
-    await page.goto('file://' + APP);
+    await page.goto(APP);
     const b = await page.evaluate(makeDemoInPage);
     fs.writeFileSync(args[0], JSON.stringify(b, null, 1));
   } else {
     const b = JSON.parse(fs.readFileSync(args[0], 'utf8'));
     if (!b || b.app !== 'music-director' || !b.data) { console.error('not a Music Director backup: ' + args[0]); process.exit(1); }
     await page.addInitScript(initPage, b.data);
-    await page.goto('file://' + APP);
+    await page.goto(APP);
     const human = opt('human'), seconds = opt('seconds');
-    const res = await page.evaluate(renderInPage, { what: opt('what', 'song'), pads: opt('pads'), bars: +opt('bars', 4), energy: +opt('energy', 0.5), human: human == null ? null : +human, seconds: seconds ? +seconds : 0, seed: +opt('seed', 12345), evalAfterBuild: opt('eval') });
+    const res = await page.evaluate(renderInPage, { what: opt('what', 'song'), pads: opt('pads'), bars: +opt('bars', 4), energy: +opt('energy', 0.5), human: human == null ? null : +human, seconds: seconds ? +seconds : 0, seed: +opt('seed', 12345), evalAfterBuild: opt('eval'), samples: !args.includes('--no-samples') });
     const dec = (b64) => { const x = Buffer.from(b64, 'base64'); return new Float32Array(x.buffer, x.byteOffset, x.length / 4); };
     fs.writeFileSync(args[1], wavFloat(dec(res.l), dec(res.r), res.rate));
     console.log(args[1] + ': ' + res.bars + ' bars, ' + (dec(res.l).length / res.rate).toFixed(1) + ' s');
     if (res.dbg !== undefined) console.log('debug: ' + JSON.stringify(res.dbg));
   }
   await browser.close();
+  server.close();
   if (errors.length) { console.error('page errors:', errors.slice(0, 10)); process.exit(1); }
 })();

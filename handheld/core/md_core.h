@@ -11,6 +11,7 @@
 #ifndef MD_CORE_H
 #define MD_CORE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -42,9 +43,10 @@ typedef struct {
     float bpm;                 /* sets the echo time (dotted eighth) */
     float filter;              /* state.filter, 0..1: opens the pad and bass filters */
     int gate;                  /* st.gate: gated reverb on the snare */
-    MdPadInst pad_inst;
-    MdBassInst bass_inst;
-    MdKit kit;
+    MdPadInst pad_inst;        /* or MD_GM + program: a sampled sound (st.padInst 'gm:N') */
+    MdBassInst bass_inst;      /* or MD_GM + program */
+    MdKit kit;                 /* or MD_GMD + kit: a sampled drum kit (st.drumKit 'gmd:N') */
+    int gtr_tone;              /* st.gtrTone: MD_GM + program, the sampled guitar the rhythm guitar's power chords play on; -1 the synth */
 } MdSettings;
 
 /* A pad's own sound settings (the options sheet's channel strip, padFxDefault in js/09-pads.js). */
@@ -127,7 +129,26 @@ void md_stats(const MdEngine *e, MdStats *out);
 void md_fixed_filters(int on);
 int md_fixed_filters_on(void);
 
-/* Names, for tools and logs. */
+/* ---- Sampled sounds (js/26-samples.js): the phone's General MIDI instruments and drum kits (GeneralUser GS),
+ *      from the sample pack tools/make_gm_pack.py makes. They go wherever a sound's code goes: an MdInst, the pad
+ *      and bass sounds, the guitar tone (MD_GM + program, 0..127) and the drum kit (MD_GMD + kit). A sampled sound
+ *      that isn't ready (no pack, or not prepared) plays the phone's synth stand-in. ---- */
+#define MD_GM 1000
+#define MD_GMD 2000
+/* Decodes one Ogg Vorbis recording to mono 16-bit (malloc'd; md-core frees it). Returns the frames, or -1. */
+typedef int (*MdGmDecode)(const unsigned char *ogg, int bytes, int16_t **pcm);
+int md_gm_open(const char *pack_path, MdGmDecode decode);   /* 1 if the pack can be read (one pack for the program) */
+void md_gm_close(void);
+/* Decode an instrument's or kit's recordings so its notes can play. Not from the sound thread (it reads the pack
+   and allocates); safe while the sound plays. Returns 1 when it's ready. */
+int md_gm_prepare(int code);
+int md_gm_ready(int code);
+int md_gm_code(const char *name);          /* 'gm:N' -> MD_GM + N, 'gmd:N' -> MD_GMD + N, else -1 */
+const char *md_gm_key(int code);           /* MD_GM + N -> 'gm:N' (the web app's name for it), NULL if not one */
+const char *md_gm_name(int code);          /* 'Grand Piano', 'Standard kit' (GM_NAMES and GM_KITS), NULL if not one */
+size_t md_gm_bytes(void);                  /* memory the prepared recordings take */
+
+/* Names, for tools and logs. md_inst_name and md_inst_from_name also take sampled instruments ('gm:N'). */
 const char *md_inst_name(MdInst i);
 int md_inst_from_name(const char *name);   /* -1 if unknown */
 const char *md_layer_name(MdLayer l);

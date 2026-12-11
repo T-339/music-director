@@ -5,7 +5,7 @@
  *   md_play backup.json out.wav -pads 0,3,5 -bars 8   pads started together, for 8 bars
  *   md_play backup.json out.wav -what band -bars 32 -energy 0.7   the band (with -pads too: the band and the pads)
  * Options: -rate 44100, -seconds N (default: the whole song plus 4 s of tail), -human X (the band brain's
- * timing wobble, 0..1; the backup's own if not given), -seed N, -voices N (default 32), -speed (report timing),
+ * timing wobble, 0..1; the backup's own if not given), -seed N, -voices N (default 64, as the app), -speed (report timing),
  * -float (filters in floating point, as before: to compare),
  * -info (say what's in the backup), -log (the band: what it does each bar), -energy X (the band's energy, 0..1),
  * -brain 0|1, -catch N file.json (the band: catch the last N bars at the end, and write the catch). */
@@ -34,13 +34,15 @@ static char *read_file(const char *path, size_t *len)
     return buf;
 }
 
+int gm_open_pack(const char *path);   /* gm_decode.c */
+
 int main(int argc, char **argv)
 {
     const char *what = "song", *pads = NULL;
-    int rate = 44100, voices = 32, speed = 0, info = 0, i, bars = 0;
+    int rate = 44100, voices = 64, speed = 0, info = 0, i, bars = 0;
     double seconds = 0, human = -1, pad_end = 0, energy = -1;
     int log = 0, brain = -1, catch_bars = 0, last_bar = -1;
-    const char *catch_out = NULL;
+    const char *catch_out = NULL, *gm = NULL;
     unsigned seed = 12345;
     char err[200], *text;
     size_t len;
@@ -52,7 +54,7 @@ int main(int argc, char **argv)
     long frames, done = 0;
     float buf[2 * 1024];
     clock_t c0;
-    if (argc < 3) { fprintf(stderr, "usage: md_play backup.json out.wav [-what song|section:A] [-pads 0,3 -bars N] [-seconds N] [-human X] [-rate N] [-seed N] [-voices N] [-speed] [-float] [-info]\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "usage: md_play backup.json out.wav [-what song|section:A] [-pads 0,3 -bars N] [-seconds N] [-human X] [-rate N] [-seed N] [-voices N] [-speed] [-float] [-info] [-gm pack|none]\n"); return 2; }
     for (i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "-what") && i + 1 < argc) what = argv[++i];
         else if (!strcmp(argv[i], "-pads") && i + 1 < argc) pads = argv[++i];
@@ -69,12 +71,21 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-energy") && i + 1 < argc) energy = atof(argv[++i]);
         else if (!strcmp(argv[i], "-brain") && i + 1 < argc) brain = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-catch") && i + 2 < argc) { catch_bars = atoi(argv[++i]); catch_out = argv[++i]; }
+        else if (!strcmp(argv[i], "-gm") && i + 1 < argc) gm = argv[++i];
         else { fprintf(stderr, "md_play: don't know %s\n", argv[i]); return 2; }
     }
-    text = read_file(argv[1], &len);
-    if (!text) { perror(argv[1]); return 1; }
-    song = md_song_load(text, len, err, sizeof err);
-    free(text);
+    {
+        clock_t g0 = clock();
+        int ok = gm_open_pack(gm);
+        text = read_file(argv[1], &len);
+        if (!text) { perror(argv[1]); return 1; }
+        song = md_song_load(text, len, err, sizeof err);
+        if (info || log) {
+            if (ok) fprintf(stderr, "sampled sounds: %.1f MB ready in %.2f s\n", md_gm_bytes() / 1048576.0, (double)(clock() - g0) / CLOCKS_PER_SEC);
+            else fprintf(stderr, "sampled sounds: no sample pack (their stand-ins play)\n");
+        }
+        free(text);
+    }
     if (!song) { fprintf(stderr, "%s: %s\n", argv[1], err); return 1; }
     if (human >= 0) md_song_set_human(song, (float)human);
     md_song_info(song, &inf);

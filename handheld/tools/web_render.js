@@ -3,6 +3,7 @@
 // Writes out_dir/<score name>.wav (32-bit float stereo). Needs Playwright with Chromium.
 const { chromium } = require('playwright');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 
 function wavFloat(l, r, rate) {
@@ -22,7 +23,17 @@ function wavFloat(l, r, rate) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto('file://' + path.join(__dirname, 'web_harness.html'));
+  // served over HTTP from the repository, so the sampled instruments (sounds/gm) can be fetched
+  const ROOT = path.resolve(__dirname, '..', '..'), types = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json' };
+  const server = http.createServer((q, r) => {
+    let u = decodeURIComponent(q.url.split('?')[0]);
+    if (u.includes('/sounds/gm/')) u = '/sounds/gm/' + u.split('/sounds/gm/')[1];   // the app fetches them relative to the page
+    const f = path.join(ROOT, path.normalize(u));
+    if (!f.startsWith(ROOT)) { r.writeHead(403); r.end(); return; }
+    fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'Content-Type': types[path.extname(f)] || 'application/octet-stream' }); r.end(d); });
+  }).listen(0, '127.0.0.1');
+  await new Promise((res) => server.on('listening', res));
+  await page.goto('http://127.0.0.1:' + server.address().port + '/handheld/tools/web_harness.html');
   for (const s of scores) {
     const txt = fs.readFileSync(s, 'utf8');
     const res = await page.evaluate(([t]) => window.renderScore(t, 44100), [txt]);
@@ -31,5 +42,6 @@ function wavFloat(l, r, rate) {
     fs.writeFileSync(path.join(outDir, name), wavFloat(dec(res.l), dec(res.r), res.rate));
   }
   await browser.close();
+  server.close();
   if (errors.length) { console.error('page errors:', errors); process.exit(1); }
 })();

@@ -2,7 +2,8 @@
 <html lang="en-GB">
 <head><meta charset="utf-8"><title>md-core reference renders</title></head>
 <body>
-<!-- Renders a score with the web app's own sound code (js/00-core.js and js/01-audio.js) in an
+<!-- Renders a score with the web app's own sound code (js/00-core.js, js/01-audio.js and its sampled instruments,
+     js/26-samples.js, so the page must be served over HTTP: tools/web_render.js does that) in an
      OfflineAudioContext, so md-core can be compared with it. Used by tools/web_render.js. -->
 <script>
   // buildGraph() makes its context with `new AudioContext(...)`: hand it an offline one instead.
@@ -12,6 +13,7 @@
 </script>
 <script src="../../js/00-core.js"></script>
 <script src="../../js/01-audio.js"></script>
+<script src="../../js/26-samples.js"></script>
 <script>
   // The few things 01-audio.js borrows from later files.
   const state = { filter: 0.5 };
@@ -36,7 +38,8 @@
 
   async function renderScore(text, rate) {
     Object.assign(st.fx, DEF.fx); Object.assign(st.mix, DEF.mix);
-    st.bpm = 118; st.gate = true; st.padInst = 'saw'; st.bassInst = 'pulse'; st.drumKit = 'gated';
+    st.bpm = 118; st.gate = true; st.padInst = 'saw'; st.bassInst = 'pulse'; st.drumKit = 'gated'; st.gtrTone = '';
+    for (const k of new Set(text.replace(/#.*/g, '').match(/gmd?:\d+/g) || [])) if (!await gmPrepare(k, false)) throw new Error('sampled sound not loaded: ' + k);   // ready first
     st.lite = true; state.filter = 0.5;
     let length = -1, last = 0;
     const cmds = [];
@@ -61,6 +64,7 @@
         else if (k === 'pad_inst') st.padInst = v;
         else if (k === 'bass_inst') st.bassInst = v;
         else if (k === 'kit') st.drumKit = v;
+        else if (k === 'gtr_tone') st.gtrTone = v;
       } else {
         const t = +(w[0] === 'inst' ? w[3] : w[1]);
         if (t > last) last = t;

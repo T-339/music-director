@@ -4,30 +4,37 @@
 #   make test       render the test scores and compare them with the web version's renders
 #   make test-api   check the song calls the handheld's screens use (md_song_test, on the demo backup)
 #   make test-song  play a backup's song, sections and pads both ways and compare them (BACKUP=file.json, optional)
-CORE    = core/md_engine.c core/md_inst.c core/md_song.c core/md_band.c core/md_json.c
+CORE    = core/md_engine.c core/md_inst.c core/md_song.c core/md_band.c core/md_gm.c core/md_json.c
 HDRS    = core/md_core.h core/md_internal.h core/md_song.h core/md_band.h core/md_json.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Icore
 LDLIBS  = -lm
+GMDEC   = tools/gm_decode.c
+# the phone's sampled instruments (sounds/gm) as the handheld's sample pack
+GMPACK  = build/md-gm.pack
 
 .PHONY: all rg280v test test-api test-song clean
-all: build/md_render build/md_play build/md_song_test
+all: build/md_render build/md_play build/md_song_test $(GMPACK)
 
-build/md_render: tools/md_render.c $(CORE) $(HDRS)
+build/md_render: tools/md_render.c $(GMDEC) $(CORE) $(HDRS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -o $@ tools/md_render.c $(CORE) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ tools/md_render.c $(GMDEC) $(CORE) $(LDLIBS)
 
-build/md_play: tools/md_play.c $(CORE) $(HDRS)
+build/md_play: tools/md_play.c $(GMDEC) $(CORE) $(HDRS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -o $@ tools/md_play.c $(CORE) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ tools/md_play.c $(GMDEC) $(CORE) $(LDLIBS)
 
-build/md_song_test: tools/md_song_test.c $(CORE) $(HDRS)
+build/md_song_test: tools/md_song_test.c $(GMDEC) $(CORE) $(HDRS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) -o $@ tools/md_song_test.c $(CORE) $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ tools/md_song_test.c $(GMDEC) $(CORE) $(LDLIBS)
+
+$(GMPACK): tools/make_gm_pack.py ../sounds/gm/index.json
+	@mkdir -p build
+	python3 tools/make_gm_pack.py ../sounds/gm $@
 
 rg280v: build/md_render.mips build/md_play.mips
 build/%.mips: tools/%.c $(CORE) $(HDRS)
 	@mkdir -p build
-	$(CROSS)gcc $(CFLAGS) -march=mips32r2 -o $@ $< $(CORE) $(LDLIBS)
+	$(CROSS)gcc $(CFLAGS) -march=mips32r2 -o $@ $< $(GMDEC) $(CORE) $(LDLIBS)
 
 test: build/md_render
 	python3 tools/compare.py

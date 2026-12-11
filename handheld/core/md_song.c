@@ -29,7 +29,8 @@ typedef struct {
     int16_t rel, s, m;
     uint8_t kind, lane, flags, nivs;
     float d, v, lvl;
-    int8_t snd;               /* its own sound (kit, pad sound, bass sound or instrument): -1 none, -2 not one we know */
+    int16_t snd;              /* its own sound (kit, pad sound, bass sound, instrument, or a power chord's sampled guitar tone; MD_GM/MD_GMD + n for
+                                 a sampled one): -1 none, -2 not one we know */
     int8_t ivs[MAXIVS];
 } Ev;
 typedef struct { Ev *ev; int n; } EvList;
@@ -128,7 +129,7 @@ static int find_name(const char *const *names, int n, const char *s)
     return -1;
 }
 
-/* sampled sounds ('gm:N', 'gmd:N') aren't in md-core: the web app's stand-ins (gmStandIn in js/26-samples.js) */
+/* sampled sounds ('gm:N', 'gmd:N'): MD_GM + N and MD_GMD + N (md_gm.c plays them, or their stand-ins) */
 static int gm_num(const char *s, int drums)
 {
     const char *p = drums ? "gmd:" : "gm:";
@@ -138,11 +139,9 @@ static int gm_num(const char *s, int drums)
 }
 static int inst_of(const char *s)      /* INST[name]: -1 none, -2 not an instrument */
 {
-    static const MdInst fam[16] = { MD_INST_BELL, MD_INST_BELL, MD_INST_ORGAN, MD_INST_PLUCK, MD_INST_PLUCK, MD_INST_BRASS, MD_INST_CHOIR, MD_INST_BRASS,
-                                    MD_INST_SYNTH, MD_INST_SYNTH, MD_INST_SQUARE, MD_INST_SUPERSAW, MD_INST_SYNTH, MD_INST_PLUCK, MD_INST_BELL, MD_INST_SYNTH };
     int n;
     if (!s || !*s) return -1;
-    if ((n = gm_num(s, 0)) >= 0) return n < 128 ? (int)fam[n / 8] : -2;
+    if ((n = gm_num(s, 0)) >= 0) return n < 128 ? MD_GM + n : -2;
     n = md_inst_from_name(s);
     return n >= 0 ? n : -2;
 }
@@ -150,7 +149,7 @@ static int pad_of(const char *s)
 {
     int n;
     if (!s || !*s) return -1;
-    if ((n = gm_num(s, 0)) >= 0) { int f = n / 8; return f == 2 ? MD_PAD_ORGAN : f == 6 && n >= 52 ? MD_PAD_CHOIR : f == 11 ? MD_PAD_SAW : MD_PAD_STRINGS; }
+    if ((n = gm_num(s, 0)) >= 0) return n < 128 ? MD_GM + n : MD_PAD_STRINGS;
     n = md_pad_from_name(s);
     return n >= 0 ? n : MD_PAD_STRINGS;    /* padNote plays strings for a name it doesn't know */
 }
@@ -158,7 +157,7 @@ static int bass_of(const char *s)
 {
     int n;
     if (!s || !*s) return -1;
-    if ((n = gm_num(s, 0)) >= 0) return n == 38 || n == 39 || n == 87 ? MD_BASS_PULSE : n == 32 || n == 43 ? MD_BASS_UPRIGHT : MD_BASS_PICK;
+    if ((n = gm_num(s, 0)) >= 0) return n < 128 ? MD_GM + n : MD_BASS_PICK;
     n = md_bass_from_name(s);
     return n >= 0 ? n : MD_BASS_PULSE;     /* 'octave' and the like: bassNote's default sound */
 }
@@ -166,7 +165,7 @@ static int kit_of(const char *s)
 {
     int n;
     if (!s || !*s) return -1;
-    if ((n = gm_num(s, 1)) >= 0) return n == 24 || n == 25 || n == 26 ? MD_KIT_TIGHT : n == 40 || n == 32 ? MD_KIT_BRUSHES : n == 16 ? MD_KIT_HEAVY : MD_KIT_GATED;
+    if ((n = gm_num(s, 1)) >= 0) return n < 128 ? MD_GMD + n : MD_KIT_GATED;
     n = md_kit_from_name(s);
     return n >= 0 ? n : MD_KIT_GATED;
 }
@@ -388,10 +387,11 @@ static void load_event(const MdJson *j, int lane, Ev *e)
     if (md_json_truthy(md_json_get(j, "open"))) e->flags |= F_OPEN;
     if (md_json_truthy(md_json_get(j, "mute"))) e->flags |= F_MUTE;
     if (md_json_truthy(md_json_get(j, "under"))) e->flags |= F_UNDER;
-    if (lane == MD_LAY_DRUMS || IS_DRUM(e->kind)) e->snd = (int8_t)kit_of(md_json_str(md_json_get(j, "kit")));
-    else if (e->kind == K_PAD) e->snd = (int8_t)pad_of(md_json_str(md_json_get(j, "inst")));
-    else if (e->kind == K_BASS) e->snd = (int8_t)bass_of(md_json_str(md_json_get(j, "style")));
-    else e->snd = (int8_t)inst_of(md_json_str(md_json_get(j, "inst")));
+    if (lane == MD_LAY_DRUMS || IS_DRUM(e->kind)) e->snd = (int16_t)kit_of(md_json_str(md_json_get(j, "kit")));
+    else if (e->kind == K_PAD) e->snd = (int16_t)pad_of(md_json_str(md_json_get(j, "inst")));
+    else if (e->kind == K_BASS) e->snd = (int16_t)bass_of(md_json_str(md_json_get(j, "style")));
+    else if (e->kind == K_PC) { int g = md_gm_code(md_json_str(md_json_get(j, "tone"))); e->snd = (int16_t)(g >= MD_GM && g < MD_GM + 128 ? g : -1); }   /* e.tone */
+    else e->snd = (int16_t)inst_of(md_json_str(md_json_get(j, "inst")));
     if (ivs && ivs->type == MDJ_ARR) {
         for (x = ivs->child; x && e->nivs < MAXIVS; x = x->next) e->ivs[e->nivs++] = (int8_t)md_json_num(x, 0);
     } else { e->ivs[0] = 0; e->nivs = 1; }   /* e.ivs || [0] */
@@ -597,6 +597,7 @@ static void load_settings(MdSong *s, const MdJson *st)
     if ((i = pad_of(md_json_str(md_json_get(st, "padInst")))) >= 0) s->set.pad_inst = (MdPadInst)i;
     if ((i = bass_of(md_json_str(md_json_get(st, "bassInst")))) >= 0) s->set.bass_inst = (MdBassInst)i;
     if ((i = kit_of(md_json_str(md_json_get(st, "drumKit")))) >= 0) s->set.kit = (MdKit)i;
+    if ((i = md_gm_code(md_json_str(md_json_get(st, "gtrTone")))) >= MD_GM && i < MD_GM + 128) s->set.gtr_tone = i;
     s->set.bpm = s->bpm;
     s->set.filter = 0.5f;   /* state.filter: the game moves it; it rests at 0.5 */
     load_band(s, st);
@@ -697,6 +698,21 @@ static void assign_snaps(MdSong *s)
     }
 }
 
+/* Get every sampled sound the backup names ready (gmInUse and gmWarm in js/26-samples.js; here anything the backup
+   mentions, catches included), if a sample pack is open. */
+static void prepare_sounds(const char *t, size_t len)
+{
+    size_t i;
+    for (i = 0; i + 3 < len; i++) {
+        if (t[i] == 'g' && t[i + 1] == 'm' && (t[i + 2] == ':' || (t[i + 2] == 'd' && i + 4 < len && t[i + 3] == ':'))) {
+            size_t j = i + (t[i + 2] == ':' ? 3 : 4);
+            int n = 0, k = 0;
+            while (j < len && t[j] >= '0' && t[j] <= '9' && k < 4) { n = n * 10 + (t[j] - '0'); j++; k++; }
+            if (k && n < 128) md_gm_prepare((t[i + 2] == ':' ? MD_GM : MD_GMD) + n);
+        }
+    }
+}
+
 MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
 {
     MdJson *root = NULL, *st = NULL, *clips = NULL, *pads = NULL, *song = NULL;
@@ -707,6 +723,7 @@ MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
     if (err && errlen) err[0] = 0;
     root = md_json_parse(text, len, err, errlen);
     if (!root) goto fail;
+    prepare_sounds(text, len);
     data = md_json_get(root, "data");
     if (!md_json_str(md_json_get(root, "app")) || strcmp(md_json_str(md_json_get(root, "app")), "music-director") || !md_json_is(data, MDJ_OBJ)) {
         if (err && errlen) snprintf(err, errlen, "That file isn't a Music Director backup");
@@ -970,7 +987,7 @@ static void make_turn(Clip *c)
             }
             base = grow_done(&f0);
             fill = fill_bar(&base, toms ? FL_TOMS : FL_ROLL);
-            for (i = 0; i < fill.n; i++) { fill.ev[i].rel = (int16_t)(t0 + fill.ev[i].s); if (kit >= 0 && fill.ev[i].snd < 0) fill.ev[i].snd = (int8_t)kit; fill.ev[i].lane = MD_LAY_DRUMS; }
+            for (i = 0; i < fill.n; i++) { fill.ev[i].rel = (int16_t)(t0 + fill.ev[i].s); if (kit >= 0 && fill.ev[i].snd < 0) fill.ev[i].snd = (int16_t)kit; fill.ev[i].lane = MD_LAY_DRUMS; }
             free(base.ev);
             c->turn[lane] = fill;
             sort_events(&c->turn[lane]);
@@ -1131,7 +1148,13 @@ static void play_event(MdPlayer *p, const Ev *e, double t, int shift, const Snd 
         md_strum(E, t, m, iv, e->nivs, d, e->v, (MdInst)in, MD_LAY_GUITAR);
         break;
     }
-    case K_PC: md_power_chord(E, t, m, d, e->v, e->flags & F_MUTE); break;   /* a sampled guitar tone (e.tone) plays as the synth one */
+    case K_PC: {   /* st.gtrTone = e.tone || '' while it plays */
+        int g = E->st.gtr_tone;
+        E->st.gtr_tone = e->snd >= MD_GM ? e->snd : -1;
+        md_power_chord(E, t, m, d, e->v, e->flags & F_MUTE);
+        E->st.gtr_tone = g;
+        break;
+    }
     case K_PLUCK: {
         int in = ov && ov->mel != -1 ? ov->mel : e->snd;
         md_inst(E, (MdInst)(in >= 0 ? in : MD_INST_PLUCK), MD_LAY_ACOUSTIC, t, m, d, e->v);

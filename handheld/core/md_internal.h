@@ -31,7 +31,7 @@ void md_param_cancel(MdParam *p, double t);                       /* cancelSched
 float md_param_get(MdParam *p, double t);                         /* value at t (t must not go backwards) */
 
 /* ---------------------------------------------------------------- building blocks */
-enum { SRC_SINE, SRC_SAW, SRC_SQUARE, SRC_TRI, SRC_NOISE, SRC_KS };
+enum { SRC_SINE, SRC_SAW, SRC_SQUARE, SRC_TRI, SRC_NOISE, SRC_KS, SRC_SAMPLE };
 enum { KS_PLUCK, KS_SOFT, KS_BRIGHT };
 enum { FT_LOWPASS, FT_HIGHPASS, FT_BANDPASS, FT_PEAKING, FT_HIGHSHELF, FT_LOWSHELF };
 
@@ -113,6 +113,12 @@ typedef struct MdVoice {
     uint32_t rng;
     float last_env, last_trem;
     float sub;               /* start sample minus the exact start time, in samples (0 to 1) */
+    /* a recording (SRC_SAMPLE, md_gm.c): an AudioBufferSourceNode with a playback rate and a loop */
+    const int16_t *smp; uint32_t smp_len, smp_ls, smp_le, smp_pos; int smp_loop, smp_done;
+    float smp_frac, smp_inc;
+    int fdet_on; float fdet_base; MdParam fdet;   /* the first filter's frequency, and its detune in cents */
+    double rel_t;            /* a recording's note: when it lets go (from then on it may end once it is silent) */
+    int choke; double t_on;  /* exclusive class (an open hi-hat cut off by the next closed one), and its start */
 } MdVoice;
 
 /* One sound path: layer channels, sidechain ducks, guitar drive and cabinet, echo, and the sends into the
@@ -126,6 +132,7 @@ typedef struct MdGraph {
     float verb_in[MD_BLOCK], gate_in[MD_BLOCK], dly_in[MD_BLOCK];
     int lay_strips;          /* the band: each layer ends in its channel strip's StereoPanner (buildLayerStrips) */
     unsigned char lay_stereo[MD_LAY_COUNT];   /* this block, the layer has a panned (stereo) note in it */
+    MdFilter lay_hp[8][2];   /* the band: the mixer's low cut after each layer strip, 10 Hz with auto mix off (22-mix.js) */
     float verb_in_r[MD_BLOCK]; int verb_stereo;   /* a channel strip's reverb send is stereo: verb_in is then the left */
     /* which of those have anything in them this block (the rest are left at zero and skipped) */
     unsigned char touched[MD_NBUF]; int verb_touched, gate_touched, dly_touched;
@@ -212,5 +219,9 @@ void md_voice_pan(MdEngine *e, MdVoice *v, float p);       /* pan(dest, p): p * 
 void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant);
 void md_env(MdParam *g, double t, float a, float peak, float d, float sus, float rel, double end);
 void md_duck(MdEngine *e, double t);
+
+/* sampled sounds (md_gm.c). gmNote: 1 if it played, 0 if the sound isn't ready (play the stand-in). */
+int md_gm_note(MdEngine *e, int code, int dest, double t, float m, double d, float v, float gain, int verb, float dry, int kit);
+int md_gm_standin(int code, int lane);   /* gmStandIn: lane 0 melody (MdInst), 1 pad, 2 bass, 3 drums */
 
 #endif

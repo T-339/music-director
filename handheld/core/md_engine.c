@@ -163,6 +163,13 @@ void md_filter_coefs(MdFilter *f, float freq, int sr)
     default:
         b0 = 1; b1 = b2 = 0; a0 = 1; a1 = a2 = 0;
     }
+    /* The top of the range. Web Audio: a low-pass at Nyquist passes everything, a high-pass passes nothing. Just
+       below it the formulas put a pole next to -1, and with the frequency moving block by block (a sampled hi-hat's
+       filter sweeps to 21.9 kHz) that rings at Nyquist here; a low-pass that high changes nothing anyone can hear,
+       so from 98% of Nyquist it passes everything too. */
+    if ((f->type == FT_LOWPASS && freq >= nyq * 0.98f) || (f->type == FT_HIGHPASS && freq >= nyq)) {
+        b0 = f->type == FT_LOWPASS ? 1.0f : 0.0f; b1 = b2 = 0; a0 = 1; a1 = a2 = 0;
+    }
     inv = 1.0f / a0;
     f->b0 = b0 * inv; f->b1 = b1 * inv; f->b2 = b2 * inv; f->a1 = a1 * inv; f->a2 = a2 * inv;
     f->last_f = freq;
@@ -515,10 +522,21 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     int i;
     for (i = 0; i < e->nvoices; i++) if (!e->voices[i].active) { v = &e->voices[i]; break; }
     if (!v) {
-        /* Pool full: take the voice that will end soonest (it's usually fading out). */
+        /* Pool full: the quietest recording that has let go of its note, or else the voice that will end soonest
+           (it's usually fading out). */
         int64_t best = 0; int bi = -1;
-        for (i = 0; i < e->nvoices; i++)
-            if (bi < 0 || e->voices[i].stop < best) { best = e->voices[i].stop; bi = i; }
+        double now = (double)e->now / e->sr;
+        float qb = 0.0f;
+        for (i = 0; i < e->nvoices; i++) {
+            MdVoice *u = &e->voices[i];
+            if (u->rel_t > 0.0 && now > u->rel_t) {
+                float g = fabsf(md_param_get(&u->env, now));
+                if (bi < 0 || g < qb) { qb = g; bi = i; }
+            }
+        }
+        if (bi < 0)
+            for (i = 0; i < e->nvoices; i++)
+                if (bi < 0 || e->voices[i].stop < best) { best = e->voices[i].stop; bi = i; }
         if (bi < 0) { e->stats.notes_dropped++; return NULL; }
         v = &e->voices[bi];
         e->stats.voices_stolen++;
@@ -631,6 +649,34 @@ void md_duck(MdEngine *e, double t)
    setting and state from the voice after each write (it can't rule out that they share memory), which is
    slow on the RG280V's chip. */
 
+/* a recording (AudioBufferSourceNode): read at the playback rate, between samples by straight lines, looping
+   from the loop's end back to its start; silent after the end of a recording that doesn't loop */
+static void smp_block(MdVoice *v, float g, float *restrict dst, int m, int first)
+{
+    const int16_t *x = v->smp;
+    uint32_t p = v->smp_pos, len = v->smp_len, ls = v->smp_ls, le = v->smp_le;
+    float fr = v->smp_frac, inc = v->smp_inc, sc = g * (1.0f / 32768.0f), y;
+    int i, loop = v->smp_loop;
+    for (i = 0; i < m; i++) {
+        if (p < len) {
+            uint32_t q = p + 1;
+            float a = x[p], b;
+            if (loop && q >= le) q = ls;
+            b = q < len ? x[q] : 0.0f;
+            y = (a + (b - a) * fr) * sc;
+        } else y = 0.0f;
+        dst[i] = first ? y : dst[i] + y;
+        fr += inc;
+        if (fr >= 1.0f) {
+            uint32_t w = (uint32_t)fr;
+            p += w; fr -= (float)w;
+            if (loop) while (p >= le) p -= le - ls;
+        }
+    }
+    if (!loop && p >= len) v->smp_done = 1;
+    v->smp_pos = p; v->smp_frac = fr;
+}
+
 static void src_block(MdVoice *v, MdSrc *s, float inc, float rate, float *restrict dst, int m, int first)
 {
     float ph = s->phase, g = s->gain, y;
@@ -683,6 +729,9 @@ static void src_block(MdVoice *v, MdSrc *s, float inc, float rate, float *restri
     }
     case SRC_KS:
         ks_block(v, rate, g, dst, m, first);
+        return;
+    case SRC_SAMPLE:
+        smp_block(v, g, dst, m, first);
         return;
     default:
         if (first) for (i = 0; i < m; i++) dst[i] = 0.0f;
@@ -854,6 +903,11 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
         inc[k] = pitch * s->ratio * (c != 0.0f ? exp2f(c / 1200.0f) : 1.0f) / e->sr;
         if (inc[k] > 0.49f) inc[k] = 0.49f;
     }
+    if (v->fdet_on && v->nf) {   /* a recording's filter: its frequency times 2^(detune/1200), at most half the rate */
+        float c = md_param_get(&v->fdet, t0), fq = v->fdet_base * exp2f(c / 1200.0f);
+        if (fq > e->sr * 0.5f) fq = e->sr * 0.5f;
+        md_param_init(&v->f[0].freq, fq);
+    }
     for (k = 0; k < v->nf; k++) filter_update(&v->f[k], t0, e->sr);
     if (v->nsrc && v->src[0].type == SRC_KS) rate = md_param_get(&v->ks_rate, t0);
     e0 = md_param_get(&v->env, t0);
@@ -938,6 +992,12 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
             for (k = 0; k < ns; k++) mix_in(snd[k], A, sgn[k], m);
         }
     }
+    /* a recording that has run out: nothing more comes from it (a block more for the filter to settle) */
+    if (v->smp_done && v->stop > bstart + n + MD_BLOCK) v->stop = bstart + n + MD_BLOCK;
+    /* a recording's note that has let go and faded below -80 dB: the web app keeps it to the end of its release
+       time, but nothing more of it can be heard, and the voice is wanted (a full sampled band needs about 85) */
+    if (v->rel_t > 0.0 && t1 > v->rel_t && v->stop > bstart + n + MD_BLOCK && fabsf(md_param_get(&v->env, t1)) < 1e-4f)
+        v->stop = bstart + n + MD_BLOCK;
     if (v->stop <= bstart + n) v->active = 0;
 }
 
@@ -1144,6 +1204,7 @@ void md_default_settings(MdSettings *s)
     s->sidechain = 0.6f; s->width = 0.6f; s->warmth = 0.5f;
     s->bpm = 118; s->filter = 0.5f; s->gate = 1;
     s->pad_inst = MD_PAD_SAW; s->bass_inst = MD_BASS_PULSE; s->kit = MD_KIT_GATED;
+    s->gtr_tone = -1;
 }
 
 /* applyFx and applyMix for one sound path */
@@ -1277,6 +1338,10 @@ static int graph_init(MdGraph *g, int sr)
     md_filter_init(&g->cab, FT_LOWPASS, 3800, 0.9f); md_filter_coefs(&g->cab, 3800, sr);
     md_filter_init(&g->cab2, FT_PEAKING, 1500, 1.0f); g->cab2.gain_db = 4; md_filter_coefs(&g->cab2, 1500, sr);
     md_filter_init(&g->dly_lp, FT_LOWPASS, 3200, 1.0f); md_filter_coefs(&g->dly_lp, 3200, sr);
+    {   /* mixAttach: each band layer's auto mix stage starts with a high-pass, at 10 Hz while auto mix is off */
+        int k, c;
+        for (k = 0; k < 8; k++) for (c = 0; c < 2; c++) { md_filter_init(&g->lay_hp[k][c], FT_HIGHPASS, 10, 0.6f); md_filter_coefs(&g->lay_hp[k][c], 10, sr); }
+    }
     g->dly_line = (float *)calloc((size_t)sr * 2 + 1, sizeof(float));
     g->out_gain = 1.0f;
     g->dly_quiet = 1 << 30; g->quiet = 1 << 30;
@@ -1422,7 +1487,7 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
 /* A band layer through its channel strip (buildLayerStrips: the layer's fader, then EQ -> drive -> tone -> pan into the
    bus, and the reverb and echo sends after the panner). first: L/R are set rather than added to. */
 static void lay_strip_block(MdEngine *e, MdGraph *g, MdStrip *s, const float *sl, const float *sr, int stereo, float gain,
-                            float *L, float *R, int first, int n)
+                            MdFilter *hp, float *L, float *R, int first, int n)
 {
     float pan = s->fx.pan < -1 ? -1 : (s->fx.pan > 1 ? 1 : s->fx.pan), rev = s->fx.reverb * 0.9f, del = s->fx.delay * 0.8f;
     int c, i, nc = stereo ? 2 : 1;
@@ -1455,6 +1520,7 @@ static void lay_strip_block(MdEngine *e, MdGraph *g, MdStrip *s, const float *sl
         float gl = cosf(pan * PI_F * 0.5f), gr = sinf(pan * PI_F * 0.5f);
         for (i = 0; i < n; i++) { float l = s->L[i], r = s->R[i]; s->L[i] = l * gl; s->R[i] = r + l * gr; }
     }
+    filter_float(&hp[0], s->L, s->L, n); filter_float(&hp[1], s->R, s->R, n);   /* the mixer's low cut, before the sends too */
     if (first) { memcpy(L, s->L, sizeof(float) * n); memcpy(R, s->R, sizeof(float) * n); }
     else { add_in(L, s->L, n); add_in(R, s->R, n); }
     if (rev != 0.0f) {   /* the reverb's input is stereo already (the layer strips) */
@@ -1505,6 +1571,9 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
 
     /* the layers, at their levels, into the bus */
     for (k = 0; k < MD_LAY_COUNT; k++) if (g->touched[k] && g->lay_gain[k] != 0.0f) lays[nl++] = k;
+    for (k = 0; k < 8; k++) if (!(g->touched[k] && g->lay_gain[k] != 0.0f)) {   /* a silent layer's low cut starts afresh */
+        g->lay_hp[k][0].z1 = g->lay_hp[k][0].z2 = g->lay_hp[k][1].z1 = g->lay_hp[k][1].z2 = 0.0f;
+    }
     if (nl == 0) for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
     for (k = 0; k < nl; k++) {
         const float *sl = g->bufL[lays[k]], *sr = g->bufR[lays[k]];
@@ -1512,8 +1581,12 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
         /* the layer strip's StereoPanner, centred: a stereo input passes through; a mono one (no panned note in
            the layer just now) comes out at cos(pi/4) on each side, 3 dB down */
         if (g->lay_strips && lays[k] < 8 && e->lay_fx_on[lays[k]]) {   /* st.layFx: the strip shapes it */
-            lay_strip_block(e, g, &e->lay_strip[lays[k]], sl, sr, g->lay_stereo[lays[k]], g->lay_gain[lays[k]], L, R, k == 0, n);
+            lay_strip_block(e, g, &e->lay_strip[lays[k]], sl, sr, g->lay_stereo[lays[k]], g->lay_gain[lays[k]], g->lay_hp[lays[k]], L, R, k == 0, n);
             continue;
+        }
+        if (g->lay_strips && lays[k] < 8) {   /* the mixer's low cut (it takes out any offset); linear, so before the level */
+            filter_float(&g->lay_hp[lays[k]][0], g->bufL[lays[k]], g->bufL[lays[k]], n);
+            filter_float(&g->lay_hp[lays[k]][1], g->bufR[lays[k]], g->bufR[lays[k]], n);
         }
         if (g->lay_strips && !g->lay_stereo[lays[k]]) gg *= 0.70710678f;
         if (k == 0) { scale_into(L, sl, gg, n); scale_into(R, sr, gg, n); }
