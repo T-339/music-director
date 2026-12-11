@@ -1,0 +1,21 @@
+# Batch: bugs and wishes waiting for the next build
+
+Terry adds items with "add to batch"; they're fixed together in one build when Terry says go. Each item: what Terry
+saw, what's known so far, and (once fixed) the build it went into. Crashes, lost work and "can't play" are fixed
+straight away instead.
+
+## Waiting
+
+1. **Acoustic always says "resting"** (Build 5.7.1, Band screen, photo 11 December).
+   Known: yes, left over from the phone. Acoustic only plays in the band's "acoustic moments", and how often those
+   come is the song's `acFreq` setting, which is 0 in Terry's song (set on the phone), so they never come. The
+   handheld has no way to change it. Fix: an "Acoustic moments" setting on the handheld (Band strip or Part sound),
+   and perhaps a way to call one now.
+2. **The guitar overpowers everything else** (Build 5.7.1). In the photo Guitar is at 5% and still too loud, so this
+   is about its sound or level, not the slider. Check the guitar's loudness against the other parts on the RG (the
+   sampled guitar has a big trim, 3.2, in the phone's GM_TRIM), and what 5% does. The photo also shows LOAD at 92%.
+3. **Power button as sleep** (wish). A press of the power button sleeps the RG280V (screen off, sound stopped, low
+   power); another press wakes it quickly where it was. Find out what OpenDingux does with the power key now and
+   what suspend the RG280V supports.
+
+## Done
