@@ -34,8 +34,8 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Buttons
 
 Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goes back to the last screen.
-**Select** opens a small menu: save changes, sleep, quit. A tap of the **power button** on its own puts the handheld
-to sleep (saved first); another press wakes it where it was (Build 5.8.1).
+**Select** opens a small menu: save changes, sleep, quit. **Sleep** saves, then puts the handheld to sleep (screen off,
+sound stopped); a press of the power button wakes it where it was, the music carrying on from the same place.
 
 | Screen | Button | Does |
 |---|---|---|
@@ -201,6 +201,10 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
 Everything on the phone's Song tab is now on the handheld too.
 
 ## Build 5.8.1: the power button, second try
+
+**Result (Terry, 11 December):** Sleep in the Select menu works and is the way to sleep. A tap of the power button on
+its own still does nothing on Terry's RG280V, and Power + X doesn't either; Terry is happy with the menu. The app's
+power-button code is left in (it does no harm and logs what it sees) in case it's looked at again.
 
 Terry: "power button isn't doing anything, neither is power+x". The log showed the app saw Power go down but never
 come up. OpenDingux's power daemon (pwswd) grabs the buttons while Power is held, so Power + Up is only the volume,

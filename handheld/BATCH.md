@@ -27,7 +27,8 @@ Nothing yet.
 3. **Power button as sleep** (wish). A press of the power button sleeps the RG280V (screen off, sound stopped, low
    power); another press wakes it quickly where it was. Find out what OpenDingux does with the power key now and
    what suspend the RG280V supports.
-   **Done in Build 5.8:** a tap of Power on its own saves and suspends (`mem` to `/sys/power/state`, which the `pm` group may write); another press wakes it, with the sound paused and resumed so the music carries on. Power + a button and holding Power for 3 s stay OpenDingux's (pwswd only watches the button). Needs checking on the RG: the log says "power button: seen".
+   **Done in Build 5.8:** a tap of Power on its own saves and suspends (`mem` to `/sys/power/state`, which the `pm` group may write); another press wakes it, with the sound paused and resumed so the music carries on. Power + a button and holding Power for 3 s stay OpenDingux's (pwswd only watches the button). On the RG (Build 5.8.1) the tap still does nothing (pwswd holds the buttons), but **Sleep in the Select menu** works, and
+   Terry prefers it: that's the way to sleep.
 
 4. **No way to delete a catch** on the Catches screen. md-core has no "delete a catch" yet. Needs: delete from the
    catch's pop-up (A), twice for "Sure?"; what happens to pads, song sections and edited/fitted copies that use it
