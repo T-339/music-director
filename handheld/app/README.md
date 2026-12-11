@@ -112,13 +112,13 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | L2/R2 | quieter or louder |
 | | B or Y | stop, back to the list. The bar along the bottom shows for a moment after each button, and while paused |
 | Band | Start | start or stop the band. It plays with the pads; playing the song or a catch alone stops it, as on the phone |
-| | Left/Right | pick a part's column (Lead, Guitar, Arp, Acoustic, Pad, Bass, Drums) |
+| | Left/Right | pick a part's column (Lead, Rising, Guitar, Arp, Acoustic, Pad, Bass, Drums) |
 | | Up/Down | its level, in steps of 5% (the cream line). The column lights as high as the part is sounding, up to that line; "resting" means the band has left it out of this part of the arrangement (Acoustic plays only in acoustic moments) |
 | | A | turn the part off or on |
 | | X | the part's sound (the Part sound screen, below). Playing a part alone has moved there (Y) |
 | | R1 | move between the parts and the energy and the strip under them; R1 again goes back |
-| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills, Rising or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; the rising melody's level (A turns it off, X opens its sound); the band brain on or off (A too) |
-| | X (after R1) | the band's effects (the Band effects screen, below); on Rising, the rising melody's sound |
+| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; the band brain on or off (A too) |
+| | X (after R1) | the band's effects (the Band effects screen, below) |
 | | Y | the next energy: 20%, 45%, 72%, 95% |
 | | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
 | Part sound | D-pad | pick the instrument, a knob, Part, the level fader or a button, in the direction pressed |
@@ -195,6 +195,14 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.7.1: Rising gets its own column on Band
+
+Terry: "the sliders are all at zero but there is still a part playing. All should be silent. I suspect I'm hearing
+the emerging melody as it isn't included on this screen". Right: the rising melody's level was in the strip under the
+columns ("Rising 60%"), so with every column at zero it went on playing. Rising is now a column of its own, next to
+Lead, with its level, on/off (A) and sound (X) like the others, and the strip is Groove, Feel, Fills and Brain. With
+all eight columns at zero the band is silent.
 
 ## Build 5.7: Compose grows
 

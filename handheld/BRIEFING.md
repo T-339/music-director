@@ -385,6 +385,10 @@ per change and holding the length and chords), drums in six rows, the pad part s
 octaves to the part it lands in; Edit notes can copy the loop), and Start from a catch (`md_song_catch_notes`, moved
 into the song's key, its chords and its sounds from `md_song_note_json`). App only; md-core unchanged.*
 
+***MD Build 5.7.1 (11 December): Rising on Band.** The rising melody's level moves from the strip to a column of its
+own (eight columns: `NBCOL`), so with every column at zero the band is silent (Terry heard Rising playing on). Checked
+by recording the app's sound with every column turned down: silent after the echo; with Rising left up, it plays on.*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

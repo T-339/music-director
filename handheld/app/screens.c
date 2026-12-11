@@ -550,12 +550,15 @@ static const char *snd_label(const char *k)
 /* Band (Terry's mock-up): the energy, the chord, a column for each part (its level as heard, and a cream line at its
    setting), and a strip of the band's feel. Left and right pick, up and down change; R1 moves between the parts and
    the energy and strip. */
-static const int BCOL[7] = { L_LEAD, L_GUITAR, L_ARP, L_ACOUSTIC, L_PAD, L_BASS, L_DRUMS };
-enum { BC_ENERGY, BC_GROOVE, BC_FEEL, BC_FILLS, BC_RISE, BC_BRAIN, BC_COUNT };
-static const int BCELL_X[BC_COUNT] = { 3, 3, 87, 144, 201, 267 }, BCELL_W[BC_COUNT] = { 204, 82, 55, 55, 64, 50 };
+/* every part the band plays has a column, Rising too (Build 5.7.1: in the strip, it went on playing with every slider at
+   zero) */
+#define NBCOL 8
+static const int BCOL[NBCOL] = { L_LEAD, L_RISE, L_GUITAR, L_ARP, L_ACOUSTIC, L_PAD, L_BASS, L_DRUMS };
+enum { BC_ENERGY, BC_GROOVE, BC_FEEL, BC_FILLS, BC_BRAIN, BC_COUNT };
+static const int BCELL_X[BC_COUNT] = { 3, 3, 102, 176, 250 }, BCELL_W[BC_COUNT] = { 204, 96, 71, 71, 67 };
 static void draw_band(UiCanvas *c, double t)
 {
-    static const char *const CELL[BC_COUNT] = { "Energy", "Groove", "Feel", "Fills", "Rising", "Brain" };
+    static const char *const CELL[BC_COUNT] = { "Energy", "Groove", "Feel", "Fills", "Brain" };
     int bh = body_h(), k, on = S.have && S.ps.band_on, lit, fs = S.band.focus;
     char v[BC_COUNT][24], hb[220], s1[48];
     MdBandSet bs;
@@ -590,28 +593,26 @@ static void draw_band(UiCanvas *c, double t)
     }
     /* the parts */
     panel(c, 3, 48, 314, 137, C_PANEL);
-    for (k = 0; k < 7; k++) {
-        int r = BCOL[k], l = LMAP[r], x = 13 + 44 * k, j, n, out = S.band.off[l] || (S.band.solo >= 0 && S.band.solo != l);
+    for (k = 0; k < NBCOL; k++) {
+        int r = BCOL[k], l = LMAP[r], x = 12 + 38 * k, j, n, out = S.band.off[l] || (S.band.solo >= 0 && S.band.solo != l);
         float set = S.band.mix[l];
         /* lit as high as the part sounds, under its setting (the meter is taken before the level) */
         n = on && !out ? (int)(set * S.blv[l] * 13 + 0.5f) : 0;
         if (!n && on && !out && set > 0 && S.blv[l] > 0.05f) n = 1;
         for (j = 0; j < 13; j++) seg(c, x, 151 - 8 * j, 30, 6, j < n, lc(r), C_DASH);
-        if (!out) ui_fill(c, x - 3, 157 - (int)(set * 102 + 0.5f) - 2, 36, 2, C_CREAM);
-        dtx_c(c, x - 5, 40, 159, F_B10B, 12, out ? C_DIM : C_CREAM, LN[r]);
+        if (!out) ui_fill(c, x - 2, 157 - (int)(set * 102 + 0.5f) - 2, 34, 2, C_CREAM);
+        dtx_c(c, x - 4, 38, 159, F_B10B, 12, out ? C_DIM : C_CREAM, LN[r]);
         if (S.band.off[l]) snprintf(s1, sizeof s1, "off");
         else if (S.band.solo == l) snprintf(s1, sizeof s1, "alone");
         else if (on && !out && !(bi.layers >> l & 1)) snprintf(s1, sizeof s1, "resting");
         else snprintf(s1, sizeof s1, "%d%%", (int)(set * 100 + 0.5f));
-        dtx_c(c, x - 5, 40, 170, F_B9S, 11, C_DIM, s1);
-        if (!fs && S.band.row == k) chosen(c, x - 6, 50, 42, 133);
+        dtx_c(c, x - 4, 38, 170, F_B9S, 11, C_DIM, s1);
+        if (!fs && S.band.row == k) chosen(c, x - 4, 50, 38, 133);
     }
     /* the strip */
     snprintf(v[BC_GROOVE], 24, "%s", bs.groove >= 0 && bs.groove < MD_GROOVE_COUNT ? GROOVE_NAME[bs.groove] : "Straight");
     snprintf(v[BC_FEEL], 24, "%d%%", (int)(bs.human * 100 + 0.5f));
     snprintf(v[BC_FILLS], 24, "%d%%", (int)(bs.fills * 100 + 0.5f));
-    if (S.band.off[MD_LAY_RISE]) snprintf(v[BC_RISE], 24, "off");
-    else snprintf(v[BC_RISE], 24, "%d%%", (int)(S.band.mix[MD_LAY_RISE] * 100 + 0.5f));
     snprintf(v[BC_BRAIN], 24, "%s", bs.brain ? "On" : "Off");
     for (k = BC_GROOVE; k < BC_COUNT; k++) {
         int x = BCELL_X[k], w = BCELL_W[k], lw, sel = fs && S.band.cell == k;
@@ -622,9 +623,8 @@ static void draw_band(UiCanvas *c, double t)
     }
     if (!fs) snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " part|" UI_EM UI_TRU UI_TRD UI_EN " level|" UI_EM "A" UI_EN " on/off|"
                       UI_EM "X" UI_EN " sound|" UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " energy", on ? "stop" : "start", S.band.catch_len);
-    else snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " pick|" UI_EM UI_TRU UI_TRD UI_EN " change|" UI_EM "X" UI_EN " %s|"
-                  UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " parts", on ? "stop" : "start",
-                  S.band.cell == BC_RISE ? "sound" : "effects", S.band.catch_len);
+    else snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " pick|" UI_EM UI_TRU UI_TRD UI_EN " change|" UI_EM "X" UI_EN " effects|"
+                  UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " parts", on ? "stop" : "start", S.band.catch_len);
     hints(c, bh, hb);
 }
 
@@ -836,13 +836,13 @@ static void press_band(int b, double t)
     if (b == B_LEFT || b == B_RIGHT) {
         int e = b == B_RIGHT ? 1 : -1;
         if (S.band.focus) S.band.cell = (S.band.cell + e + BC_COUNT) % BC_COUNT;
-        else S.band.row = (S.band.row + e + 7) % 7;
+        else S.band.row = (S.band.row + e + NBCOL) % NBCOL;
         return;
     }
     app_lock(); md_band_get(B, &bs); app_unlock();
-    l = S.band.focus ? MD_LAY_RISE : LMAP[BCOL[S.band.row % 7]];
+    l = LMAP[BCOL[S.band.row % NBCOL]];
     if (b == B_UP || b == B_DOWN) {
-        if (!S.band.focus || S.band.cell == BC_RISE) { S.band.mix[l] = clampf(roundf(S.band.mix[l] * 20 + d) / 20, 0, 1); bs.mix[l] = S.band.mix[l]; }
+        if (!S.band.focus) { S.band.mix[l] = clampf(roundf(S.band.mix[l] * 20 + d) / 20, 0, 1); bs.mix[l] = S.band.mix[l]; }
         else if (S.band.cell == BC_ENERGY) bs.inten = clampf(roundf(bs.inten * 20 + d) / 20, 0, 1);
         else if (S.band.cell == BC_GROOVE) { bs.groove = ((bs.groove < 0 ? 0 : bs.groove) + d + MD_GROOVE_COUNT) % MD_GROOVE_COUNT; bs.swing = GROOVE_SWING[bs.groove]; }
         else if (S.band.cell == BC_FEEL) bs.human = clampf(roundf(bs.human * 20 + d) / 20, 0, 1);
@@ -855,12 +855,12 @@ static void press_band(int b, double t)
         bs.brain = !bs.brain;
         app_lock(); md_band_set(B, &bs); app_unlock();
         scr_toast(bs.brain ? "Band brain on: feel, phrasing and a conductor" : "Band brain off: the old robot band, for comparing", t);
-    } else if (b == B_X && (!S.band.focus || S.band.cell == BC_RISE)) {   /* the part's sound */
+    } else if (b == B_X && !S.band.focus) {   /* the part's sound */
         S.pop = 12; S.popsel = 0; S.snd.part = l;
     } else if (b == B_X) {   /* the band's effects */
         S.pop = 13; S.popsel = 0; S.snd.from = 0;
-    } else if (b == B_A && (!S.band.focus || S.band.cell == BC_RISE)) {
-        const char *nm = S.band.focus ? "Rising" : LN[BCOL[S.band.row % 7]];
+    } else if (b == B_A && !S.band.focus) {
+        const char *nm = LN[BCOL[S.band.row % NBCOL]];
         S.band.off[l] = !S.band.off[l]; snprintf(m, sizeof m, "%s %s", nm, S.band.off[l] ? "off" : "back in");
         app_lock(); band_levels(); app_unlock();
         scr_toast(m, t);

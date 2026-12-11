@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.7"
+#define BUILD "5.7.1"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -1100,8 +1100,9 @@ static void shots(const char *dir)
                 { S_PADS, "L", "record" }, { S_PADS, "XddrA", "fit" }, { S_SONG, "X", "song-add" }, { S_SONG, "dX", "section" },
                 { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
                 { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
-                { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rX", "band-part-guitar" },
+                { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rrX", "band-part-guitar" },
                 { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" },
+                { S_BAND, "llX", "band-part-rising" },
                 { S_PADS, "XddrrA", "edit-notes" }, { S_PADS, "XddrrA1ddd", "edit-options" },
                 { S_COMPOSE, "1dddddddd", "compose-copy" }, { S_COMPOSE, "1ddddddddddddrA", "compose-from" },
                 { S_COMPOSE, "1rrr1", "compose-pad" }, { S_COMPOSE, "1l1BuBYd", "compose-drums" } };
