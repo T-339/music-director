@@ -23,7 +23,7 @@ straight away instead.
    (do as the phone does), and undo or at least a clear warning when a pad plays it.
 
 5. **No way to delete pads** (Terry). There is one, but it's hard to find: X on a pad (Pad sound), down to the
-   buttons, **Empty pad**, A twice. Terry may want something quicker or plainer: say so on the Pads screen's hints,
-   name it "Delete pad"/"Clear pad", or add it to the Pads screen itself. Check with Terry which.
+   buttons, **Empty pad**, A twice. Terry's choice: rename it **Delete pad** (short label **Delete**, toasts and README
+   to match), and say how in the Pads screen's hints.
 
 ## Done
