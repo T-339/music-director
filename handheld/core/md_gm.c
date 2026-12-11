@@ -17,6 +17,14 @@
 
 typedef struct { uint32_t off, bytes, frames, rate, kind; int16_t *pcm; int n; double hz; } GSample;   /* hz: pcm's own rate */
 typedef struct { int prog, bank, z0, nz; volatile int ready; } GPreset;
+/* ready is set by the thread that gets a sound ready, once its recordings are in memory, and read by the others */
+#if defined(__GNUC__)
+#define IS_READY(p) __atomic_load_n(&(p)->ready, __ATOMIC_ACQUIRE)
+#define SET_READY(p) __atomic_store_n(&(p)->ready, 1, __ATOMIC_RELEASE)
+#else
+#define IS_READY(p) ((p)->ready)
+#define SET_READY(p) ((p)->ready = 1)
+#endif
 typedef struct {
     int k0, k1, v0, v1, s, root, tune; float sc; int lp; float a, p, e[8]; int ls, le, hasf; float f[3]; int hasm; float m[6]; int o, x;
 } GZone;
@@ -253,6 +261,15 @@ static int load_sample(FILE *f, GSample *s)
    of the program's own, so a backup loads at once and its sampled sounds follow (stand-ins play until then) */
 static int g_later;
 static unsigned char g_want[256];   /* 0..127 instruments, 128..255 kits */
+/* (a program's own thread can ask for more while another one gets them ready: Compose in the app) */
+#if defined(__GNUC__)
+#define WANT_SET(i) __atomic_store_n(&g_want[i], 1, __ATOMIC_RELEASE)
+#define WANT_TAKE(i) __atomic_exchange_n(&g_want[i], 0, __ATOMIC_ACQ_REL)
+#else
+#define WANT_SET(i) (g_want[i] = 1)
+static int want_take(int i) { int w = g_want[i]; g_want[i] = 0; return w; }
+#define WANT_TAKE(i) want_take(i)
+#endif
 
 void md_gm_later(int on) { g_later = on; }
 
@@ -262,18 +279,17 @@ int md_gm_prepare(int code)
 {
     GPreset *p = preset_of(code);
     if (!p) return 0;
-    if (p->ready) return 1;
-    if (g_later) { g_want[code >= MD_GMD ? 128 + code - MD_GMD : code - MD_GM] = 1; return 0; }
+    if (IS_READY(p)) return 1;
+    if (g_later) { WANT_SET(code >= MD_GMD ? 128 + code - MD_GMD : code - MD_GM); return 0; }
     return prepare_now(p);
 }
 
 int md_gm_prepare_wanted(void)
 {
     int i, n = 0;
-    for (i = 0; i < 256; i++) if (g_want[i]) {
+    for (i = 0; i < 256; i++) if (WANT_TAKE(i)) {
         GPreset *p = preset_of(i < 128 ? MD_GM + i : MD_GMD + i - 128);
-        g_want[i] = 0;
-        if (p && !p->ready && prepare_now(p)) n++;
+        if (p && !IS_READY(p) && prepare_now(p)) n++;
     }
     return n;
 }
@@ -286,14 +302,11 @@ static int prepare_now(GPreset *p)
     for (i = 0; i < p->nz && ok; i++) ok = load_sample(f, &G.smp[G.zone[p->z0 + i].s]);
     fclose(f);
     if (!ok) return 0;
-#if defined(__GNUC__)
-    __sync_synchronize();   /* every recording is in memory before the sound thread can see it's ready */
-#endif
-    p->ready = 1;
+    SET_READY(p);   /* every recording is in memory before another thread can see it's ready */
     return 1;
 }
 
-int md_gm_ready(int code) { GPreset *p = preset_of(code); return p && p->ready; }
+int md_gm_ready(int code) { GPreset *p = preset_of(code); return p && IS_READY(p); }
 size_t md_gm_bytes(void) { return G.bytes; }
 
 /* ================================================================ playing a note (gmNote, gmVoice) */
@@ -394,7 +407,7 @@ int md_gm_note(MdEngine *e, int code, int dest, double t, float m, double d, flo
     GPreset *p = preset_of(code);
     int i, n = (int)floorf(m + 0.5f), vel, drum;
     float vv = v < 0 ? 0 : v > 1.2f ? 1.2f : v;
-    if (!p || !p->ready) return 0;
+    if (!p || !IS_READY(p)) return 0;
     drum = p->bank == 128;
     vel = (int)floorf(vv * 106 + 0.5f);
     if (vel < 1) vel = 1;

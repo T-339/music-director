@@ -41,7 +41,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.1"
+#define BUILD "5.2"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -170,19 +170,47 @@ static char *read_file(const char *path, size_t *len)
 static int g_gm;            /* the pack is open */
 static pthread_t g_gm_th;   /* and its loader thread started */
 static int g_gm_th_on;
+static pthread_mutex_t g_gm_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_gm_cv = PTHREAD_COND_INITIALIZER;
+static unsigned g_gm_kick;  /* counts the sounds asked for since (app_gm_want) */
+static int g_gm_quit;
 
 /* The backup's sampled sounds are got ready here, after the app has started (they take a few seconds on the
-   RG280V): their synth stand-ins play until each is ready, as on the phone while one downloads. As nice as the
-   drawing thread, so the screen keeps going; the sound thread is well above both. */
+   RG280V): their synth stand-ins play until each is ready, as on the phone while one downloads. Then it waits for
+   sounds chosen later (Compose). As nice as the drawing thread, so the screen keeps going; the sound thread is well
+   above both. */
 static void *gm_loader(void *arg)
 {
-    double t0 = now_s(), c0 = cpu_s();
-    int n;
+    unsigned seen = 0;
+    int n, first = 1;
     (void)arg;
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19);
-    n = md_gm_prepare_wanted();
-    app_log("sampled sounds: %d ready, %.1f MB, in %.2f s (%.2f s of the chip)", n, md_gm_bytes() / 1048576.0, now_s() - t0, cpu_s() - c0);
-    return NULL;
+    for (;;) {
+        double t0 = now_s(), c0 = cpu_s();
+        n = md_gm_prepare_wanted();
+        if (first || n)
+            app_log("sampled sounds: %d %sready, %.1f MB, in %.2f s (%.2f s of the chip)", n, first ? "" : "more ",
+                    md_gm_bytes() / 1048576.0, now_s() - t0, cpu_s() - c0);
+        first = 0;
+        pthread_mutex_lock(&g_gm_mx);
+        while (seen == g_gm_kick && !g_gm_quit) pthread_cond_wait(&g_gm_cv, &g_gm_mx);
+        seen = g_gm_kick;
+        n = g_gm_quit;
+        pthread_mutex_unlock(&g_gm_mx);
+        if (n) return NULL;
+    }
+}
+
+int app_gm_want(int code)
+{
+    if (!g_gm) return 0;
+    if (md_gm_prepare(code)) return 1;   /* (with md_gm_later on, this only notes it's wanted) */
+    if (md_gm_name(code)) app_log("sampled sounds: getting %s ready", md_gm_name(code));
+    pthread_mutex_lock(&g_gm_mx);
+    g_gm_kick++;
+    pthread_cond_signal(&g_gm_cv);
+    pthread_mutex_unlock(&g_gm_mx);
+    return 0;
 }
 
 #define APP_RATE 32000   /* the sound's rate: 32 kHz leaves the chip room (BRIEFING.md) */
@@ -207,7 +235,7 @@ static void open_gm(void)
     }
     tries[nt++] = "/usr/share/music-director/md-gm.pack";
     tries[nt++] = "md-gm.pack";
-    for (i = 0; i < nt; i++) if (md_gm_open(tries[i], md_dec_gm)) { app_log("sampled sounds: %s", tries[i]); md_gm_later(1); g_gm = 1; return; }
+    for (i = 0; i < nt; i++) if (md_gm_open(tries[i], md_dec_gm)) { app_log("sampled sounds: %s", tries[i]); md_gm_later(1); g_gm = app.gm = 1; return; }
     app_log("sampled sounds: no md-gm.pack found, so their synth stand-ins play");
 }
 
@@ -1113,7 +1141,10 @@ int main(int argc, char **argv)
         quit_step("quit: freeing the song");
         if (app.song) md_song_free(app.song);
         free(g_text);
-        if (g_gm_th_on) pthread_join(g_gm_th, NULL);   /* a load still going on finishes first */
+        if (g_gm_th_on) {   /* a load still going on finishes first */
+            pthread_mutex_lock(&g_gm_mx); g_gm_quit = 1; pthread_cond_signal(&g_gm_cv); pthread_mutex_unlock(&g_gm_mx);
+            pthread_join(g_gm_th, NULL);
+        }
         md_gm_close();
     }
     quit_step("quit: closing the screen");

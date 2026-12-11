@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=MD Build 5.1
-Comment=Music Director: your song from the phone on Pads, Catches, Song and Band, with the phone's sampled instruments; changes save back for the phone
+Name=MD Build 5.2
+Comment=Music Director: your song from the phone on Pads, Catches, Song and Band, with the phone's sampled instruments (in Compose too); changes save back for the phone
 Exec=md-app
 Terminal=false
 Type=Application

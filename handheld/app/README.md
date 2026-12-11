@@ -1,4 +1,4 @@
-# MD Build 5.1: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
+# MD Build 5.2: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -13,7 +13,8 @@ The handheld app itself. It plays your song from the phone with md-core:
   the bars**: delete them, add a row's pad, swap them for another pad, or make them turnarounds, with undo.
   Build 3.3 adds **Fit** on Pads (make one pad fit another, as on the phone) and **Put the original back**.
 - **Compose** (new in Build 3.3) writes bass, lead and drums a step at a time on the face buttons, plays it back
-  (alone or with a pad), and saves it to a free pad as a new catch the phone can load.
+  (alone or with a pad), and saves it to a free pad as a new catch the phone can load. From Build 5.2 its bass,
+  lead and drums can be the phone's sampled instruments and kits too.
 - **Media** (new in Build 4) plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and
   the song if you like. Videos take the whole screen; make them on the PC with `tools/to_handheld_video`.
 - **Band** (new in Build 5) is the phone's band: it makes up music in your song's key, scale and tempo, with the
@@ -101,7 +102,7 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | L2 | undo |
 | | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
 | | R1 | the options (below) |
-| Compose options | Left/Right or A | **Part** (bass, lead, drums), **Notes** (chord or scale), **Length** (1, 2 or 4 bars), **Chords** (ready-made ones, or any pad's), **Play along with** (a pad), **Sound** (the part's instrument), **Clear this bar**, **Clear this part** (twice), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Compose options | Left/Right or A | **Part** (bass, lead, drums), **Notes** (chord or scale), **Length** (1, 2 or 4 bars), **Chords** (ready-made ones, or any pad's), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Clear this bar**, **Clear this part** (twice), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
 | Media | Up/Down | pick a file (music, then videos, by folder) |
 | | A | play it; on the one playing, pause or carry on. A track that ends goes on to the next music file |
 | | Y | stop |
@@ -192,6 +193,23 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
 
 Everything on the phone's Song tab is now on the handheld too.
 
+## Build 5.2: the sampled sounds in Compose
+
+Terry asked for the sampled sounds in Compose.
+
+- **Sound** in Compose's options (R1) now goes on from the part's synth sounds to the phone's sampled ones: first
+  the phone's short list for that part ("Real instruments": 9 basses, 29 lead instruments, 9 drum kits), then,
+  for bass and lead, all 128 instruments, as the phone's "All instruments". Left and Right step through them (hold
+  to run), and **X jumps to the next list** (synth, sampled, all); the bottom line says so while Sound is picked.
+  A sampled sound shows as "Sampled" with its name, e.g. "Finger Bass".
+- A sampled sound you stop on gets ready in the background, and says "(loading)" until it is; its synth stand-in
+  plays meanwhile. Sounds you only pass on the way aren't loaded (it waits 0.6 s). On a PC each takes well under a
+  second; the RG280V's time is in `md-app.log` ("sampled sounds: getting Finger Bass ready", then "1 more ready").
+  Every one of them at once would take 30 MB.
+- Compose starts with the song's own bass and kit, sampled ones included.
+- A composition saved to a pad names its sounds as the phone does ("gm:33", "gmd:8"), so the phone plays it with the
+  same sampled instruments. Checked: the saved backup loads in the phone app, and only the new catch changed.
+
 ## Build 5.1: the phone's sampled instruments, and the band's settings saved
 
 Terry asked for the phone's General MIDI sounds and for band settings to be saved.
@@ -220,8 +238,7 @@ Terry asked for the phone's General MIDI sounds and for band settings to be save
   hi-hat's filter goes up to 21.9 kHz); and a released sampled note ends once it's silent, so the 64 voices are
   enough (a full sampled band needed 85 and had notes cut short, with clicks; now 72 at most, and with 64 it sounds
   the same).
-- Compose doesn't offer the sampled sounds yet: with a sampled bass or kit in the song, it starts on its own first
-  choice.
+- Compose didn't offer the sampled sounds in Build 5.1; Build 5.2 does (below).
 
 ## Build 5: the band (Phase 3)
 

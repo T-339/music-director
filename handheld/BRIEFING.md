@@ -341,6 +341,11 @@ carry the pack. The Band screen's energy, band brain, feel and levels are saved 
 mixer's 10 Hz low cut on each band layer, filters at the top of the range, and silent released notes holding
 voices. Still to do: timing the sampled sounds' load on the RG280V (md-app.log says), and Compose's sound lists.*
 
+***MD Build 5.2 (11 December): the sampled sounds in Compose.** Compose's Sound option goes on from the synth
+sounds to the phone's short sampled list for the part, then (bass and lead) all 128; X jumps between the lists. A
+sound you stop on is got ready in the background (a loader thread that now waits for more), and a saved composition
+names it as the phone does.*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

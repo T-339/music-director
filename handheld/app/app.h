@@ -17,6 +17,7 @@ typedef struct {
     float pad_vol;             /* the Pads volume, 0..1.5 (st.padVol) */
     /* the sound */
     int rate, buffer, voices;
+    int gm;                    /* the sampled sounds' pack (md-gm.pack) is open */
 } App;
 extern App app;
 
@@ -36,6 +37,9 @@ void app_set_pad_volume(float v);
  * folder). Returns 0 when saved; msg says what happened, for a toast. */
 int app_save(char *msg, size_t n);
 void app_quit(void);
+/* Get a sampled sound (MD_GM + n, MD_GMD + n) ready in the background; its stand-in plays until then.
+ * Returns 1 if it is ready already. */
+int app_gm_want(int code);
 void app_log(const char *fmt, ...);
 /* For Settings: the battery's charge (-1 unknown), the storage card's free space in GB (-1 unknown). */
 int app_battery(void);

@@ -162,13 +162,23 @@ int scr_rec_finish(char *msg, size_t n)
 }
 
 static void media_poll(double t);
+/* a sampled sound chosen in Compose is got ready once it has stayed chosen a moment (not each one on the way past) */
+static int g_want_code[3];   /* one for each part */
+static double g_want_t[3];
+static void comp_want(int code, double t) { g_want_code[S.comp.part % 3] = code >= MD_GM ? code : 0; g_want_t[S.comp.part % 3] = t; }
 void scr_poll(double t)
 {
     media_poll(t);
+    { int p; for (p = 0; p < 3; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
     S.have = 0;
     if (!app.player) return;
     app_lock(); md_player_state(app.player, &S.ps); S.heard = app_heard_step(&S.ps); app_unlock();
     S.have = 1;
+    if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
+        static int was = -1;
+        int c = CP.snd[S.comp.part % 3], r = c >= MD_GM ? md_gm_ready(c) : 1;
+        if (r != was) { was = r; scr_ver++; }
+    }
     if (S.ps.recording == 3) {   /* finished by itself (its loops, or the song started): keep it */
         char m[96];
         scr_rec_finish(m, sizeof m);
@@ -761,9 +771,10 @@ static void real_init(void)
     if (!CP.with_set) {   /* Compose starts with the song's bass sound and drum kit */
         MdSettings set;
         md_song_settings(app.song, &set);
-        /* (a sampled bass or kit isn't on Compose's list yet: it keeps its first choice then) */
         if ((int)set.bass_inst < MD_GM) CP.snd[0] = (int)set.bass_inst % 5;
+        else if (app.gm && (int)set.bass_inst < MD_GM + 128) CP.snd[0] = (int)set.bass_inst;
         if ((int)set.kit < MD_GM) CP.snd[2] = (int)set.kit % 5;
+        else if (app.gm && (int)set.kit >= MD_GMD && (int)set.kit < MD_GMD + 128) CP.snd[2] = (int)set.kit;
         CP.with_set = 1;
     }
 }
@@ -1154,6 +1165,42 @@ static const char *const MODEK[6] = { "aeolian", "harmonic", "phrygian", "dorian
 static const char *const CINST[12] = { "synth", "guitar", "square", "brass", "bell", "pluck", "supersaw", "organ", "nylon", "twang", "lofi", "choir" };
 static const char *const CBASS[5] = { "pulse", "sub", "pick", "upright", "grit" };
 static const char *const CKIT[5] = { "gated", "tight", "heavy", "brushes", "industrial" };
+/* Compose's sounds for a part (0 bass, 1 lead, 2 drums): its synth sounds (0..), then, with the sample pack, the
+   phone's sampled ones (MD_GM + n, MD_GMD + n): its short list for that part first (GM_PICKS in js/26-samples.js),
+   then for bass and lead every instrument, as the phone's "All instruments". grp[] gets where each group starts. */
+#define CSND_MAX 160
+static int comp_sounds(int p, int *o, int grp[3])
+{
+    static const int PB[] = { 32, 33, 34, 35, 36, 38, 39, 43, 87 },
+                     PM[] = { 0, 4, 5, 7, 11, 12, 24, 25, 26, 27, 29, 30, 40, 56, 60, 61, 65, 66, 71, 73, 75, 79, 22, 80, 81, 84, 46, 108, 114 },
+                     PD[] = { 0, 8, 16, 24, 25, 26, 32, 40, 48 };
+    const int *pk = p == 0 ? PB : p == 1 ? PM : PD;
+    int npk = p == 0 ? (int)(sizeof PB / sizeof *PB) : p == 1 ? (int)(sizeof PM / sizeof *PM) : (int)(sizeof PD / sizeof *PD);
+    int n = 0, i, j, cnt = p == 1 ? 12 : 5;
+    grp[0] = 0; grp[1] = grp[2] = -1;
+    for (i = 0; i < cnt; i++) o[n++] = i;
+    if (!app.gm) return n;
+    grp[1] = n;
+    for (i = 0; i < npk; i++) o[n++] = (p == 2 ? MD_GMD : MD_GM) + pk[i];
+    if (p == 2) return n;
+    grp[2] = n;
+    for (i = 0; i < 128; i++) {
+        for (j = 0; j < npk && pk[j] != i; j++) {}
+        if (j == npk) o[n++] = MD_GM + i;
+    }
+    return n;
+}
+static const char *comp_snd_key(int p)    /* as a catch names it: 'pick', 'gm:33', 'gmd:25' */
+{
+    int c = CP.snd[p];
+    if (c >= MD_GM) return md_gm_key(c);
+    return p == 0 ? CBASS[c] : p == 1 ? CINST[c] : CKIT[c];
+}
+static const char *comp_snd_name(int p)   /* for the screen: 'pick', 'Finger Bass', '808/909 kit' */
+{
+    int c = CP.snd[p];
+    return c >= MD_GM ? md_gm_name(c) : comp_snd_key(p);
+}
 static const char *const DKIND[4] = { "kick", "snare", "hat", "hat" };   /* the drum buttons: B kick, Y snare, X hat, A open hat */
 /* ready-made chords, as degrees of the song's scale (i VI III VII in a minor key, and so on) */
 static const int PRESET[5][4] = { { 0, 5, 2, 6 }, { 0, 3, 6, 2 }, { 0, 4, 5, 3 }, { 0, 6, 5, 6 }, { 0, 0, 3, 3 } };
@@ -1206,9 +1253,9 @@ static void comp_name(char *out, size_t n)   /* "Composed 3": one more than thos
 static void comp_event(const CNote *e, int rel, char *o, size_t n)   /* one note as the phone writes it in a catch */
 {
     if (e->part == 2) snprintf(o, n, "{\"lane\":\"drums\",\"kind\":\"%s\",\"m\":0,\"d\":1,\"v\":%s,\"kit\":\"%s\",%s\"rel\":%d}", DKIND[e->m],
-                               e->m == 0 ? "0.9" : e->m == 1 ? "0.85" : e->m == 2 ? "0.7" : "0.8", CKIT[CP.snd[2]], e->m == 3 ? "\"open\":true," : "", rel);
-    else if (e->part == 0) snprintf(o, n, "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":%d,\"d\":%d,\"v\":1,\"style\":\"%s\",\"rel\":%d}", e->m, e->len, CBASS[CP.snd[0]], rel);
-    else snprintf(o, n, "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":%d,\"d\":%d,\"v\":1,\"inst\":\"%s\",\"under\":false,\"lvl\":1,\"rel\":%d}", e->m, e->len, CINST[CP.snd[1]], rel);
+                               e->m == 0 ? "0.9" : e->m == 1 ? "0.85" : e->m == 2 ? "0.7" : "0.8", comp_snd_key(2), e->m == 3 ? "\"open\":true," : "", rel);
+    else if (e->part == 0) snprintf(o, n, "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":%d,\"d\":%d,\"v\":1,\"style\":\"%s\",\"rel\":%d}", e->m, e->len, comp_snd_key(0), rel);
+    else snprintf(o, n, "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":%d,\"d\":%d,\"v\":1,\"inst\":\"%s\",\"under\":false,\"lvl\":1,\"rel\":%d}", e->m, e->len, comp_snd_key(1), rel);
 }
 /* the composition as a catch object (the phone's sketch pad writes its recordings the same way) */
 static char *comp_json(const char *name, size_t *len)
@@ -1422,7 +1469,9 @@ static void draw_comp_pop(UiCanvas *c)
     snprintf(v[CO_BARS], 64, "%d bar%s " UI_LEFT UI_RIGHT, CP.bars, CP.bars > 1 ? "s" : "");
     chords_text(v[CO_CHORDS], 56); strcat(v[CO_CHORDS], " " UI_LEFT UI_RIGHT);
     if (CP.with >= 0) snprintf(v[CO_WITH], 64, "pad %d " UI_LEFT UI_RIGHT, CP.with + 1); else snprintf(v[CO_WITH], 64, "nothing " UI_LEFT UI_RIGHT);
-    snprintf(v[CO_SOUND], 64, "%s " UI_LEFT UI_RIGHT, S.comp.part == 0 ? CBASS[CP.snd[0]] : S.comp.part == 1 ? CINST[CP.snd[1]] : CKIT[CP.snd[2]]);
+    snprintf(v[CO_SOUND], 64, "%s%s " UI_LEFT UI_RIGHT, comp_snd_name(S.comp.part),
+             CP.snd[S.comp.part] >= MD_GM && !md_gm_ready(CP.snd[S.comp.part]) ? " (loading)" : "");
+    if (CP.snd[S.comp.part] >= MD_GM) r[CO_SOUND].l = "Sampled";
     for (k = 0; k <= CO_SOUND; k++) r[k].v = v[k];
     if (S.sure == 30) r[CO_NEW].l = "Sure? Press A again";
     if (S.sure == 31) r[CO_CLRPART].l = "Sure? Press A again";
@@ -1430,6 +1479,9 @@ static void draw_comp_pop(UiCanvas *c)
     if (h > bh - 8) h = bh - 8;
     scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Composing");
     scr_rows(c, r, CO_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
+    if (S.popsel == CO_SOUND && app.gm)   /* X goes from the synth sounds to the sampled ones (then all of them) */
+        hints(c, bh, S.comp.part == 2 ? UI_EM UI_LEFT UI_RIGHT UI_EN " kit|" UI_EM "X" UI_EN " synth or sampled|" UI_EM "B" UI_EN " close"
+                                      : UI_EM UI_LEFT UI_RIGHT UI_EN " sound|" UI_EM "X" UI_EN " synth, sampled, all|" UI_EM "B" UI_EN " close");
 }
 static void press_comp_pop(int b, double t)
 {
@@ -1437,6 +1489,14 @@ static void press_comp_pop(int b, double t)
     if (b == B_UP) { S.popsel = (S.popsel + CO_COUNT - 1) % CO_COUNT; S.sure = 0; return; }
     if (b == B_DOWN) { S.popsel = (S.popsel + 1) % CO_COUNT; S.sure = 0; return; }
     if (b == B_B || b == B_R1) { S.pop = 0; S.sure = 0; return; }
+    if (b == B_X && S.popsel == CO_SOUND) {   /* to the next list: synth, the short sampled list, all of them */
+        int o[CSND_MAX], grp[3], no = comp_sounds(S.comp.part, o, grp), cur = 0, g = 0, p = S.comp.part;
+        for (k = 0; k < no; k++) if (o[k] == CP.snd[p]) cur = k;
+        for (k = 0; k < 3; k++) if (grp[k] >= 0 && cur >= grp[k]) g = k;
+        for (k = 1; k <= 3; k++) if (grp[(g + k) % 3] >= 0) { g = (g + k) % 3; break; }
+        if (no) { CP.snd[p] = o[grp[g]]; comp_want(CP.snd[p], t); comp_update(); }
+        return;
+    }
     if (!d && b != B_A) return;
     if (!d) d = 1;
     switch (S.popsel) {
@@ -1459,8 +1519,11 @@ static void press_comp_pop(int b, double t)
         break;
     }
     case CO_SOUND: {
-        int p = S.comp.part, cnt = p == 0 ? 5 : p == 1 ? 12 : 5;
-        CP.snd[p] = (CP.snd[p] + d + cnt) % cnt;
+        int p = S.comp.part, o[CSND_MAX], grp[3], no = comp_sounds(p, o, grp), cur = -1;
+        for (k = 0; k < no; k++) if (o[k] == CP.snd[p]) cur = k;
+        if (cur < 0) cur = d > 0 ? -1 : 0;   /* (one not on the list: from the start) */
+        CP.snd[p] = o[(cur + d + no) % no];
+        comp_want(CP.snd[p], t);
         comp_update();
         break;
     }
