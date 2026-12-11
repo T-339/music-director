@@ -617,6 +617,7 @@ void md_band_info(const MdBand *b, MdBandInfo *o)
     float I = b->set.brain && b->has_arr ? b->arr_i : b->intensity;
     memset(o, 0, sizeof *o);
     snprintf(o->chord, sizeof o->chord, "%s", b->chord_name);
+    { Chord nx = chord_at(b, b->bar + 1); chord_label(b, &nx, o->next, sizeof o->next); }
     o->section = b->acoustic > 0 ? "Acoustic moment" : b->intensity < 0.3f ? "Calm" : b->intensity < 0.55f ? "Build" : b->intensity < 0.8f ? "Battle" : "Full assault";
     o->energy = b->intensity; o->arranged = I;
     o->lead = lead_name(b, b->lead.inst); o->rise = lead_name(b, b->rise.inst); o->rise_level = b->rise.level;

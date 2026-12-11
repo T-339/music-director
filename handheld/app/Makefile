@@ -6,8 +6,9 @@
 #   make shots      pictures of every screen at every text size, in shots/ (PPM files; BACKUP=file.json for the song)
 #   make clean
 #
-# The fonts are made at build time by ../tools/make_fonts.py (needs Python 3 with Pillow): the pixel font from
-# ../fonts, the smooth one from SMOOTH_TTF (DejaVu Sans, which most Linux systems have).
+# The fonts are made at build time by ../tools/make_fonts.py (needs Python 3 with Pillow): the pixel font and
+# Barlow Semi Condensed (the smooth font, and the restyled screens' own sizes) from ../fonts, and the symbols
+# (arrows, stars) from SYMBOL_TTF (DejaVu Sans Bold, which most Linux systems have).
 # The same CROSS, SDL_INCLUDE and SDL_LIBDIR settings as ../phase0/Makefile.
 
 SRC     = main.c screens.c media.c media_dec.c ../screentest/ui_draw.c gen/ui_fonts.c ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
@@ -15,7 +16,8 @@ HDR     = app.h screens.h media.h media_dec.h ../screentest/ui_draw.h ../core/md
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I. -I../screentest -I../core
 
 PIXEL_TTF  ?= ../fonts/PixelifySans.ttf
-SMOOTH_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+SMOOTH_TTF ?= ../fonts/BarlowSemiCondensed-Medium.ttf
+SYMBOL_TTF ?= /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 PYTHON     ?= python3
 
 CROSS      ?= mipsel-gcw0-linux-uclibc-
@@ -37,9 +39,9 @@ endif
 
 desktop: md-app-desktop
 
-gen/ui_fonts.c: ../tools/make_fonts.py $(PIXEL_TTF)
+gen/ui_fonts.c: ../tools/make_fonts.py $(PIXEL_TTF) $(SMOOTH_TTF)
 	mkdir -p gen
-	$(PYTHON) ../tools/make_fonts.py $@ $(PIXEL_TTF) $(SMOOTH_TTF)
+	$(PYTHON) ../tools/make_fonts.py $@ $(PIXEL_TTF) $(SMOOTH_TTF) $(SYMBOL_TTF) ../fonts
 
 md-app-desktop: $(SRC) $(HDR)
 	$(CC) $(CFLAGS) $(shell sdl2-config --cflags) -o $@ $(SRC) $(shell sdl2-config --libs) -lpthread -lrt -lm

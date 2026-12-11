@@ -569,6 +569,8 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     v->dry_mul = e->ctx_dry;
     v->send_scale = e->ctx_send;
     v->strip = e->ctx_strip_owner >= 0 ? strip_for(e, e->ctx_strip_owner, e->cur, dest) : -1;
+    v->meter = e->cur == MD_GRAPH_PADS ? (e->ctx_meter >= 0 ? MD_METER_PAD + e->ctx_meter : -1)
+             : dest >= 0 && dest < 8 ? MD_METER_LAY + dest : -1;
     if (v->strip >= 0) {
         MdStrip *st = &e->strips[v->strip];
         int hold = (int)(v->start - e->now) + e->sr / 2;   /* keep the strip until the note starts (it may be planned ahead) */
@@ -959,6 +961,14 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
             mix_in(A, B, pb, m);
         } else if (pa != 1.0f) for (i = 0; i < m; i++) A[i] *= pa;
     }
+    /* the level meters: every fourth block (8 ms at 32 kHz; the screen reads them 20 times a second), the loudest of
+       4 points in it, at the envelope's larger end */
+    if (v->meter >= 0 && !(e->meter_blk & 3)) {
+        float pk = 0.0f, ee = fabsf(e0) > fabsf(e1) ? fabsf(e0) : fabsf(e1);
+        for (i = 0; i < m; i += 16) { float a = fabsf(A[i]); if (a > pk) pk = a; }
+        pk *= ee * v->dry * v->dry_mul;
+        if (pk > e->meter[v->meter]) e->meter[v->meter] = pk;
+    }
     /* into the destination (or the pad's channel strip), and the sends */
     gr_ = &e->g[v->graph];
     if (v->strip >= 0) {
@@ -1268,14 +1278,26 @@ int md_sample_rate(const MdEngine *e) { return e->sr; }
 void md_route_band(MdEngine *e)
 {
     e->ctx_strip_owner = -1;
+    e->ctx_meter = -1;
     if (e->cur != MD_GRAPH_BAND) use_graph(e, MD_GRAPH_BAND);
 }
 
 void md_route_pads(MdEngine *e, int owner, const MdPadFx *fx)
 {
     e->ctx_strip_owner = fx && owner >= 0 ? owner : -1;
+    e->ctx_meter = owner >= 0 && owner < 16 ? owner : -1;
     if (fx) e->ctx_fx = *fx;
     if (e->cur != MD_GRAPH_PADS) use_graph(e, MD_GRAPH_PADS);
+}
+
+void md_meters(MdEngine *e, float *out)
+{
+    int k;
+    for (k = 0; k < MD_METERS; k++) {
+        out[k] = e->meter[k];
+        if (k >= MD_METER_LAY) out[k] *= e->g[MD_GRAPH_BAND].lay_gain[k - MD_METER_LAY];
+        e->meter[k] = 0.0f;
+    }
 }
 
 void md_set_pad_volume(MdEngine *e, float v)
@@ -1396,7 +1418,7 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
     for (i = 0; i < MD_NGRAPH; i++) if (graph_init(&e->g[i], sample_rate)) { md_destroy(e); return NULL; }
     e->g[MD_GRAPH_BAND].lay_strips = 1;   /* the pads' path has no layer strips (29-padbus.js) */
     e->cur = MD_GRAPH_BAND;
-    e->ctx_strip_owner = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_pan_on = 0; e->ctx_pan = 0; e->ctx_send = 1.0f;
+    e->ctx_strip_owner = -1; e->ctx_meter = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_pan_on = 0; e->ctx_pan = 0; e->ctx_send = 1.0f;
     md_pad_fx_default(&e->ctx_fx);
 
     make_drive(e->grit_tab, 2048, 0.85f); e->grit_curve.c = e->grit_tab; e->grit_curve.n = 2048;
@@ -1736,6 +1758,7 @@ void md_render(MdEngine *e, float *out, int frames)
     while (frames > 0) {
         int n = frames < MD_BLOCK ? frames : MD_BLOCK;
         render_block(e, out, n);
+        e->meter_blk++;
         out += 2 * n; frames -= n;
     }
     {

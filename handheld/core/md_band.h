@@ -60,6 +60,7 @@ void md_band_bar(MdBand *b, int bar);
 
 typedef struct {
     char chord[8];             /* the chord now, "G#m" */
+    char next[8];              /* the next bar's, as the chord loop is now (a phrase can still change it) */
     const char *section;       /* "Calm", "Build", "Battle", "Full assault" or "Acoustic moment" */
     float energy;              /* the energy now (state.intensity), moving towards the setting */
     float arranged;            /* the conductor's arranged energy (state.arrI) */

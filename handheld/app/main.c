@@ -41,7 +41,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.2"
+#define BUILD "5.3"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -577,32 +577,30 @@ static void draw_menu(UiCanvas *c)
     if (w > 312) w = 312;
     x = (W - w) / 2; y = (H - h) / 2;
     scr_box(c, x, y, w, h, "Menu");
-    scr_rows(c, r, n, A.menu_sel, x + 5, y + scr_box_title_h(), w - 12, h - scr_box_title_h() - 4);
+    scr_rows(c, r, n, A.menu_sel, x + 5, y + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
 }
 
 /* The screen picker: the eight screens around the middle, each where its D-pad direction points */
 static void draw_picker(UiCanvas *c)
 {
-    int i, f = th.title, cw = 0, ch, gx = 8, gy, cx = W / 2, cy = H / 2;
+    int i, f = F_B13B, cw = 0, ch = 26, gx = 8, gy = 18, cx = W / 2, cy = H / 2;
     for (i = 0; i < S_COUNT; i++) { int w = ui_text_w(f, scr_title(i)); if (w > cw) cw = w; }
-    cw += 16;
-    if (3 * cw + 2 * gx > W - 8) { f = th.body; cw = 0; for (i = 0; i < S_COUNT; i++) { int w = ui_text_w(f, scr_title(i)); if (w > cw) cw = w; } cw += 12; }
+    cw += 20;
     if (3 * cw + 2 * gx > W - 8) cw = (W - 8 - 2 * gx) / 3;
-    ch = ui_lh(f) + 14;
-    gy = (H - 3 * ch - 8) / 2 - ch / 2 > 18 ? 18 : 12;
-    ui_fill(c, 0, 0, W, H, 0xC0080A10u);
+    ui_fill(c, 0, 0, W, H, 0xD0140E0Cu);
     for (i = 0; i < S_COUNT; i++) {
         int x = cx - cw / 2 + PICK_DX[i] * (cw + gx), y = cy - ch / 2 + PICK_DY[i] * (ch + gy), sel = i == A.pick_sel;
-        int tw = ui_text_w(f, scr_title(i));
-        ui_round(c, x, y, cw, ch, 4, sel ? C_YEL : scr_is_mockup(i) ? 0xFF3A3550u : C_BOXLN);
-        if (!sel) ui_round(c, x + 1, y + 1, cw - 2, ch - 2, 3, C_BOX);
-        ui_text_fit(c, x + (cw - (tw < cw - 8 ? tw : cw - 8)) / 2, y + 7, cw - 8, f, sel ? C_BLACK : scr_is_mockup(i) ? C_DIM : C_INK, scr_title(i));
-        if (i == A.cur && !sel) ui_fill(c, x + cw / 2 - 8, y + ch - 4, 16, 2, C_YEL);   /* where you are */
+        int tw = ui_text_w(f, scr_title(i)), mock = scr_is_mockup(i);
+        ui_round(c, x, y, cw, ch, 3, C_EDGE);
+        ui_round(c, x + 1, y + 1, cw - 2, ch - 2, 2, sel ? C_MAROON : i == A.cur ? C_ACTIVE : C_PANEL);
+        ui_text_fit(c, x + (cw - (tw < cw - 8 ? tw : cw - 8)) / 2, y + (ch - ui_lh(f)) / 2, cw - 8, f, sel ? C_CREAM : mock ? C_FAINT : C_CREAM, scr_title(i));
+        if (i == A.cur) ui_fill(c, x + cw / 2 - 8, y + ch - 5, 16, 2, C_AMBER);   /* where you are */
+        if (sel) ui_rframe(c, x, y, cw, ch, 2, C_CREAM);
     }
     {
         const char *l1 = A.pick_sel >= 0 ? "Let go of L1" : "Hold a direction", *l2 = A.pick_sel >= 0 ? "B: stay here" : "then let go of L1";
-        ui_text(c, cx - ui_text_w(th.hint, l1) / 2, cy - ui_lh(th.hint), th.hint, C_INK, l1);
-        ui_text(c, cx - ui_text_w(th.hint, l2) / 2, cy, th.hint, C_DIM, l2);
+        ui_text(c, cx - ui_text_w(F_B10B, l1) / 2, cy - ui_lh(F_B10B), F_B10B, C_CREAM, l1);
+        ui_text(c, cx - ui_text_w(F_B10S, l2) / 2, cy + 1, F_B10S, C_DIM, l2);
     }
 }
 
@@ -903,7 +901,7 @@ static void press(int b, double t)
     if (A.menu) { menu_press(b, t); return; }
     if (b == B_SELECT) { A.menu = 1; A.menu_sel = 0; return; }
     if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
-    if (b == B_R1 && A.cur != S_COMPOSE) return;   /* Compose's options; free elsewhere for now */
+    if (b == B_R1 && A.cur != S_COMPOSE && A.cur != S_BAND) return;   /* Compose's options; Band's parts or its energy and strip */
     scr_press(A.cur, b, t);
 }
 
@@ -961,6 +959,66 @@ static void shots(const char *dir)
             fclose(f);
         }
         A.pick = 0;
+    }
+    /* and the pads, the band and a pad's sound while they play: a few seconds of sound made without a sound device,
+       so the meters and the pad's picture fill in */
+    if (!app.song || !(g_live.e = md_create(APP_RATE, 64, 12345u)) || !(app.player = md_player_new(g_live.e, app.song, 1u))) return;
+    {
+        static float buf[2 * 1024];
+        static const int SHOT_PADS[5] = { 0, 5, 7, 8, 12 };
+        double t = 0;
+        for (k = 0; k < 5; k++) md_player_pad_now(app.player, SHOT_PADS[k]);
+        md_player_band(app.player, 1);
+        app.style = 1; app.size = 1; scr_theme(1, 1);
+        for (s = 0; s < 3; s++) {
+            FILE *f;
+            int n;
+            for (n = 0; n < (s ? 40 : 300); n++) {   /* 10 s, then a little more for each */
+                md_player_run(app.player, md_time(g_live.e) + 1024.0 / APP_RATE + 0.25);
+                md_render(g_live.e, buf, 1024);
+                t += 1024.0 / APP_RATE;
+                scr_poll(t);
+            }
+            A.menu = 0; A.pick = 0; A.cur = s == 1 ? S_BAND : S_PADS;
+            scr_close_popup();
+            if (s == 2) scr_press(S_PADS, B_X, t);
+            draw_soft(g_fb, t, 34);
+            scr_close_popup();
+            snprintf(path, sizeof path, "%s/playing-%s.ppm", dir, s == 0 ? "pads" : s == 1 ? "band" : "padsound");
+            if (!(f = fopen(path, "wb"))) continue;
+            fprintf(f, "P6 %d %d 255\n", W, H);
+            for (k = 0; k < W * H; k++) { unsigned char px[3] = { (unsigned char)(g_fb[k] >> 16), (unsigned char)(g_fb[k] >> 8), (unsigned char)g_fb[k] }; fwrite(px, 1, 3, f); }
+            fclose(f);
+        }
+        /* the popups, opened with the buttons (d u l r: the D-pad, 1: R1, L R: L2 R2) */
+        {
+            static const struct { int scr; const char *keys, *name; } POPS[] = {
+                { S_PADS, "L", "record" }, { S_PADS, "XddrA", "fit" }, { S_SONG, "X", "song-add" }, { S_SONG, "dX", "section" },
+                { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
+                { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" } };
+            for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
+                FILE *f;
+                const char *q;
+                A.cur = POPS[s].scr;
+                scr_close_popup();
+                for (q = POPS[s].keys; *q; q++) {
+                    int b = *q == 'd' ? B_DOWN : *q == 'u' ? B_UP : *q == 'l' ? B_LEFT : *q == 'r' ? B_RIGHT : *q == 'A' ? B_A : *q == 'B' ? B_B
+                          : *q == 'X' ? B_X : *q == 'Y' ? B_Y : *q == '1' ? B_R1 : *q == 'L' ? B_L2 : B_R2;
+                    scr_press(A.cur, b, t);
+                    scr_poll(t);
+                }
+                draw_soft(g_fb, t, 34);
+                snprintf(path, sizeof path, "%s/pop-%s.ppm", dir, POPS[s].name);
+                if ((f = fopen(path, "wb"))) {
+                    fprintf(f, "P6 %d %d 255\n", W, H);
+                    for (k = 0; k < W * H; k++) { unsigned char px[3] = { (unsigned char)(g_fb[k] >> 16), (unsigned char)(g_fb[k] >> 8), (unsigned char)g_fb[k] }; fwrite(px, 1, 3, f); }
+                    fclose(f);
+                }
+                if (POPS[s].scr == S_BAND) scr_press(S_BAND, B_R1, t);
+                if (POPS[s].scr == S_SETTINGS) scr_release(S_SETTINGS, B_A, t);
+            }
+            scr_close_popup();
+        }
     }
 }
 

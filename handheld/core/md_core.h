@@ -107,6 +107,15 @@ void md_route_band(MdEngine *e);
  * channel strip with these settings (fx), as the web app does for a pad whose settings aren't all at their
  * defaults; owner -1 (fx NULL) plays straight into the pads' path. */
 void md_route_pads(MdEngine *e, int owner, const MdPadFx *fx);
+
+/* Level meters, for the screens: how loud each pad (MD_METER_PAD + pad, 0..15) and each band layer (MD_METER_LAY +
+ * layer, after its level) has been since the last call, roughly (each note is looked at once per 64-sample block, at
+ * 8 points, before the channel strips and effects), 0..1 and more. Then they start again from 0. md_route_pads'
+ * owner says which pad notes are for (-1: none). */
+#define MD_METER_PAD 0
+#define MD_METER_LAY 16
+#define MD_METERS 24
+void md_meters(MdEngine *e, float *out);
 void md_set_pad_volume(MdEngine *e, float v);          /* st.padVol, 0..1.5 (1 by default) */
 /* For the next notes, until called again with (1, 0): their level into the layer (sends unchanged) and an
  * optional low-pass on the way in (Hz, 0 for none): the web app's per-note gain and "played under" filter. */

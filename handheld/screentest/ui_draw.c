@@ -73,6 +73,40 @@ void ui_fill(UiCanvas *c, int x, int y, int w, int h, uint32_t col)
     }
 }
 
+/* a picture drawn ahead of time (0xAARRGGBB, each pixel's own see-through amount): the restyle's knobs */
+void ui_blit(UiCanvas *c, int x, int y, int w, int h, const uint32_t *px)
+{
+    int x0 = x + c->ox, y0 = y + c->oy, i, j;
+    for (j = 0; j < h; j++) {
+        int yy = y0 + j;
+        uint32_t *p;
+        if (yy < c->cy0 || yy >= c->cy1) continue;
+        p = c->px + (long)yy * c->pitch;
+        for (i = 0; i < w; i++) {
+            int xx = x0 + i;
+            uint32_t s = px[j * w + i];
+            unsigned a = s >> 24;
+            if (!a || xx < c->cx0 || xx >= c->cx1) continue;
+            p[xx] = a == 255 ? order(s) : blend(p[xx], order(s), a + (a >> 7));
+        }
+    }
+}
+
+/* a frame t thick with corners cut 3 pixels round (the restyle's 3 px corners) */
+void ui_rframe(UiCanvas *c, int x, int y, int w, int h, int t, uint32_t col)
+{
+    ui_fill(c, x + 2, y, w - 4, t, col);
+    ui_fill(c, x + 2, y + h - t, w - 4, t, col);
+    ui_fill(c, x, y + 2, t, h - 4, col);
+    ui_fill(c, x + w - t, y + 2, t, h - 4, col);
+    ui_fill(c, x + 1, y + 1, 1, 1, col); ui_fill(c, x + w - 2, y + 1, 1, 1, col);
+    ui_fill(c, x + 1, y + h - 2, 1, 1, col); ui_fill(c, x + w - 2, y + h - 2, 1, 1, col);
+    if (t > 1) {
+        ui_fill(c, x + 2, y + 2, 1, 1, col); ui_fill(c, x + w - 3, y + 2, 1, 1, col);
+        ui_fill(c, x + 2, y + h - 3, 1, 1, col); ui_fill(c, x + w - 3, y + h - 3, 1, 1, col);
+    }
+}
+
 void ui_frame(UiCanvas *c, int x, int y, int w, int h, int t, uint32_t col)
 {
     ui_fill(c, x, y, w, t, col);

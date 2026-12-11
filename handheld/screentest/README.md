@@ -96,9 +96,12 @@ comparison.
 ## Building
 
 The fonts are made at build time from TrueType files by `../tools/make_fonts.py` (needs Python 3 with Pillow):
-Pixelify Sans from `../fonts` (SIL Open Font License, beside it) and DejaVu Sans (set `SMOOTH_TTF` if it isn't at
-`/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`). They're turned into bitmaps at the exact sizes the screens use,
-so the device only copies pixels.
+Pixelify Sans and Barlow Semi Condensed from `../fonts` (both SIL Open Font License, the licences beside them), and
+DejaVu Sans Bold for the few symbols Barlow doesn't have, such as the arrows and stars (set `SYMBOL_TTF` if it isn't
+at `/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf`). They're turned into bitmaps at the exact sizes the
+screens use, so the device only copies pixels. The app's smooth text style is Barlow Semi Condensed Medium; the
+screens drawn to Terry's mock-up use fixed sizes of it in Medium, SemiBold and Bold (`F_B9M` and so on in
+`ui_draw.h`).
 
 ```
 make desktop        # this computer (SDL2 development files); the RG280V's keys (see the briefing)

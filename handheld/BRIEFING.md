@@ -346,6 +346,14 @@ sounds to the phone's short sampled list for the part, then (bass and lead) all 
 sound you stop on is got ready in the background (a loader thread that now waits for more), and a saved composition
 names it as the phone does.*
 
+***MD Build 5.3 (11 December): the new look.** Terry's mock-up, matched to the RG280V's case, for Pads, Band and Pad
+sound, and the same colours, panels, bars and Barlow Semi Condensed font for every other screen and pop-up. Band
+shows each part's level as heard and Pads each pad's, from new engine meters (`md_meters`) that cost the sound
+nothing measurable; Pad sound replaces the pad settings list with knobs, a fader and a picture of the loop. Band's
+buttons changed: Left/Right picks a part, Up/Down sets it, R1 moves to the energy and the strip. To check on the
+RG280V: the drawing thread's share in md-app.log while pads and the band play (the meter screens redraw about 21
+times a second).*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

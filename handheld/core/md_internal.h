@@ -87,6 +87,7 @@ typedef struct MdVoice {
     int64_t start, stop;     /* in samples */
     int graph, dest;
     int strip;               /* a pad's channel strip it plays through, or -1 */
+    int meter;               /* the level meter it shows on (MD_METER_PAD + pad, MD_METER_LAY + layer), or -1 */
     int panned; float pan_l, pan_r;
     float dry;               /* level into the destination only (a strum's per-string gain); sends are not scaled */
     float dry_mul;           /* the same again, set by the caller for the note (md_note_dry) */
@@ -174,6 +175,9 @@ struct MdEngine {
     MdGraph g[MD_NGRAPH];
     int cur;                 /* the sound path new notes go into */
     int ctx_strip_owner; MdPadFx ctx_fx;   /* the channel strip new notes go through (owner -1: none) */
+    int ctx_meter;                         /* the pad new notes are for (md_route_pads), or -1 */
+    float meter[MD_METERS];                /* the loudest each meter has been since md_meters read it */
+    unsigned meter_blk;                    /* blocks rendered: the meters look at every fourth */
     float ctx_dry; float ctx_dry_lp;       /* md_note_dry */
     int ctx_pan_on; float ctx_pan;          /* md_note_pan */
     float ctx_send;                        /* md_note_sends */

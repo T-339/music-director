@@ -18,6 +18,11 @@
 #define UI_DOT    "\x09"   /* round dot */
 #define UI_MID    "\x0b"   /* middle dot */
 #define UI_ELL    "\x0c"   /* ellipsis */
+#define UI_PAD    "\x10"   /* the D-pad (a cross) */
+#define UI_TRU    "\x11"   /* triangles: up, down, left, right */
+#define UI_TRD    "\x12"
+#define UI_TRL    "\x13"
+#define UI_TRR    "\x14"
 #define UI_EM     "\x0e"   /* the following text in the highlight colour (yellow, for buttons in the hints) */
 #define UI_EN     "\x0f"   /* back to the normal colour */
 
@@ -31,6 +36,8 @@ typedef struct { const char *style; int size, ascent, descent; const UiGlyph *g;
 enum {   /* the order of ui_fonts[] (tools/make_fonts.py) */
     F_PIX10, F_PIX13, F_PIX16, F_PIX20, F_PIX24,
     F_SM9, F_SM10, F_SM12, F_SM15, F_SM18, F_SM22,
+    /* Barlow Semi Condensed at the restyled screens' fixed sizes: size and M(edium), S(emibold) or B(old) */
+    F_B8B, F_B9M, F_B9S, F_B9B, F_B10S, F_B10B, F_B11M, F_B11S, F_B11B, F_B13B, F_B15B, F_B26B,
     UI_FONT_COUNT
 };
 extern const UiFont ui_fonts[UI_FONT_COUNT];
@@ -54,6 +61,8 @@ void ui_frame(UiCanvas *c, int x, int y, int w, int h, int t, uint32_t col);
 void ui_round(UiCanvas *c, int x, int y, int w, int h, int r, uint32_t col);   /* r 0-4: small rounded corners */
 void ui_dashed(UiCanvas *c, int x, int y, int w, int h, uint32_t col);
 void ui_disc(UiCanvas *c, int cx, int cy, int r, uint32_t col);
+void ui_blit(UiCanvas *c, int x, int y, int w, int h, const uint32_t *px);   /* a picture with its own alpha */
+void ui_rframe(UiCanvas *c, int x, int y, int w, int h, int t, uint32_t col);   /* a frame with 3 px round corners */
 void ui_ring(UiCanvas *c, int cx, int cy, int r, uint32_t col);
 
 /* Text. y is the top of the line; a line is ui_lh() high. Returns the width drawn. */

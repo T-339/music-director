@@ -289,6 +289,8 @@ int md_player_band_on(const MdPlayer *p);
 /* The band's layer levels as heard (the mixer: st.mix, or 0 for a layer switched off or not soloed), drums to acoustic. The
  * band's own st.mix (md_band_set) decides which parts play at all, as in the web app. */
 void md_player_band_levels(MdPlayer *p, const float *mix);
+/* the level meters since the last call (md_meters: each pad, then each band layer), under the same lock as the sound */
+void md_player_meters(MdPlayer *p, float *out);
 MdBand *md_player_band_get(MdPlayer *p);
 const MdBandSet *md_song_band(const MdSong *s);
 /* The band's settings as the Band screen leaves them (md_band_get): its energy, band brain, feel and mixer levels go

@@ -11,4 +11,8 @@ Its licence (v2.0) says: you may use GeneralUser GS without restriction for your
 
 Note from the author's licence: most samples are original, some came from other freely available banks, and he can't be 100% sure where every sample originated (none came from commercial packs). **Before selling software that includes these recordings** (for example a game), check this again or swap in recordings with fully traced rights.
 
+## Fonts (the handheld app)
+
+The handheld app's text uses **Barlow Semi Condensed** (The Barlow Project Authors) and **Pixelify Sans** (The Pixelify Sans Project Authors), both under the SIL Open Font License 1.1 (the licences are in `handheld/fonts`), and a few symbols from **DejaVu Sans** (free licence, from the system's fonts). They are turned into bitmaps when the app is built.
+
 Contributors are added here when their changes are merged.

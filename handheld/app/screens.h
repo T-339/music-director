@@ -14,23 +14,35 @@ const char *scr_title(int s);   /* "Pads", "Band", ... */
 typedef struct { int hint, body, title, big; } UiTheme;
 void scr_theme(int style, int size);
 extern UiTheme th;
-int scr_top_h(void);    /* the top bar (screen names and the load meter) */
-int scr_hint_h(void);   /* the bar of button hints at the bottom of each screen */
+int scr_top_h(void);    /* the top bar (screen names and the load meter): 19 pixels, its gold and the maroon line */
+int scr_hint_h(void);   /* the bar of button hints at the bottom of each screen: 14 pixels */
 
-/* Colours */
-#define C_BG     0xFF11131Au
-#define C_INK    0xFFE6E7EAu
-#define C_DIM    0xFF8C93A6u
-#define C_BAR    0xFF1C2030u
-#define C_HINT   0xFFAEB4C4u
-#define C_YEL    0xFFFFD400u
-#define C_TRACK  0xFF30364Au
-#define C_TILE   0xFF1D2232u
-#define C_BOX    0xFF262C40u
-#define C_BOXLN  0xFF4A536Fu
-#define C_BLACK  0xFF000000u
-#define C_RED    0xFFFF5D5Du
-#define C_GREEN  0xFF7DD9A8u
+/* Colours: the device's case (Terry's restyle, December 2026) */
+#define C_BG     0xFF140E0Cu   /* background */
+#define C_PANEL  0xFF241714u   /* panels and tiles */
+#define C_EDGE   0xFF6B5636u   /* their 1 px edge */
+#define C_ACTIVE 0xFF4A211Au   /* a tile that's playing, or chosen */
+#define C_MAROON 0xFF6E2A21u   /* the name chip, the line under the top bar, the bottom bar */
+#define C_GOLD   0xFFD8C390u   /* the top bar */
+#define C_CREAM  0xFFF6ECD2u   /* text, and the outline of what's chosen */
+#define C_DARK   0xFF22140Cu   /* text on gold */
+#define C_AMBER  0xFFF2A33Au
+#define C_SEGOFF 0xFF4A3A2Cu   /* a meter segment that's off */
+#define C_DASH   0xFF5A4833u   /* empty pads' dashes, unlit rings */
+#define C_FAINT  0xFF9A886Au   /* empty pads' words */
+#define C_BADGE  0xFF0D0A09u   /* the button badges, knob caps */
+#define C_INK    C_CREAM
+#define C_DIM    0xFFB7A483u
+#define C_BAR    C_MAROON
+#define C_HINT   C_CREAM
+#define C_YEL    C_GOLD        /* highlights (the old yellow) */
+#define C_TRACK  C_SEGOFF
+#define C_TILE   C_PANEL
+#define C_BOX    C_PANEL
+#define C_BOXLN  C_EDGE
+#define C_BLACK  C_DARK
+#define C_RED    0xFFE4553Fu
+#define C_GREEN  0xFFA9C45Cu
 
 extern int scr_ver;     /* goes up whenever anything on the screens changes because of a button */
 
@@ -69,6 +81,8 @@ typedef struct {
     int dot;            /* 1: a filled lane dot before the label, 2: a hollow one */
     int ndots;          /* lane dots on the right */
     uint32_t dots[8];
+    int stars;          /* 0, or 1 + a catch's stars (0-5), drawn gold before the label */
+    int vstars;         /* the same, drawn as the value on the right */
 } Row;
 void scr_rows(UiCanvas *c, const Row *r, int n, int sel, int x, int y, int w, int h);
 void scr_box(UiCanvas *c, int x, int y, int w, int h, const char *title);   /* returns nothing: rows go at y + title */

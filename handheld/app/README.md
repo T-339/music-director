@@ -1,4 +1,4 @@
-# MD Build 5.2: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
+# MD Build 5.3: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -35,7 +35,7 @@ What you change on the handheld goes back to the phone. Saving writes a backup t
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 5** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 5.3** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -47,17 +47,20 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | Pads | D-pad | pick a pad |
 | | A | start or stop it, on the loop (the phone's launch timing) |
 | | Y | start or stop it straight away |
-| | X | its sound settings (below) |
+| | X | its sound (the Pad sound screen, below) |
 | | R2 | pick it up to move it. The D-pad moves it, A puts it down (it swaps with the pad there), B puts it back |
 | | Start | stop all pads at the next bar (or stop the song if it's playing) |
 | | L2 | record into a section (below); while recording, L2 stops |
-| Pad settings | Up/Down, Left/Right | the phone's pad sheet: volume, bass, middle, treble, tone, reverb, echo and pan, in the phone's steps. Changes are heard from the pad's next notes |
-| | A on "Move this pad" | move it, as with R2 |
-| | Left/Right or A on "Turnaround" | off, when the pad ends, or every loop (only for pads 32 steps long or more), as the phone's turnaround button. Heard from the pad's next turnaround |
-| | A on "Put the sound back to normal" | all eight settings back to the start |
-| | A on "Empty this pad", twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
-| | A on "Make it fit another pad" | the Fit sheet (below). Not while recording |
-| | A on "Put the original back" | a pad playing a fitted catch goes back to the catch it was fitted from, with the settings it had then |
+| Pad sound | D-pad | pick a knob, the turnaround, the volume fader or a button, in the direction pressed |
+| | L2 / R2 | turn the picked knob or the volume down or up, in the phone's steps (bass, middle, treble, tone, reverb, echo, pan; volume up to 150%). The knob's name shows its value. Changes are heard from the pad's next notes |
+| | L2 / R2 or A on "Turnaround" | off, at the end, or every loop (only for pads 32 steps long or more), as the phone's turnaround button |
+| | A on "Move pad" | move it, as with R2 on Pads |
+| | A on "Fit to a pad" | the Fit sheet (below). Not while recording |
+| | A on "Empty pad", twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
+| | A on "Reset sound" | all eight settings back to the start |
+| | A on "Put original back" | only for a pad playing a fitted catch: it goes back to the catch it was fitted from, with the settings it had then |
+| | Y | start or stop the pad straight away, to hear it |
+| | B | back to Pads |
 | Fit sheet | Left/Right on "Fit it to" | the pad to fit to. The pad plays the fitted version at once (nothing is kept until you keep it) |
 | | Left/Right on the rest | as the phone's Fit sheet: **Length** (fold, repeat, a window, or leave), **Notes** (gently fit, strictly fit, leave them), **Octave**, **Match its tone and space**, **Use its instrument**, **Hearing** fitted or original |
 | | A on "Play both together" | play the two pads together, or stop both |
@@ -95,7 +98,7 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | X | what to do with the picks: **Delete them**, **Add the pad to empty bars** (the row's pad goes into the picked empty bars, its loop carrying on from the nearest bar it plays in), **Swap for a pad…** (pick a pad: the picked cells play it instead, with its settings, at the same point in its loop), **Make a turnaround** or **No turnaround**, **Clear the picks**, **Undo the last change**. The picks are cleared after each change |
 | | Start | play the section once from the picked bar, or stop. The bar playing is lit |
 | | B | back to the section's bars |
-| Compose | B, Y, X, A | put a note at the yellow line (lowest B, then Y, X, A): the notes of the bar's chord (or four notes of the scale), or for drums B kick, Y snare, X hat, A open hat. A drum pressed again comes out. The line moves on by the note's length |
+| Compose | B, Y, X, A | put a note at the amber line (lowest B, then Y, X, A): the notes of the bar's chord (or four notes of the scale), or for drums B kick, Y snare, X hat, A open hat. A drum pressed again comes out. The line moves on by the note's length |
 | | Left/Right | move the line a step |
 | | Up/Down | an octave up or down (with scale notes: along the scale) |
 | | R2 | the note's length (1/16 to a bar); for drums, how far the line moves |
@@ -115,15 +118,13 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | L2/R2 | quieter or louder |
 | | B or Y | stop, back to the list. The bar along the bottom shows for a moment after each button, and while paused |
 | Band | Start | start or stop the band. It plays with the pads; playing the song or a catch alone stops it, as on the phone |
-| | Up/Down | pick a row |
-| | Left/Right on "Energy" | the phone's energy slider, in steps of 5%. The name (Calm, Build, Battle, Full assault) is the phone's |
+| | Left/Right | pick a part's column (Lead, Guitar, Arp, Acoustic, Pad, Bass, Drums) |
+| | Up/Down | its level, in steps of 5% (the cream line) |
+| | A | turn the part off or on |
+| | X | hear it alone; X again for all of them |
+| | R1 | move between the parts and the energy and the strip under them; R1 again goes back |
+| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills, Rising or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; the rising melody's level (A turns it off, X plays it alone); the band brain on or off (A too) |
 | | Y | the next energy: 20%, 45%, 72%, 95% |
-| | Left/Right on "Groove" | Straight, Laid back, Pushing, Swung, Shuffle (as the phone's groove buttons) |
-| | Left/Right on "Human feel" and "Fills" | the phone's two sliders |
-| | A on "Band brain" | on: the band arranges itself (sections, fills, instruments taking turns, as on the phone). Off: it plays steadily at the energy you set |
-| | Left/Right on a part | its level (Lead, Guitar, Arp, Acoustic, Pad, Bass, Drums) |
-| | A on a part | turn it off or on |
-| | X on a part | hear it alone; X again for all of them |
 | | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
@@ -192,6 +193,36 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.3: the new look
+
+Terry had the screens drawn up to match the RG280V's case, and asked for them, then for the whole app in the same style.
+
+- **Every screen** has a gold top bar with the screen's name in a maroon tab, the tempo and key (or the pad on Pad
+  sound) and the sound load as 10 segments, and a maroon bottom bar with the buttons in small black badges. Panels
+  have thin edges and small rounded corners; what's picked has a cream outline. The text is Barlow Semi Condensed
+  (SIL Open Font License, in `handheld/fonts`), baked into bitmaps at build time like the other fonts. The pixel
+  style and the text sizes in Settings still apply to the lists.
+- **Pads**: 4 by 4 tiles, each with its part's colour, name, number and loop length, a level meter of the last
+  half second and a line for how far through its loop it is, lit while it plays. Empty pads are dashed. Pads with
+  several layers have a gold stripe.
+- **Band**: an energy panel of 24 lights, the chord now and next and who has the lead, a column for each of the
+  seven parts showing its level as you hear it with a cream line at its setting, and a strip with Groove, Feel,
+  Fills, Rising (the rising melody, which had its own row before) and Brain. The buttons are in the table above:
+  Left/Right picks a part and Up/Down sets it; R1 moves to the energy and the strip. The rolling notes are gone:
+  the meters show the same thing; the band's messages still come up at the bottom.
+- **Pad sound** (X on a pad) replaces the list of pad settings: a picture of the pad's loop as heard, with its bars
+  and where it's playing, seven knobs, the turnaround, a volume fader, and buttons for Move, Fit, Empty, Reset sound
+  and (for a fitted catch) Put original back. Everything the list did is there.
+- **Catches, Song, Compose, Settings, Media, Drums**, the menu, the screen picker, the pop-ups, the grid, the Fit
+  sheet and the video bar all have the same colours, panels, tabs and badges. Stars are gold.
+- **The meters** come from the sound engine (`md_meters`): each part's and each pad's loudest level since the screen
+  last looked, read 20 times a second. On the sound side they cost nothing measurable: playing the band and three
+  pads for 37 s under the MIPS emulator took 25.35 s before and 25.25 s after (the same within its noise), and the
+  sound is byte for byte the same. On a PC the sound load with pads, the band and Pad sound was the same before and
+  after (0.8%, 1.4%, 1.7%). The screens with meters now redraw about 21 times a second while playing (8 to 15
+  before), so the drawing thread does about twice the work there; it runs below the sound, which is never held up.
+  `md-app.log` shows both every 30 seconds on the RG280V.
 
 ## Build 5.2: the sampled sounds in Compose
 

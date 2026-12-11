@@ -1178,7 +1178,7 @@ static void play_event(MdPlayer *p, const Ev *e, double t, int shift, const Snd 
 static void route_pad(MdPlayer *p, int owner, int has_fx, const MdPadFx *fx)
 {
     if (owner >= 0 && has_fx && md_pad_fx_on(fx)) md_route_pads(p->e, owner, fx);
-    else md_route_pads(p->e, -1, NULL);
+    else md_route_pads(p->e, owner, NULL);   /* (no strip, but its notes show on its meter) */
 }
 
 /* the events of one lane at step rel (sorted by rel) */
@@ -1665,6 +1665,7 @@ void md_player_band_levels(MdPlayer *p, const float *mix)
     md_set_settings(p->e, &set);
 }
 MdBand *md_player_band_get(MdPlayer *p) { return p->band; }
+void md_player_meters(MdPlayer *p, float *out) { md_meters(p->e, out); }
 const MdBandSet *md_song_band(const MdSong *s) { return &s->band; }
 
 /* The Band screen's settings that the phone keeps in st: the energy, the band brain, the feel and the mixer levels.
