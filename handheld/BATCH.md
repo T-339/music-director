@@ -30,4 +30,8 @@ straight away instead.
    Move, Fit, Delete, Reset, Original back and Edit notes. Change the Pads hint to "X edit"; probably also call the
    screen **Edit pad** (top bar and README) so the two match. Check the menu and README for other "Pad sound" names.
 
+7. **Reset sound asks "Sure?" first** (Terry). On Pad sound (Edit pad, item 6), Reset sound puts the pad's knobs and
+   volume back to the start on one press of A, with no undo. Make it A twice, like Delete pad, with "Sure? Press A
+   again" on the button.
+
 ## Done
