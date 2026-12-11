@@ -18,4 +18,8 @@ straight away instead.
    power); another press wakes it quickly where it was. Find out what OpenDingux does with the power key now and
    what suspend the RG280V supports.
 
+4. **No way to delete a catch** on the Catches screen. md-core has no "delete a catch" yet. Needs: delete from the
+   catch's pop-up (A), twice for "Sure?"; what happens to pads, song sections and edited/fitted copies that use it
+   (do as the phone does), and undo or at least a clear warning when a pad plays it.
+
 ## Done
