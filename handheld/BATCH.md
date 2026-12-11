@@ -26,4 +26,8 @@ straight away instead.
    buttons, **Empty pad**, A twice. Terry's choice: rename it **Delete pad** (short label **Delete**, toasts and README
    to match), and say how in the Pads screen's hints.
 
+6. **Pads: "X sound" becomes "X edit"** (Terry: clearer). X on a pad opens what is now Pad sound, which also has
+   Move, Fit, Delete, Reset, Original back and Edit notes. Change the Pads hint to "X edit"; probably also call the
+   screen **Edit pad** (top bar and README) so the two match. Check the menu and README for other "Pad sound" names.
+
 ## Done
