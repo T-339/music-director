@@ -80,6 +80,13 @@ unsigned md_song_changes(const MdSong *s);                          /* goes up w
 int md_song_put_on_pad(MdSong *s, int catch_index);
 /* "Empty this pad": the catch stays on the shelf. Call md_player_pad_cleared too. */
 void md_song_empty_pad(MdSong *s, int pad);
+/* The shelf's Delete: the catch goes from the shelf and the pads holding it are emptied (the song's sections keep their
+ * own copies). Catch numbers don't move; md_song_catch says 0 for a deleted one. Returns the pads emptied, a bit each
+ * (md_player_pad_cleared each), or -1 (no such catch, or a fitting is being listened to). */
+int md_song_delete_catch(MdSong *s, int catch_index);
+/* How many of the song's blocks play this catch from the shelf (old sections without their own copy): deleting it
+ * silences them once saved. 0 for most catches. */
+int md_song_catch_needed(const MdSong *s, int catch_index);
 /* The shelf's layer buttons (c.keep[k]): pads and "play alone" play only the kept layers, from their next notes. */
 void md_song_set_keep(MdSong *s, int catch_index, int lane, int keep);
 /* The pad's turnaround (p.turn): 0 off, 1 when it ends, 2 every loop (the phone offers 2 only for loops of 2 bars
@@ -353,6 +360,8 @@ int md_player_band_on(const MdPlayer *p);
 void md_player_band_levels(MdPlayer *p, const float *mix);
 /* the level meters since the last call (md_meters: each pad, then each band layer), under the same lock as the sound */
 void md_player_meters(MdPlayer *p, float *out);
+void md_player_lay_loudness(MdPlayer *p, float *out);   /* md_lay_loudness, for Auto mix */
+void md_player_lay_trim(MdPlayer *p, const float *trim);    /* md_set_lay_trim, for Auto mix */
 MdBand *md_player_band_get(MdPlayer *p);
 const MdBandSet *md_song_band(const MdSong *s);
 /* The band's settings as the Band screen leaves them (md_band_get): its energy, band brain, feel and mixer levels go

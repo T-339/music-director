@@ -987,6 +987,42 @@ done:
     build54(text, len);
     build55(text, len);
     build56(text, len);
+    {   /* Build 5.8: the shelf's Delete */
+        MdSong *D = md_song_load(text, len, err, sizeof err);
+        if (D) {
+            int nc = md_song_catches(D), ci0 = -1, k, mask, pads0 = 0, needed;
+            MdSongInfo d0, d1;
+            MdCatchInfo q;
+            MdPadInfo pp;
+            char id[64] = "";
+            md_song_info(D, &d0);
+            for (k = 0; k < 16 && ci0 < 0; k++) if (md_song_pad(D, k, &pp)) ci0 = pp.catch_index;
+            if (ci0 < 0) ci0 = 0;
+            for (k = 0; k < 16; k++) if (md_song_pad(D, k, &pp) && pp.catch_index == ci0) pads0 |= 1 << k;
+            md_song_catch(D, ci0, &q); snprintf(id, sizeof id, "%s", q.id ? q.id : "");
+            needed = md_song_catch_needed(D, ci0);
+            mask = md_song_delete_catch(D, ci0);
+            CHECK(mask == pads0 && !md_song_catch(D, ci0, &q) && md_song_catches(D) == nc, "a catch deleted: gone from the shelf, its pads emptied (%04x), the numbers kept", (unsigned)mask);
+            CHECK(md_song_put_on_pad(D, ci0) == -1 && md_song_delete_catch(D, ci0) == -1, "a deleted catch can't go on a pad or be deleted again");
+            md_song_info(D, &d1);
+            CHECK(!memcmp(d0.section_bars, d1.section_bars, sizeof d0.section_bars) && !strcmp(d0.order, d1.order), "the song is untouched (%d of its blocks played it from the shelf)", needed);
+            {
+                size_t n5;
+                char *t5 = md_song_save(D, text, len, 10, &n5, err, sizeof err);
+                MdSong *D2 = t5 ? md_song_load(t5, n5, err, sizeof err) : NULL;
+                int found = 0, same = 1;
+                if (D2) {
+                    for (k = 0; k < md_song_catches(D2); k++) if (md_song_catch(D2, k, &q) && q.id && !strcmp(q.id, id)) found = 1;
+                    for (k = 0; k < 16; k++) { MdPadInfo x; if (md_song_pad(D2, k, &x) != (md_song_pad(D, k, &pp) && 1)) same = 0; }
+                    md_song_info(D2, &d1);
+                }
+                CHECK(D2 && md_song_catches(D2) == nc - 1 && !found && same && !memcmp(d0.section_bars, d1.section_bars, sizeof d0.section_bars),
+                      "saved and loaded: one catch fewer, the same pads, the same song");
+                md_song_free(D2); free(t5);
+            }
+            md_song_free(D);
+        }
+    }
     free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);

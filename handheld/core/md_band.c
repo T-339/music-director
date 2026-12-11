@@ -90,6 +90,7 @@ static void flash(MdBand *b, const char *m) { b->msg = m; b->msgs++; }
 static int abs_step(const MdBand *b) { return b->bar * 16 + (b->step % 16); }
 static int key_down(const MdBand *b) { return b->set.key > 6 ? -12 : 0; }
 
+const char *const md_automix_keys[MD_AUTOMIX_COUNT] = { "balanced", "lead", "heavy", "club", "wide", "warm", "game", "faders" };
 void md_band_default(MdBandSet *s)
 {
     static const float mix[NLANE] = { 0.8f, 0.75f, 0.5f, 0.35f, 0.55f, 0.7f, 0.7f, 0.7f };
@@ -97,6 +98,7 @@ void md_band_default(MdBandSet *s)
     s->key = 8; s->scale = 0; s->bpm = 118; s->inten = 0.5f;
     s->brain = 1; s->groove = MD_GROOVE_LAID; s->swing = 0.12f; s->human = 0.6f; s->fills = 0.5f;
     s->evo = 16; s->ac_freq = 0.25f; s->prog_evo = 0.4f;
+    s->am_on = 1; s->am_preset = MD_AUTOMIX_BALANCED; s->am_room = 1; s->am_strength = 0.8f;   /* st.automix's defaults */
     s->nleads = 3; strcpy(s->leads[0], "synth"); strcpy(s->leads[1], "guitar"); strcpy(s->leads[2], "brass");
     s->rhythm = MD_RHY_CHUG; s->bass = MD_BSTY_PULSE; s->arp_inst = MD_INST_SQUARE; s->ac_inst = MD_INST_PLUCK;
     memcpy(s->mix, mix, sizeof mix);

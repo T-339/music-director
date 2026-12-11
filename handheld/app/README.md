@@ -34,24 +34,26 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Buttons
 
 Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goes back to the last screen.
-**Select** opens a small menu: save changes, quit.
+**Select** opens a small menu: save changes, quit. A tap of the **power button** on its own puts the handheld to sleep
+(saved first); another press wakes it where it was (Build 5.8).
 
 | Screen | Button | Does |
 |---|---|---|
 | Pads | D-pad | pick a pad |
 | | A | start or stop it, on the loop (the phone's launch timing) |
 | | Y | start or stop it straight away |
-| | X | its sound (the Pad sound screen, below) |
+| | X | edit it (the Edit pad screen, below) |
 | | R2 | pick it up to move it. The D-pad moves it, A puts it down (it swaps with the pad there), B puts it back |
 | | Start | stop all pads at the next bar (or stop the song if it's playing) |
 | | L2 | record into a section (below); while recording, L2 stops |
-| Pad sound | D-pad | pick a knob, the turnaround, the volume fader or a button, in the direction pressed |
+| Edit pad | D-pad | pick a knob, the turnaround, the volume fader or a button, in the direction pressed |
 | | L2 / R2 | turn the picked knob or the volume down or up, in the phone's steps (bass, middle, treble, tone, reverb, echo, pan; volume up to 150%). The knob's name shows its value. Changes are heard from the pad's next notes |
 | | L2 / R2 or A on "Turnaround" | off, at the end, or every loop (only for pads 32 steps long or more), as the phone's turnaround button |
 | | A on "Move pad" | move it, as with R2 on Pads |
 | | A on "Fit to a pad" | the Fit sheet (below). Not while recording |
-| | A on "Empty pad", twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
-| | A on "Reset sound" | all eight settings back to the start |
+| | A on "Delete pad" ("Delete"), twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
+| | A on "Reset sound", twice | all eight settings back to the start |
+| | A on "Notes" | edit its notes in Compose. A quick tap of L1 there comes back to Edit pad, on this pad |
 | | A on "Put original back" | only for a pad playing a fitted catch: it goes back to the catch it was fitted from, with the settings it had then |
 | | Y | start or stop the pad straight away, to hear it |
 | | B | back to Pads |
@@ -69,6 +71,7 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | Catch details | A on a layer | keep it or leave it out (the phone's layer buttons). Pads and "play alone" play only the kept layers |
 | | A on "Add to pads" | put it on the first empty pad, as the phone's "Add to pads": no settings of its own, a turnaround at the end (unless that's off on the phone). The row shows which pads it's on |
 | | A on "Listen to it alone", or Y | play it on its own; X adds a star |
+| | A on "Delete this catch", twice | it goes from the shelf, and any pad playing it is emptied (the "Sure?" says which). The song's sections keep their own copies and play on |
 | Song | Left/Right | pick a block of the song line |
 | | A | play the song from that block |
 | | Start | play the song from the top, or stop |
@@ -117,7 +120,7 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | A | turn the part off or on |
 | | X | the part's sound (the Part sound screen, below). Playing a part alone has moved there (Y) |
 | | R1 | move between the parts and the energy and the strip under them; R1 again goes back |
-| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; the band brain on or off (A too) |
+| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills, Acoustic or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; how often the band has acoustic moments (never, rare, some, often, in 5% steps); the band brain on or off (A too) |
 | | X (after R1) | the band's effects (the Band effects screen, below) |
 | | Y | the next energy: 20%, 45%, 72%, 95% |
 | | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
@@ -134,8 +137,9 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | Start | start or stop the band, to hear what you change |
 | Band effects | D-pad, L2 / R2 | pick and turn Reverb, Echo, Repeats (echo repeats), Drive (the rhythm guitar's), Pumping (the bass and pad ducking under the kick), Width and Warmth (darker tops), in 5% steps; the top says what each does |
 | | A on "Gated reverb" | the 80s gated reverb on the snare, on or off |
-| | A on "Phone's defaults" | the phone's starting effects (reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on) |
+| | A on "Defaults" | the starting effects (reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on) |
 | | A on "Put back" | the effects as they were when the song loaded |
+| | A or R2 on "Auto mix" (L2 goes back) | its style: Balanced, Lead (out front), Heavy, Club, Wide, Warm, Game (under the game), Faders (just my faders), then Off. It's saved with the song |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -195,6 +199,36 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.8: the first batch
+
+Eight things Terry found while using it, done together.
+
+- **The guitar no longer drowns everything.** Terry's song has the phone's **Auto mix** on, and the handheld didn't
+  have it. The guitar's drive comes after its slider, so turning the slider down barely makes it quieter (alone at 5%
+  it was still louder than the bass at 65%). Auto mix listens to each band part ten times a second and rides its
+  level so that none overpowers the rest, as the phone does: each part goes toward the others' average, plus its
+  style's offset, plus your slider. It moves about 2 dB a second, quicker when a part is far off. It can cut a part by
+  up to 18 dB or lift it by 12. While the lead plays, the busy parts step back a little. With Terry's
+  song the guitar was the loudest part by 3 to 5 dB; with Auto mix it sits under the drums, bass and lead, as its 10%
+  slider asks. It's on the Band effects screen (A changes the style, down to Off), and saved with the song.
+- **Acoustic moments.** "Resting" on Acoustic was right: Terry's song has acoustic moments set to never (on the
+  phone). The strip under Band's columns now has **Acoustic** (never, rare, some, often), Up/Down in 5% steps, saved
+  with the song. At 60% the band played 136 acoustic notes in two minutes of Terry's song.
+- **Delete a catch.** Catch details (A on a catch) has **Delete this catch**: A twice. "Sure?" says which pads are
+  emptied. The song's sections keep their own copies, so the song plays on. A pad fitted from it keeps its fitted
+  catch, without "Put original back".
+- **Delete pad.** "Empty pad" is now **Delete pad** ("Delete" on its button). It still leaves the catch on the shelf.
+- **X edit.** Pads says **X edit**, and the Pad sound screen is now **Edit pad**.
+- **Reset sound asks first**: A twice.
+- **Back from Edit notes.** A quick tap of L1 in Compose (after "Notes" on Edit pad) comes back to Edit pad, on the
+  same pad, with the notes still open to carry on. The hints say "L1 back", and the option "Back to Pads" is now
+  "Back to Edit pad".
+- **The power button sleeps.** A tap of the power button on its own saves, then puts the handheld to sleep: screen
+  off, sound stopped, very little power. Another press wakes it in a second or two, where it was, and the music carries
+  on from the same place. OpenDingux's own shortcuts still work: Power with another button (Power + X is its own sleep,
+  Power + Up/Down the volume), and holding it for 3 seconds switches off. The log says "power button: seen" the first
+  time; if a tap does nothing, Power + X sleeps as before.
 
 ## Build 5.7.1: Rising gets its own column on Band
 

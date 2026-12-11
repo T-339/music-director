@@ -178,6 +178,10 @@ struct MdEngine {
     int ctx_meter;                         /* the pad new notes are for (md_route_pads), or -1 */
     float meter[MD_METERS];                /* the loudest each meter has been since md_meters read it */
     unsigned meter_blk;                    /* blocks rendered: the meters look at every fourth */
+    double lay_pow[8]; int lay_n[8];       /* each band layer's loudness after its level and strip, before Auto mix (md_lay_loudness) */
+    float lay_wx[8], lay_wy[8], lay_wl[8]; /* the loudness's weighting: a low cut (so the bass isn't over-counted) and a lift
+                                              above 1.5 kHz, as the phone's K-weighting */
+    float lay_trim[8], lay_wc;             /* Auto mix's ride on each band layer, after its strip (md_set_lay_trim) */
     float ctx_dry; float ctx_dry_lp;       /* md_note_dry */
     int ctx_pan_on; float ctx_pan;          /* md_note_pan */
     float ctx_send;                        /* md_note_sends */

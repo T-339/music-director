@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.7.1"
+#define BUILD "5.8"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -737,6 +737,7 @@ static void go(int to, double t)
     A.dx = PICK_DX[to]; A.dy = PICK_DY[to];
     A.slide_t0 = SLIDE_MS[app.slide_i] ? t : -1;
     scr_close_popup();
+    scr_arrived(A.from, to);
 }
 
 /* ---- drawing in software (pictures for checking on a PC) ---- */
@@ -1009,6 +1010,51 @@ static void release(int b, double t)
     else if (t - A.pick_t0 < 0.3) go(A.prev, t);   /* a quick tap: back to the last screen */
 }
 
+/* ------------------------------------------------------------------ the power button: sleep (Build 5.8) */
+
+/* A tap of the power button on its own puts the handheld to sleep (suspend to memory: screen off, sound stopped, very
+   little power) and the next press wakes it where it was. OpenDingux's power daemon (pwswd) only watches the button:
+   it does Power + a button (Power + X is its own sleep, Power + Up/Down the volume...) and holding it for 3 s switches
+   off; the app sees the presses too, so a press with another button, or a long one, isn't a tap. The app can write to
+   /sys/power/state (the "pm" group). It saves first, in case the battery runs flat while asleep. The sound is paused,
+   so the music carries on from the same place when it wakes. */
+static double app_t(void);
+static struct { int down, combo; double t, wake_t; } PW = { 0, 0, 0, -10 };
+static void power_sleep(double t)
+{
+    const char *path = getenv("MD_SLEEP_FILE") ? getenv("MD_SLEEP_FILE") : "/sys/power/state";
+    char m[160] = "", e[96] = "";
+    time_t w0 = time(NULL);
+    int fd, ok;
+    if (app.song) app_save(m, sizeof m);   /* the band's settings are only gathered there */
+    app_log("sleep: %s", m[0] ? m : "no song");
+    if (g_dev) SDL_PauseAudioDevice(g_dev, 1);
+    fd = open(path, O_WRONLY);
+    ok = fd >= 0 && write(fd, "mem", 3) == 3;   /* returns once awake again */
+    if (!ok) snprintf(e, sizeof e, "%s", strerror(errno));
+    if (fd >= 0) close(fd);
+    if (g_dev) SDL_PauseAudioDevice(g_dev, 0);
+    SDL_PumpEvents();
+    SDL_FlushEvents(SDL_KEYDOWN, SDL_KEYUP);   /* the press that woke it isn't a new tap */
+    memset(A.held, 0, sizeof A.held);
+    keys_reset();
+    t = app_t();
+    PW.down = 0; PW.wake_t = t;
+    if (ok) { app_log("sleep: woke after %ld s", (long)(time(NULL) - w0)); scr_toast(m[0] && strncmp(m, "Saved", 5) && strncmp(m, "Nothing", 7) ? m : "Awake", t); }
+    else { app_log("sleep: couldn't (%s: %s)", path, e); snprintf(m, sizeof m, "Couldn't sleep: %s", e); scr_toast(m, t); }
+}
+static void power_key(int down, int repeat, double t)
+{
+    if (repeat) return;
+    static int seen;
+    if (down && !seen++) app_log("power button: seen (a tap on its own sleeps)");
+    if (down) { PW.down = 1; PW.combo = 0; PW.t = t; return; }
+    if (!PW.down) return;
+    PW.down = 0;
+    if (PW.combo || t - PW.t > 1.0 || t - PW.wake_t < 2.0) return;   /* with another button, held, or just woken */
+    power_sleep(t);
+}
+
 /* MD_PRESS: buttons pressed by the app itself, for checking on a PC: "song:Start,wait:3,pads:A,..." where a screen
    name goes to that screen, wait:s waits, and a button name presses it (and lets go) */
 static const char *g_auto; static double g_auto_next;
@@ -1022,6 +1068,7 @@ static void auto_press(double t)
     tok[n] = 0;
     g_auto += n; if (*g_auto == ',') g_auto++;
     if (!strncmp(tok, "wait:", 5)) { g_auto_next = t + atof(tok + 5); return; }
+    if (!strcmp(tok, "Power")) { app_log("auto: Power"); power_key(1, 0, t); power_key(0, 0, t + 0.1); return; }
     for (i = 0; i < S_COUNT; i++) if (!strcasecmp(tok, scr_title(i))) { go(i, t); A.slide_t0 = -1; app_log("auto: %s", tok); return; }
     for (i = 0; i < B_COUNT; i++) if (!strcmp(tok, names[i])) { press(i, t); release(i, t); app_log("auto: %s", tok); return; }
     app_log("auto: don't know %s", tok);
@@ -1101,11 +1148,11 @@ static void shots(const char *dir)
                 { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
                 { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
                 { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rrX", "band-part-guitar" },
-                { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" },
+                { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" }, { S_BAND, "1Xddrr", "band-automix" },
                 { S_BAND, "llX", "band-part-rising" },
                 { S_PADS, "XddrrA", "edit-notes" }, { S_PADS, "XddrrA1ddd", "edit-options" },
                 { S_COMPOSE, "1dddddddd", "compose-copy" }, { S_COMPOSE, "1ddddddddddddrA", "compose-from" },
-                { S_COMPOSE, "1rrr1", "compose-pad" }, { S_COMPOSE, "1l1BuBYd", "compose-drums" } };
+                { S_COMPOSE, "1rrr1", "compose-pad" }, { S_COMPOSE, "1l1BuBYd", "compose-drums" }, { S_CATCHES, "AuA", "catch-delete" } };
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
                 FILE *f;
                 const char *q;
@@ -1227,6 +1274,8 @@ int main(int argc, char **argv)
             if (ev.type == SDL_QUIT) A.quit = 1;
             if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { fit_output(); keys_reset(); }
             if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) continue;
+            if (ev.key.keysym.sym == SDLK_POWER || ev.key.keysym.scancode == SDL_SCANCODE_POWER) { power_key(ev.type == SDL_KEYDOWN, ev.key.repeat, t); continue; }
+            if (ev.type == SDL_KEYDOWN && PW.down) PW.combo = 1;   /* Power + a button: the system's shortcut, not a tap */
             if ((b = key_button(ev.key.keysym.sym)) < 0) continue;
             if (b <= B_RIGHT) A.held[b] = ev.type == SDL_KEYDOWN;
             if (ev.type == SDL_KEYUP) { release(b, t); continue; }

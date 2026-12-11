@@ -6,33 +6,48 @@ straight away instead.
 
 ## Waiting
 
+Nothing yet.
+
+## Done
+
+### Build 5.8 (11 December)
+
 1. **Acoustic always says "resting"** (Build 5.7.1, Band screen, photo 11 December).
    Known: yes, left over from the phone. Acoustic only plays in the band's "acoustic moments", and how often those
    come is the song's `acFreq` setting, which is 0 in Terry's song (set on the phone), so they never come. The
    handheld has no way to change it. Fix: an "Acoustic moments" setting on the handheld (Band strip or Part sound),
    and perhaps a way to call one now.
+   **Done in Build 5.8:** an **Acoustic** cell in Band's strip (never, rare, some, often; 5% steps), saved as `acFreq`. At 60% Terry's song played 136 acoustic notes in two minutes.
+
 2. **The guitar overpowers everything else** (Build 5.7.1). In the photo Guitar is at 5% and still too loud, so this
    is about its sound or level, not the slider. Check the guitar's loudness against the other parts on the RG (the
    sampled guitar has a big trim, 3.2, in the phone's GM_TRIM), and what 5% does. The photo also shows LOAD at 92%.
+   **Done in Build 5.8:** the phone's **Auto mix** (js/22-mix.js), in md-core and the app. The guitar's drive comes after its slider, so the slider hardly changed how loud it was. With Terry's song, Auto mix off: the guitar was the loudest part by 3 to 5 dB. On: it sits under drums, bass and lead. Style or Off on Band effects, saved with the song.
+
 3. **Power button as sleep** (wish). A press of the power button sleeps the RG280V (screen off, sound stopped, low
    power); another press wakes it quickly where it was. Find out what OpenDingux does with the power key now and
    what suspend the RG280V supports.
+   **Done in Build 5.8:** a tap of Power on its own saves and suspends (`mem` to `/sys/power/state`, which the `pm` group may write); another press wakes it, with the sound paused and resumed so the music carries on. Power + a button and holding Power for 3 s stay OpenDingux's (pwswd only watches the button). Needs checking on the RG: the log says "power button: seen".
 
 4. **No way to delete a catch** on the Catches screen. md-core has no "delete a catch" yet. Needs: delete from the
    catch's pop-up (A), twice for "Sure?"; what happens to pads, song sections and edited/fitted copies that use it
    (do as the phone does), and undo or at least a clear warning when a pad plays it.
+   **Done in Build 5.8:** **Delete this catch** in Catch details, A twice; "Sure?" names the pads emptied. md-core: `md_song_delete_catch` (catch numbers stay; the shelf loses it at the next save), `md_song_catch_needed`. Sections keep their own copies; a fitted copy keeps playing, without Put original back.
 
 5. **No way to delete pads** (Terry). There is one, but it's hard to find: X on a pad (Pad sound), down to the
    buttons, **Empty pad**, A twice. Terry's choice: rename it **Delete pad** (short label **Delete**, toasts and README
    to match), and say how in the Pads screen's hints.
+   **Done in Build 5.8:** **Delete pad** ("Delete"), and the hints and toasts say how.
 
 6. **Pads: "X sound" becomes "X edit"** (Terry: clearer). X on a pad opens what is now Pad sound, which also has
    Move, Fit, Delete, Reset, Original back and Edit notes. Change the Pads hint to "X edit"; probably also call the
    screen **Edit pad** (top bar and README) so the two match. Check the menu and README for other "Pad sound" names.
+   **Done in Build 5.8:** Pads says **X edit**; the screen is **Edit pad**.
 
 7. **Reset sound asks "Sure?" first** (Terry). On Pad sound (Edit pad, item 6), Reset sound puts the pad's knobs and
    volume back to the start on one press of A, with no undo. Make it A twice, like Delete pad, with "Sure? Press A
    again" on the button.
+   **Done in Build 5.8:** **Reset sound** asks "Sure? A again".
 
 8. **A way back from Edit notes to Pad sound, and "back" in general** (Terry). Edit notes opens in Compose, which
    Terry likes, but there's no visible way back. Terry found that a quick tap of L1 goes back to the last screen
@@ -40,5 +55,5 @@ straight away instead.
    from Edit notes a tap of L1 should open Pad sound (Edit pad, item 6) on that pad, not just Pads; the hints say
    "L1 back" where it helps; R1's "Back to Pads" becomes "Back to Pad sound", still asking first if there are
    unwritten changes. Check other screens opened from a pop-up land back in it too.
+   **Done in Build 5.8:** a quick L1 tap in Compose goes back to Edit pad on that pad, the notes still open; hints end "L1 back"; "Back to Edit pad".
 
-## Done

@@ -116,6 +116,13 @@ void md_route_pads(MdEngine *e, int owner, const MdPadFx *fx);
 #define MD_METER_LAY 16
 #define MD_METERS 24
 void md_meters(MdEngine *e, float *out);
+/* Each band layer's loudness (mean power) since the last call, as it leaves its level and its strip (a guitar's drive
+ * and cabinet too) and before Auto mix's ride, weighted as the phone's Auto mix hears it (a low cut and a lift above
+ * 1.5 kHz); 0 for a layer that hasn't sounded. For Auto mix. */
+void md_lay_loudness(MdEngine *e, float *out);
+/* Auto mix's ride: a gain on each of the 8 band layers after its level and strip, before its sends (1 = none; NULL
+ * resets them). Cheap enough to call ten times a second. */
+void md_set_lay_trim(MdEngine *e, const float *trim);
 void md_set_pad_volume(MdEngine *e, float v);          /* st.padVol, 0..1.5 (1 by default) */
 /* For the next notes, until called again with (1, 0): their level into the layer (sends unchanged) and an
  * optional low-pass on the way in (Hz, 0 for none): the web app's per-note gain and "played under" filter. */

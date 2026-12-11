@@ -40,6 +40,7 @@ typedef struct {
     int key, bars, st0, len;   /* loopOf(c): st0, len */
     int stars, stars_set;      /* c.stars (0..5), and whether the handheld changed them */
     int saved_set, keep_set;   /* the handheld put it on a pad (c.saved = true), or changed which layers it keeps */
+    int gone, gone_set;        /* deleted on the handheld (md_song_delete_catch): off the shelf; not saved yet */
     double made;               /* c.made (ms since 1970), 0 if the catch doesn't say */
     unsigned keep;             /* bit per lane */
     int has[NLANE];            /* the catch has this layer (c.layers[lane]) */
@@ -543,6 +544,13 @@ static void load_band(MdSong *s, const MdJson *st)
     if (md_json_is(x = md_json_get(st, "evo"), MDJ_NUM)) b->evo = (int)x->num;
     if (md_json_is(x = md_json_get(st, "acFreq"), MDJ_NUM)) b->ac_freq = (float)x->num;
     if (md_json_is(x = md_json_get(st, "progEvo"), MDJ_NUM)) b->prog_evo = (float)x->num;
+    if (md_json_is(x = md_json_get(st, "automix"), MDJ_OBJ)) {   /* Object.assign({ on: true, preset: 'balanced', ... }, st.automix) */
+        const MdJson *y;
+        if ((y = md_json_get(x, "on"))) b->am_on = md_json_truthy(y);
+        if ((y = md_json_get(x, "room"))) b->am_room = md_json_truthy(y);
+        if (md_json_is(y = md_json_get(x, "strength"), MDJ_NUM)) b->am_strength = (float)y->num;
+        if ((i = find_name(md_automix_keys, MD_AUTOMIX_COUNT, md_json_str(md_json_get(x, "preset")))) >= 0) b->am_preset = i;
+    }
     if (md_json_is(feel, MDJ_OBJ)) b->fills = fnum(feel, "fills", b->fills);
     x = md_json_get(st, "leads");   /* Object.assign onto the defaults; leadRotation keeps the ones that are on */
     b->nleads = 0;
@@ -907,12 +915,17 @@ void md_song_free(MdSong *s)
 }
 
 /* catch indices (md_song_catch): the shelf as loaded, then the catches made on the handheld */
-static int cat_clip(const MdSong *s, int i)
+static int cat_clip_any(const MdSong *s, int i)   /* a catch's clip, deleted or not */
 {
     if (i < 0) return -1;
     if (i < s->nglobal) return i;
     i -= s->nglobal;
     return i < s->nx ? s->xclip[i] : -1;
+}
+static int cat_clip(const MdSong *s, int i)   /* a catch's clip; -1 if it has been deleted */
+{
+    int c = cat_clip_any(s, i);
+    return c >= 0 && s->clips[c].gone ? -1 : c;
 }
 static int clip_cat(const MdSong *s, int c)
 {
@@ -1823,6 +1836,8 @@ void md_player_band_levels(MdPlayer *p, const float *mix)
 }
 MdBand *md_player_band_get(MdPlayer *p) { return p->band; }
 void md_player_meters(MdPlayer *p, float *out) { md_meters(p->e, out); }
+void md_player_lay_loudness(MdPlayer *p, float *out) { md_lay_loudness(p->e, out); }
+void md_player_lay_trim(MdPlayer *p, const float *trim) { md_set_lay_trim(p->e, trim); }
 const MdBandSet *md_song_band(const MdSong *s) { return &s->band; }
 
 /* The Band screen's settings that the phone keeps in st: the energy, the band brain, the feel and the mixer levels.
@@ -1831,10 +1846,12 @@ int md_song_set_band(MdSong *s, const MdBandSet *b)
 {
     MdBandSet *o = &s->band;
     int i, diff = o->inten != b->inten || o->brain != b->brain || o->groove != b->groove || o->swing != b->swing ||
-                  o->human != b->human || o->fills != b->fills;
+                  o->human != b->human || o->fills != b->fills || o->ac_freq != b->ac_freq || o->am_on != b->am_on ||
+                  o->am_preset != b->am_preset;
     for (i = 0; i < 8; i++) if (o->mix[i] != b->mix[i]) diff = 1;
     if (!diff) return 0;
     o->inten = b->inten; o->brain = b->brain; o->groove = b->groove; o->swing = b->swing; o->human = b->human; o->fills = b->fills;
+    o->ac_freq = b->ac_freq; o->am_on = b->am_on; o->am_preset = b->am_preset;
     for (i = 0; i < 8; i++) o->mix[i] = b->mix[i];
     s->band_changed = 1; s->changes++;
     return 1;
@@ -2117,6 +2134,28 @@ void md_song_empty_pad(MdSong *s, int i)
     s->changes++;
 }
 
+/* the shelf's Delete (js/17-shelf.js): the catch goes from the shelf, and the pads that hold it are emptied. The song's
+   sections keep their own copies, so they play on. Catch numbers stay as they were (md_song_catch says 0 for this one
+   from now on). Returns the pads emptied (a bit each: tell the player with md_player_pad_cleared), or -1. */
+int md_song_catch_needed(const MdSong *s, int ci)
+{
+    int c = cat_clip(s, ci), a, b, x, n = 0;
+    if (c < 0) return 0;
+    for (a = 0; a < s->nsec; a++) for (b = 0; b < s->sec[a].nbars; b++) for (x = 0; x < s->sec[a].bars[b].n; x++)
+        if (!s->sec[a].bars[b].x[x].dm && s->sec[a].bars[b].x[x].clip == c) n++;
+    return n;
+}
+
+int md_song_delete_catch(MdSong *s, int ci)
+{
+    int c = cat_clip(s, ci), k, mask = 0;
+    if (c < 0 || s->fit || (ci >= s->nglobal && ci - s->nglobal == s->xpend) || c == s->scratch) return -1;
+    for (k = 0; k < NPAD; k++) if (s->pads[k].clip == c) { md_song_empty_pad(s, k); mask |= 1 << k; }
+    s->clips[c].gone = s->clips[c].gone_set = 1;
+    s->changes++;
+    return mask;
+}
+
 /* the shelf's layer buttons: keep a layer of a catch or drop it (c.keep[k]) */
 void md_song_set_keep(MdSong *s, int c, int lane, int keep)
 {
@@ -2351,20 +2390,26 @@ static MdJson *clip_now(const MdSong *s, int c)
    handheld that aren't on it yet go at the front, newest first (clips.unshift) */
 static int save_clips(const MdSong *s, MdJson *clips)
 {
-    MdJson *c;
+    MdJson *c, **at;
     int k;
     if (!clips || clips->type != MDJ_ARR) return 0;
-    for (c = clips->child; c; c = c->next) {
+    for (at = &clips->child; (c = *at) != NULL;) {
         char buf[32];
         int ci;
-        if (c->type != MDJ_OBJ) continue;
-        if ((ci = catch_by_id(s, json_id(md_json_get(c, "id"), buf, sizeof buf))) >= 0 && patch_clip(&s->clips[ci], c)) return -1;
+        if (c->type == MDJ_OBJ && (ci = catch_by_id(s, json_id(md_json_get(c, "id"), buf, sizeof buf))) >= 0) {
+            if (s->clips[ci].gone) {   /* deleted here: off the shelf (its copies in the song's sections stay) */
+                *at = c->next; c->next = NULL; md_json_free(c); clips->len--;
+                continue;
+            }
+            if (patch_clip(&s->clips[ci], c)) return -1;
+        }
+        at = &c->next;
     }
     for (k = 0; k < s->nx; k++) {
         const char *id = s->clips[s->xclip[k]].id;
         MdJson *x;
         int there = 0;
-        if (k == s->xpend) continue;
+        if (k == s->xpend || s->clips[s->xclip[k]].gone) continue;
         for (c = clips->child; c && !there; c = c->next) { char buf[32]; const char *t = json_id(md_json_get(c, "id"), buf, sizeof buf); there = t && !strcmp(t, id); }
         if (there) continue;
         if (!(x = clip_now(s, s->xclip[k]))) return -1;
@@ -2465,7 +2510,18 @@ static int save_band(const MdSong *s, MdJson *st)
     const MdBandSet *b = &s->band;
     MdJson *feel = obj_item(st, "feel"), *mix = obj_item(st, "mix"), *br;
     int i;
-    if (put_set(st, "inten", b->inten)) return -1;
+    if (put_set(st, "inten", b->inten) || put_set(st, "acFreq", b->ac_freq)) return -1;
+    {   /* st.automix: on and the preset (its other settings as they were) */
+        MdJson *am = obj_item(st, "automix");
+        const MdJson *on;
+        const char *pr;
+        if (!am || am->type != MDJ_OBJ) { if (!(am = obj_put(st, "automix", MDJ_OBJ))) return -1; }
+        on = md_json_get(am, "on");
+        if ((on ? md_json_truthy(on) : 1) != !!b->am_on && !obj_put(am, "on", b->am_on ? MDJ_TRUE : MDJ_FALSE)) return -1;
+        pr = md_json_str(md_json_get(am, "preset"));
+        if (b->am_preset >= 0 && b->am_preset < MD_AUTOMIX_COUNT && (!pr || strcmp(pr, md_automix_keys[b->am_preset])) &&
+            put_str(am, "preset", md_automix_keys[b->am_preset])) return -1;
+    }
     br = obj_item(st, "brain");
     if (br ? (br->type != MDJ_FALSE) != !!b->brain : !b->brain) {   /* brainOn: st.brain !== false */
         if (!obj_put(st, "brain", b->brain ? MDJ_TRUE : MDJ_FALSE)) return -1;
@@ -2492,8 +2548,8 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     if (!root || !data || data->type != MDJ_OBJ) { if (err && errlen && !err[0]) snprintf(err, errlen, "That isn't a Music Director backup"); goto done; }
     for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i] || s->pad_set[i] || s->pad_turn_set[i] || s->pad_fit_set[i]) pads_changed = 1;
     for (i = 0; i < md_song_catches(s); i++) {
-        const Clip *k = &s->clips[cat_clip(s, i)];
-        if (k->stars_set || k->saved_set || k->keep_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
+        const Clip *k = &s->clips[cat_clip_any(s, i)];
+        if (k->gone_set || k->stars_set || k->saved_set || k->keep_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
     }
     if (pads_changed) {
         MdJson *old = NULL, *arr;
@@ -2543,7 +2599,7 @@ void md_song_saved(MdSong *s)
 {
     int i;
     for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
-    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip(s, i)]; k->stars_set = k->saved_set = k->keep_set = 0; }
+    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = 0; }
     s->changes = 0; s->song_changed = 0; s->band_changed = 0; s->sound_changed = 0; memset(s->lay_set, 0, sizeof s->lay_set);
 }
 
@@ -4279,8 +4335,10 @@ int md_song_fit_info(const MdSong *s, MdFitInfo *o)
 int md_song_fitted_from(const MdSong *s, int pad)
 {
     char buf[32];
+    int c;
     if (pad < 0 || pad >= NPAD || s->pads[pad].clip < 0 || (s->fit && s->fit->pad == pad)) return -1;
-    return clip_cat(s, catch_by_id(s, json_id(md_json_get(clip_json(s, s->pads[pad].clip), "fitFrom"), buf, sizeof buf)));
+    c = catch_by_id(s, json_id(md_json_get(clip_json(s, s->pads[pad].clip), "fitFrom"), buf, sizeof buf));
+    return c >= 0 && s->clips[c].gone ? -1 : clip_cat(s, c);   /* deleted on the handheld: no original to put back */
 }
 
 int md_song_put_original_back(MdSong *s, int pad)

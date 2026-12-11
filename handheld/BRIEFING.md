@@ -389,6 +389,15 @@ into the song's key, its chords and its sounds from `md_song_note_json`). App on
 own (eight columns: `NBCOL`), so with every column at zero the band is silent (Terry heard Rising playing on). Checked
 by recording the app's sound with every column turned down: silent after the echo; with Rising left up, it plays on.*
 
+***MD Build 5.8 (11 December): the first batch** (`BATCH.md`). Auto mix ported from js/22-mix.js: md-core listens to
+each band layer after its level and strip (`md_lay_loudness`, K-style weighting, every fourth block) and rides it
+after the strip, before the sends (`md_set_lay_trim`); the app runs the phone's balancing loop ten times a second
+(`am_tick`, the presets' offsets and "room for the lead"), with `st.automix` loaded and saved. Acoustic moments
+(`acFreq`) in Band's strip. Deleting a catch (`md_song_delete_catch`: a flag, so catch numbers don't move; the shelf
+drops it on save). Delete pad, X edit / Edit pad, Reset asks, L1 back to Edit pad. A tap of Power suspends
+(`/sys/power/state`), the sound paused around it. Checked: the guitar in Terry's song went from 3 to 5 dB over
+everything to under drums, bass and lead; deletion saved and loaded (24 catches to 23).*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

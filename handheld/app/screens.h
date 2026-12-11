@@ -92,6 +92,7 @@ int scr_row_h(void);
 /* Compose's part (bass, lead, drums) is changed from the menu, as in the mock-up */
 int scr_comp_part(void);
 void scr_comp_set_part(int p);
+void scr_arrived(int from, int to);   /* the app changed screens (Edit notes back to Edit pad) */
 int scr_comp_editing(void);   /* Compose has a pad's notes open (Edit notes on Pad sound) */
 void scr_edit_end(void);      /* ... and stops, unwritten (the pictures for checking) */
 extern int scr_goto;          /* a screen a button asked to go to (-1: none); the app goes there and sets it back */

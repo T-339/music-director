@@ -1435,12 +1435,31 @@ void md_route_pads(MdEngine *e, int owner, const MdPadFx *fx)
     if (e->cur != MD_GRAPH_PADS) use_graph(e, MD_GRAPH_PADS);
 }
 
+void md_lay_loudness(MdEngine *e, float *out)
+{
+    int k;
+    for (k = 0; k < 8; k++) {
+        out[k] = e->lay_n[k] ? (float)(e->lay_pow[k] / e->lay_n[k]) : 0.0f;
+        e->lay_pow[k] = 0; e->lay_n[k] = 0;
+    }
+}
+
+void md_set_lay_trim(MdEngine *e, const float *trim)
+{
+    MdGraph *b = &e->g[MD_GRAPH_BAND];
+    int k;
+    for (k = 0; k < 8; k++) {
+        e->lay_trim[k] = trim ? (trim[k] < 0 ? 0 : trim[k]) : 1.0f;
+    }
+    (void)b;
+}
+
 void md_meters(MdEngine *e, float *out)
 {
     int k;
     for (k = 0; k < MD_METERS; k++) {
         out[k] = e->meter[k];
-        if (k >= MD_METER_LAY) out[k] *= e->g[MD_GRAPH_BAND].lay_gain[k - MD_METER_LAY];
+        if (k >= MD_METER_LAY) out[k] *= e->g[MD_GRAPH_BAND].lay_gain[k - MD_METER_LAY] * (k - MD_METER_LAY < 8 ? e->lay_trim[k - MD_METER_LAY] : 1.0f);
         e->meter[k] = 0.0f;
     }
 }
@@ -1563,6 +1582,8 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
     if (!e->voices || !e->ks_pool) { md_destroy(e); return NULL; }
     for (i = 0; i < e->nvoices; i++) e->voices[i].ks_ring = e->ks_pool + (size_t)i * MD_KS_MAX;
     for (i = 0; i < MD_NGRAPH; i++) if (graph_init(&e->g[i], sample_rate)) { md_destroy(e); return NULL; }
+    for (i = 0; i < 8; i++) e->lay_trim[i] = 1.0f;
+    e->lay_wc = (float)(1 - exp(-2 * M_PI * 1500.0 / sample_rate));
     e->g[MD_GRAPH_BAND].lay_strips = 1;   /* the pads' path has no layer strips (29-padbus.js) */
     e->cur = MD_GRAPH_BAND;
     e->ctx_strip_owner = -1; e->ctx_meter = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_pan_on = 0; e->ctx_pan = 0; e->ctx_send = 1.0f;
@@ -1662,8 +1683,25 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
 
 /* A band layer through its channel strip (buildLayerStrips: the layer's fader, then EQ -> drive -> tone -> pan into the
    bus, and the reverb and echo sends after the panner). first: L/R are set rather than added to. */
+/* Auto mix's ears on a band layer (every fourth block): its loudness after its level and its strip, before Auto mix's own
+   ride, weighted as the phone's K-weighting (a low cut near 75 Hz, +4 dB above about 1.5 kHz) */
+static void lay_listen(MdEngine *e, int l, const float *sl, const float *sr, float scale, int n)
+{
+    float x0 = e->lay_wx[l], y = e->lay_wy[l], lp = e->lay_wl[l], c = e->lay_wc;
+    double p = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        float x = (sl[i] + sr[i]) * 0.5f * scale, w;
+        y = 0.985f * (y + x - x0); x0 = x;
+        lp += c * (y - lp); w = lp + 1.585f * (y - lp);
+        p += (double)w * w;
+    }
+    e->lay_wx[l] = x0; e->lay_wy[l] = y; e->lay_wl[l] = lp;
+    e->lay_pow[l] += p / n; e->lay_n[l]++;
+}
+
 static void lay_strip_block(MdEngine *e, MdGraph *g, MdStrip *s, const float *sl, const float *sr, int stereo, float gain,
-                            MdFilter *hp, float *L, float *R, int first, int n)
+                            MdFilter *hp, float *L, float *R, int first, int n, int listen, float trim)
 {
     float pan = s->fx.pan < -1 ? -1 : (s->fx.pan > 1 ? 1 : s->fx.pan), rev = s->fx.reverb * 0.9f, del = s->fx.delay * 0.8f;
     int c, i, nc = stereo ? 2 : 1;
@@ -1697,6 +1735,8 @@ static void lay_strip_block(MdEngine *e, MdGraph *g, MdStrip *s, const float *sl
         for (i = 0; i < n; i++) { float l = s->L[i], r = s->R[i]; s->L[i] = l * gl; s->R[i] = r + l * gr; }
     }
     filter_float(&hp[0], s->L, s->L, n); filter_float(&hp[1], s->R, s->R, n);   /* the mixer's low cut, before the sends too */
+    if (listen >= 0) lay_listen(e, listen, s->L, s->R, 1.0f, n);
+    if (trim != 1.0f) for (i = 0; i < n; i++) { s->L[i] *= trim; s->R[i] *= trim; }   /* Auto mix's ride, before the sends too */
     if (first) { memcpy(L, s->L, sizeof(float) * n); memcpy(R, s->R, sizeof(float) * n); }
     else { add_in(L, s->L, n); add_in(R, s->R, n); }
     if (rev != 0.0f) {   /* the reverb's input is stereo already (the layer strips) */
@@ -1754,10 +1794,12 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
     for (k = 0; k < nl; k++) {
         const float *sl = g->bufL[lays[k]], *sr = g->bufR[lays[k]];
         float gg = g->lay_gain[lays[k]];
+        int band = g == &e->g[MD_GRAPH_BAND] && lays[k] < 8, listen = band && !(e->meter_blk & 3) ? lays[k] : -1;
+        float trim = band ? e->lay_trim[lays[k]] : 1.0f;
         /* the layer strip's StereoPanner, centred: a stereo input passes through; a mono one (no panned note in
            the layer just now) comes out at cos(pi/4) on each side, 3 dB down */
         if (g->lay_strips && lays[k] < 8 && e->lay_fx_on[lays[k]]) {   /* st.layFx: the strip shapes it */
-            lay_strip_block(e, g, &e->lay_strip[lays[k]], sl, sr, g->lay_stereo[lays[k]], g->lay_gain[lays[k]], g->lay_hp[lays[k]], L, R, k == 0, n);
+            lay_strip_block(e, g, &e->lay_strip[lays[k]], sl, sr, g->lay_stereo[lays[k]], g->lay_gain[lays[k]], g->lay_hp[lays[k]], L, R, k == 0, n, listen, trim);
             continue;
         }
         if (g->lay_strips && lays[k] < 8) {   /* the mixer's low cut (it takes out any offset); linear, so before the level */
@@ -1765,6 +1807,8 @@ static int graph_block(MdEngine *e, MdGraph *g, float *L, float *R, int n)
             filter_float(&g->lay_hp[lays[k]][1], g->bufR[lays[k]], g->bufR[lays[k]], n);
         }
         if (g->lay_strips && !g->lay_stereo[lays[k]]) gg *= 0.70710678f;
+        if (listen >= 0) lay_listen(e, listen, sl, sr, gg, n);
+        gg *= trim;
         if (k == 0) { scale_into(L, sl, gg, n); scale_into(R, sr, gg, n); }
         else mix_in_st(L, R, sl, sr, gg, n);
     }

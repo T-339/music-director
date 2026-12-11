@@ -39,10 +39,17 @@ typedef struct {
     int rhythm, bass;          /* MD_RHY_, MD_BSTY_ */
     int arp_inst, ac_inst;     /* MdInst (st.arpInst, st.acInst) */
     float mix[8];              /* st.mix: drums, bass, pad, arp, guitar, lead, rise, acoustic (a part at 0 doesn't play) */
+    /* st.automix (js/22-mix.js): on, the preset (MD_AUTOMIX_*), how strongly, and room for the lead. The band leaves it
+       to the program: md-core only measures (md_lay_loudness). */
+    int am_on, am_preset, am_room;
+    float am_strength;
     /* sound names as the backup has them, written into catches (rec in js/05-capture.js) */
     char kit[16], pad[16], arp[16], ac[16], bass_name[16], tone[32];
 } MdBandSet;
 
+enum { MD_AUTOMIX_BALANCED, MD_AUTOMIX_LEAD, MD_AUTOMIX_HEAVY, MD_AUTOMIX_CLUB, MD_AUTOMIX_WIDE, MD_AUTOMIX_WARM, MD_AUTOMIX_GAME,
+       MD_AUTOMIX_FADERS, MD_AUTOMIX_COUNT };
+extern const char *const md_automix_keys[MD_AUTOMIX_COUNT];   /* "balanced", "lead", ... as st.automix.preset has them */
 void md_band_default(MdBandSet *b);
 
 typedef struct MdBand MdBand;
