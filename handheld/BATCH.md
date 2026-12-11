@@ -22,4 +22,8 @@ straight away instead.
    catch's pop-up (A), twice for "Sure?"; what happens to pads, song sections and edited/fitted copies that use it
    (do as the phone does), and undo or at least a clear warning when a pad plays it.
 
+5. **No way to delete pads** (Terry). There is one, but it's hard to find: X on a pad (Pad sound), down to the
+   buttons, **Empty pad**, A twice. Terry may want something quicker or plainer: say so on the Pads screen's hints,
+   name it "Delete pad"/"Clear pad", or add it to the Pads screen itself. Check with Terry which.
+
 ## Done
