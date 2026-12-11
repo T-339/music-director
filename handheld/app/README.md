@@ -14,7 +14,8 @@ backup file (`.json`); that's the only link it needs.
 - **Catches** shows your catches, starred first. Play one alone, keep or leave out its layers, put it on a pad.
 - **Song** plays the song from the top or from any block, or loops a section; edit the song line and a section's bars
   (play from a bar, repeat, delete, swap single pads, turnarounds), with undo.
-- **Compose** writes bass, lead and drums a step at a time on the face buttons and saves the result as a new catch.
+- **Compose** writes bass, lead, drums, pad, arp and guitar a step at a time on the face buttons, up to 16 bars, and
+  saves the result as a new catch. Copy and paste bars, pick each bar's chord, or start from a catch (Build 5.7).
   **Edit notes** (new in Build 5.6, on a pad's sound screen) opens a pad's catch in Compose: set its loop, change
   its notes, and write it back over the pad, with the original kept.
 - **Media** plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and the song if you like.
@@ -91,14 +92,14 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | X | what to do with the picks: **Delete them**, **Add the pad to empty bars** (the row's pad goes into the picked empty bars, its loop carrying on from the nearest bar it plays in), **Swap for a pad…** (pick a pad: the picked cells play it instead, with its settings, at the same point in its loop), **Make a turnaround** or **No turnaround**, **Clear the picks**, **Undo the last change**. The picks are cleared after each change |
 | | Start | play the section once from the picked bar, or stop. The bar playing is lit |
 | | B | back to the section's bars |
-| Compose | B, Y, X, A | put a note at the amber line (lowest B, then Y, X, A): the notes of the bar's chord (or four notes of the scale), or for drums B kick, Y snare, X hat, A open hat. A drum pressed again comes out. The line moves on by the note's length |
+| Compose | B, Y, X, A | put a note at the amber line (lowest B, then Y, X, A): the notes of the bar's chord (or four notes of the scale), or for drums B kick, Y snare, X hat, A open hat (Up: low, mid and high tom and crash). A drum pressed again comes out. The line moves on by the note's length; on the Pad part it stays, so notes stack into chords, and the same note again comes out |
 | | Left/Right | move the line a step |
-| | Up/Down | an octave up or down (with scale notes: along the scale) |
+| | Up/Down | an octave up or down (with scale notes: along the scale); for drums, the toms and crash or the kit |
 | | R2 | the note's length (1/16 to a bar); for drums, how far the line moves |
 | | L2 | undo |
 | | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
 | | R1 | the options (below) |
-| Compose options | Left/Right or A | **Part** (bass, lead, drums), **Notes** (chord or scale), **Length** (1, 2 or 4 bars), **Chords** (ready-made ones, or any pad's), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Clear this bar**, **Clear this part** (twice), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Compose options | Left/Right or A | **Part** (bass, lead, drums, pad, arp, guitar), **Notes** (chord or scale), **Length** (1, 2, 4, 8 or 16 bars), **Go to bar**, **Chords** (ready-made ones, your own, or any pad's), **This bar's chord** (the key's chords first, then all 24), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Copy from this bar** (1, 2, 4 or 8 bars, this part or every part; A copies), **Paste at this bar** (A), **Clear this bar**, **Clear this part** (twice), **Start from a catch** (pick one; A, twice if not saved), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
 | Media | Up/Down | pick a file (music, then videos, by folder) |
 | | A | play it; on the one playing, pause or carry on. A track that ends goes on to the next music file |
 | | Y | stop |
@@ -194,6 +195,35 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.7: Compose grows
+
+Terry, after Build 5.6: "we will want to expand the composition later", then, of longer pieces, more parts, copying
+bars, picking your own chords and starting from something the band played: "ok, all that and the ability to copy and
+paste".
+
+- **Six parts**: Bass, Lead and Drums as before, and now **Pad**, **Arp** and **Guitar** (R1, **Part**, or the menu).
+  Each has its own sounds (R1, **Sound**): the pad's six synth pads, the arp's twelve instruments, the synth guitar's
+  power chords, and with the sample pack each part's sampled list and then all 128. The pad and guitar start with the
+  song's own pad sound and guitar tone. The other parts show faintly behind the one you're writing.
+- **The pad stacks notes**: on Pad, a button adds its note at the line without moving on, so B Y X makes a chord; the
+  same note again comes out. Guitar notes are power chords on that root; arp notes play one at a time.
+- **Drums have six rows** as in Edit notes: ▲ gives low, mid and high tom and crash on B Y X A, ▼ goes back.
+- **Longer pieces**: Length goes to 8 and 16 bars (4096 notes). **Go to bar** moves the line a bar at a time.
+- **Your own chords**: R1, **This bar's chord** sets the chord of the bar the line is in, ◀▶ through the key's chords
+  first and then the other major and minor ones. The first change copies the chords you had to every bar, so only
+  this bar changes. **Chords** then shows "yours" and can go back to a ready-made set or a pad's, and back to yours.
+- **Copy and paste**: R1, **Copy from this bar**: ◀▶ picks 1, 2, 4 or 8 bars of this part or of every part, A copies
+  from the bar the line is in. Move the line, R1, **Paste at this bar**, A: it goes over what was there (L2 undoes).
+  Pasting past the end makes the piece longer, up to 16 bars. One part's bars go into whichever part you're on (drums
+  only into drums), moved by whole octaves to sit where that part plays; every part's go back to their own parts.
+- **Edit notes copies and pastes too**, and shares what was copied with Compose: bars of a pad's catch go into a
+  composition and the other way. There, Copy can also take **the loop**, which pastes at the same step in the bar.
+  Pasted notes take the layer's sound from its first note. Edit notes has **Go to bar** as well.
+- **Start from a catch**: R1, pick a catch with ◀▶, A. Its notes come in to build on, in the song's key, with its
+  chords as your own and the sounds its layers play; its length is rounded up to 1, 2, 4, 8 or 16 bars. Rising and
+  acoustic go to the Lead. L2 undoes it.
+- **Undo** (L2) now also puts back the length and the chords where a change made them (paste, start from a catch).
 
 ## Build 5.6: a pad's notes edited in Compose
 

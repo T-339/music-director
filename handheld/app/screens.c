@@ -67,7 +67,9 @@ static const char *TNAME[S_COUNT] = { "PADS", "BAND", "CATCHES", "SONG", "COMPOS
 static const char *TTITLE[S_COUNT] = { "Pads", "Band", "Catches", "Song", "Compose", "Drums", "Settings", "Media" };
 const char *scr_title(int s) { return TTITLE[(s + S_COUNT) % S_COUNT]; }
 static const char *BTN4[4] = { "B", "Y", "X", "A" };   /* the face buttons, lowest note first */
-static const char *PARTS[3] = { "Bass", "Lead", "Drums" };
+#define NPART 6                  /* Compose's parts */
+static const char *PARTS[NPART] = { "Bass", "Lead", "Drums", "Pad", "Arp", "Guitar" };
+static const int PLAY[NPART] = { MD_LAY_BASS, MD_LAY_LEAD, MD_LAY_DRUMS, MD_LAY_PAD, MD_LAY_ARP, MD_LAY_GUITAR };   /* the band layer each plays as */
 
 static struct {
     int sel, pop, popsel;        /* pop: 0 none, 1 pad settings, 2 a catch, 3 the button test, 4 record into a section,
@@ -105,13 +107,18 @@ static struct {
 } S;
 
 /* the composition being written (Compose) */
-#define CMAX 512                 /* notes in a composition */
-typedef struct { int part, s, m, len; } CNote;   /* part 0 bass, 1 lead, 2 drums (m: the drum button) */
+#define CMAX 4096                /* notes in a composition */
+typedef struct { int part, s, m, len, x; } CNote;   /* part: PARTS[]; drums: m is MD_DRUM_*, x a tom's pitch */
 static struct {
     int n; CNote ev[CMAX];
-    int nu; struct { int n; CNote ev[CMAX]; } *undo;   /* up to 24 earlier versions */
-    int bars, chords, with, mode, win[2], snd[3], saved, with_set;
+    int nu; struct { int n, bars, chords, own[16]; CNote *ev; } undo[24];   /* up to 24 earlier versions */
+    int bars, chords, with, mode, win[NPART], snd[NPART], saved, with_set;
+    int own[16], has_own;        /* your own chords (CP.chords 99): root * 2 + minor, a bar each */
+    int dset, cpy, from;         /* drums: the kit or the toms; how much Copy takes; which catch "Start from" offers */
 } CP;
+/* what Copy took (Compose and Edit notes share it): notes as heard, from the start of what was copied */
+typedef struct { int lay, rel, m, d, drum; } ClipNote;
+static struct { int n, len, off, one; ClipNote *ev; char what[48]; } CLIP;
 
 void scr_toast(const char *msg, double t) { snprintf(S.toast, sizeof S.toast, "%s", msg); S.toast_t = t; scr_ver++; }
 /* things that throw work away need a second press within 2.5 s (the phone's "Sure? Tap again") */
@@ -148,7 +155,7 @@ void scr_init(void)
     memset(&S, 0, sizeof S);
     S.band.catch_len = 4; S.band.solo = -1;
     S.comp.cur = 0; S.comp.len = 2; S.comp.flash = -1;
-    CP.bars = 4; CP.with = -1; CP.snd[1] = 5;   /* 4 bars, a plucked lead */
+    CP.bars = 4; CP.with = -1; CP.snd[1] = 5; CP.snd[4] = 2;   /* 4 bars, a plucked lead, a square arp (as the band) */
     S.media.sel = 0; S.media.under = 1; S.media.osd_t = -10;
     S.last_bar = -1;
     real_init();
@@ -195,9 +202,9 @@ static void media_poll(double t);
 static void band_init(void);
 static char *snd_field(MdSound *o, int lay, int which);
 /* a sampled sound chosen in Compose is got ready once it has stayed chosen a moment (not each one on the way past) */
-static int g_want_code[4];   /* one for each of Compose's parts, and the band's */
-static double g_want_t[4];
-static void comp_want(int code, double t) { g_want_code[S.comp.part % 3] = code >= MD_GM ? code : 0; g_want_t[S.comp.part % 3] = t; }
+static int g_want_code[NPART + 1];   /* one for each of Compose's parts, and the band's */
+static double g_want_t[NPART + 1];
+static void comp_want(int code, double t) { g_want_code[S.comp.part % NPART] = code >= MD_GM ? code : 0; g_want_t[S.comp.part % NPART] = t; }
 /* a level as the meters show it: 0..1 from -30 dB to -3 dB (parts mostly peak between -25 and -5 dB) */
 static float meter_norm(float x)
 {
@@ -244,7 +251,7 @@ static void meters_take(double t)
 void scr_poll(double t)
 {
     media_poll(t);
-    { int p; for (p = 0; p < 4; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
+    { int p; for (p = 0; p <= NPART; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
     S.have = 0;
     if (!app.player) return;
     app_lock(); md_player_state(app.player, &S.ps); md_player_dm_state(app.player, &S.dm.st); S.heard = app_heard_step(&S.ps); app_unlock();
@@ -252,7 +259,7 @@ void scr_poll(double t)
     if (app.song) meters_take(t);
     if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
         static int was = -1;
-        int c = CP.snd[S.comp.part % 3], r = c >= MD_GM ? md_gm_ready(c) : 1;
+        int c = CP.snd[S.comp.part % NPART], r = c >= MD_GM ? md_gm_ready(c) : 1;
         if (S.pop == 12 || S.pop == 14) {   /* Part sound's sampled ones say "getting it ready" until they are */
             MdSound o;
             const char *f;
@@ -924,7 +931,7 @@ static void press_drums(int b, double t)
             for (k = 0; k < nk; k++) if (DM_KITS[k] == kit) at = k;
             kit = DM_KITS[(at + dd + nk) % nk];
             app_lock(); md_song_set_drums(app.song, style, kit); app_unlock();
-            if (kit >= MD_GMD) { g_want_code[3] = kit; g_want_t[3] = t; }
+            if (kit >= MD_GMD) { g_want_code[NPART] = kit; g_want_t[NPART] = t; }
         } else {
             app_lock(); md_player_dm_options(app.player, S.dm.row == 2 ? !d.intro : d.intro, S.dm.row == 3 ? !d.autofill : d.autofill); app_unlock();
         }
@@ -1027,13 +1034,16 @@ static void real_init(void)
     if (!g_ord || !g_name) { g_nc = 0; return; }
     for (i = 0; i < g_nc; i++) { md_song_catch(app.song, i, &ci); plain(ci.name, g_name[i], sizeof g_name[i]); }
     sort_catches();
-    if (!CP.with_set) {   /* Compose starts with the song's bass sound and drum kit */
+    if (!CP.with_set) {   /* Compose starts with the song's bass sound, drum kit, pad sound and guitar tone */
         MdSettings set;
         md_song_settings(app.song, &set);
         if ((int)set.bass_inst < MD_GM) CP.snd[0] = (int)set.bass_inst % 5;
         else if (app.gm && (int)set.bass_inst < MD_GM + 128) CP.snd[0] = (int)set.bass_inst;
         if ((int)set.kit < MD_GM) CP.snd[2] = (int)set.kit % 5;
         else if (app.gm && (int)set.kit >= MD_GMD && (int)set.kit < MD_GMD + 128) CP.snd[2] = (int)set.kit;
+        if ((int)set.pad_inst < MD_GM) CP.snd[3] = (int)set.pad_inst % 6;
+        else if (app.gm && (int)set.pad_inst < MD_GM + 128) CP.snd[3] = (int)set.pad_inst;
+        if (app.gm && set.gtr_tone >= MD_GM && set.gtr_tone < MD_GM + 128) CP.snd[5] = set.gtr_tone;
         CP.with_set = 1;
     }
 }
@@ -1431,7 +1441,7 @@ static int lead_on(const MdSound *o, const char *key) { int j; for (j = 0; j < o
 static void band_want(const char *key, double t)
 {
     int code = md_gm_code(key);
-    g_want_code[3] = code >= MD_GM ? code : 0; g_want_t[3] = t;
+    g_want_code[NPART] = code >= MD_GM ? code : 0; g_want_t[NPART] = t;
 }
 static void sound_put(MdSound *n)
 {
@@ -1938,20 +1948,29 @@ static const char *const MODEK[6] = { "aeolian", "harmonic", "phrygian", "dorian
 static const char *const CINST[12] = { "synth", "guitar", "square", "brass", "bell", "pluck", "supersaw", "organ", "nylon", "twang", "lofi", "choir" };
 static const char *const CBASS[5] = { "pulse", "sub", "pick", "upright", "grit" };
 static const char *const CKIT[5] = { "gated", "tight", "heavy", "brushes", "industrial" };
-/* Compose's sounds for a part (0 bass, 1 lead, 2 drums): its synth sounds (0..), then, with the sample pack, the
-   phone's sampled ones (MD_GM + n, MD_GMD + n): its short list for that part first (GM_PICKS in js/26-samples.js),
-   then for bass and lead every instrument, as the phone's "All instruments". grp[] gets where each group starts. */
+static const char *const CPAD[6] = { "saw", "choir", "supersaw", "drawbar", "organ", "strings" };
+static int comp_nsynth(int p) { return p == 1 || p == 4 ? 12 : p == 3 ? 6 : p == 5 ? 1 : 5; }   /* (the guitar's one: the synth guitar) */
+/* Compose's sounds for a part (PARTS[]): its synth sounds (0..), then, with the sample pack, the sampled ones
+   (MD_GM + n, MD_GMD + n): its short list for that part first (GM_PICKS in js/26-samples.js), then, but for drums,
+   every instrument ("All instruments"). grp[] gets where each group starts. */
 #define CSND_MAX 160
 static int comp_sounds(int p, int *o, int grp[3])
 {
     static const int PB[] = { 32, 33, 34, 35, 36, 38, 39, 43, 87 },
                      PM[] = { 0, 4, 5, 7, 11, 12, 24, 25, 26, 27, 29, 30, 40, 56, 60, 61, 65, 66, 71, 73, 75, 79, 22, 80, 81, 84, 46, 108, 114 },
-                     PD[] = { 0, 8, 16, 24, 25, 26, 32, 40, 48 };
-    const int *pk = p == 0 ? PB : p == 1 ? PM : PD;
-    int npk = p == 0 ? (int)(sizeof PB / sizeof *PB) : p == 1 ? (int)(sizeof PM / sizeof *PM) : (int)(sizeof PD / sizeof *PD);
-    int n = 0, i, j, cnt = p == 1 ? 12 : 5;
+                     PD[] = { 0, 8, 16, 24, 25, 26, 32, 40, 48 },
+                     PP[] = { 48, 49, 44, 50, 52, 53, 54, 89, 88, 91, 95, 19, 16, 61, 0, 4 },
+                     PA[] = { 0, 4, 5, 6, 8, 9, 10, 11, 12, 13, 46, 45, 24, 25, 108, 114, 80, 81 },
+                     PG[] = { 29, 30, 27, 28, 26, 25, 24, 84 };
+    static const int *const PK[NPART] = { PB, PM, PD, PP, PA, PG };
+    static const int NPK[NPART] = { (int)(sizeof PB / sizeof *PB), (int)(sizeof PM / sizeof *PM), (int)(sizeof PD / sizeof *PD),
+                                    (int)(sizeof PP / sizeof *PP), (int)(sizeof PA / sizeof *PA), (int)(sizeof PG / sizeof *PG) };
+    const int *pk;
+    int n = 0, i, j, npk;
+    p = (p % NPART + NPART) % NPART;
+    pk = PK[p]; npk = NPK[p];
     grp[0] = 0; grp[1] = grp[2] = -1;
-    for (i = 0; i < cnt; i++) o[n++] = i;
+    for (i = 0; i < comp_nsynth(p); i++) o[n++] = i;
     if (!app.gm) return n;
     grp[1] = n;
     for (i = 0; i < npk; i++) o[n++] = (p == 2 ? MD_GMD : MD_GM) + pk[i];
@@ -1963,55 +1982,90 @@ static int comp_sounds(int p, int *o, int grp[3])
     }
     return n;
 }
-static const char *comp_snd_key(int p)    /* as a catch names it: 'pick', 'gm:33', 'gmd:25' */
+static const char *comp_synth_name(int p, int c)
+{
+    c = (c % comp_nsynth(p) + comp_nsynth(p)) % comp_nsynth(p);
+    switch (p) {
+    case 0: return CBASS[c];
+    case 2: return CKIT[c];
+    case 3: return CPAD[c];
+    case 5: return "synth guitar";
+    default: return CINST[c];
+    }
+}
+static const char *comp_snd_key(int p)    /* as a catch names it: 'pick', 'gm:33', 'gmd:25' ("" for the synth guitar) */
 {
     int c = CP.snd[p];
     if (c >= MD_GM) return md_gm_key(c);
-    return p == 0 ? CBASS[c] : p == 1 ? CINST[c] : CKIT[c];
+    return p == 5 ? "" : comp_synth_name(p, c);
 }
 static const char *comp_snd_name(int p)   /* for the screen: 'pick', 'Finger Bass', '808/909 kit' */
 {
     int c = CP.snd[p];
-    return c >= MD_GM ? md_gm_name(c) : comp_snd_key(p);
+    return c >= MD_GM ? md_gm_name(c) : comp_synth_name(p, c);
 }
-static const char *const DKIND[4] = { "kick", "snare", "hat", "hat" };   /* the drum buttons: B kick, Y snare, X hat, A open hat */
+/* a sound as a catch names it, back to Compose's number for it (-1: none it knows, or sampled without the pack) */
+static int comp_snd_of(int p, const char *key)
+{
+    int c = md_gm_code(key), k;
+    if (c >= MD_GM) return app.gm && ((p == 2) == (c >= MD_GMD)) ? c : -1;
+    if (p == 5) return key && *key ? -1 : 0;
+    for (k = 0; key && k < comp_nsynth(p); k++) if (!strcmp(key, comp_synth_name(p, k))) return k;
+    return -1;
+}
 /* ready-made chords, as degrees of the song's scale (i VI III VII in a minor key, and so on) */
 static const int PRESET[5][4] = { { 0, 5, 2, 6 }, { 0, 3, 6, 2 }, { 0, 4, 5, 3 }, { 0, 6, 5, 6 }, { 0, 0, 3, 3 } };
 #define NPRESET 5
+#define OWN_CHORDS 99            /* CP.chords: your own, bar by bar */
 
 
 static int comp_mode(void) { int k; for (k = 0; k < 6; k++) if (!strcmp(g_inf.scale, MODEK[k])) return k; return 0; }
+static int chord_parse(const char *l, int *root, int *minor)   /* "C#m" -> 1, minor; 0 if it isn't a chord */
+{
+    int k;
+    size_t L = 0;
+    for (k = 0; k < 12; k++) { L = strlen(SHARP[k]); if (!strncmp(l, SHARP[k], L) && (L == 2 || l[1] != '#')) break; }
+    if (k == 12) return 0;
+    *root = k; *minor = l[L] == 'm' && l[L + 1] != 'a';
+    return 1;
+}
 /* the chord in bar b: its root (0-11, the song's key counted in) and whether it's minor; label as the phone writes it */
 static int comp_chord(int b, int *root, int *minor, char *lab, size_t n)
 {
     const int *sc = MODES7[comp_mode()];
-    if (CP.chords >= 100) {
+    if (CP.chords == OWN_CHORDS) {
+        int v = CP.own[b % 16];
+        *root = v / 2 % 12; *minor = v & 1;
+    } else if (CP.chords >= 100) {
         char l[16];
-        int k;
-        if (!md_song_pad_chord(app.song, CP.chords - 100, b, l, sizeof l)) return 0;
-        for (k = 0; k < 12; k++) { size_t L = strlen(SHARP[k]); if (!strncmp(l, SHARP[k], L) && (L == 2 || l[1] != '#')) break; }
-        if (k == 12) return 0;
-        *root = k; *minor = l[strlen(SHARP[k])] == 'm';
+        if (!md_song_pad_chord(app.song, CP.chords - 100, b, l, sizeof l) || !chord_parse(l, root, minor)) return 0;
     } else {
-        int d = PRESET[CP.chords][b % 4];
+        int d = PRESET[CP.chords % NPRESET][b % 4];
         *root = (g_inf.key + sc[d]) % 12;
         *minor = ((sc[(d + 2) % 7] - sc[d] + 12) % 12) == 3;
     }
     snprintf(lab, n, "%s%s", SHARP[*root % 12], *minor ? "m" : "");
     return 1;
 }
+static void comp_chord_or_key(int b, int *root, int *minor)   /* the bar's chord, or the key's when there's none */
+{
+    char lab[16];
+    if (!comp_chord(b, root, minor, lab, sizeof lab)) { *root = g_inf.key % 12; *minor = comp_mode() < 4; }
+}
+/* where a part's notes sit: the C its buttons count from, and the notes the screen shows around it */
+static const int CBASE[NPART] = { 36, 60, 0, 48, 60, 36 };
 /* the four notes the face buttons play now (B, Y, X, A: lowest first) */
 static void comp_tones(int out[4])
 {
-    int part = S.comp.part, base = part == 0 ? 36 : 60, i;
-    if (CP.mode && part < 2) {   /* four notes of the scale in a row, from the window's degree */
+    int part = S.comp.part, base = CBASE[part], i;
+    if (CP.mode && part != 2) {   /* four notes of the scale in a row, from the window's degree */
         const int *sc = MODES7[comp_mode()];
         for (i = 0; i < 4; i++) { int d = CP.win[part] + i, o = d >= 0 ? d / 7 : -((-d + 6) / 7); out[i] = base + g_inf.key % 12 + sc[d - o * 7] + 12 * o; }
     } else {   /* the bar's chord: root, third, fifth, octave */
         int root = 0, minor = 0, r;
-        char lab[16];
-        if (!comp_chord(S.comp.cur / 16, &root, &minor, lab, sizeof lab)) { root = g_inf.key % 12; minor = comp_mode() < 4; }
+        comp_chord_or_key(S.comp.cur / 16, &root, &minor);
         r = base + root;
+        if (part == 5 && r < 40) r += 12;   /* a guitar's power chords start from its low E */
         out[0] = r; out[1] = r + (minor ? 3 : 4); out[2] = r + 7; out[3] = r + 12;
         for (i = 0; i < 4; i++) out[i] += 12 * S.comp.oct;
     }
@@ -2025,23 +2079,37 @@ static void comp_name(char *out, size_t n)   /* "Composed 3": one more than thos
 }
 static void comp_event(const CNote *e, int rel, char *o, size_t n)   /* one note as the phone writes it in a catch */
 {
-    if (e->part == 2) snprintf(o, n, "{\"lane\":\"drums\",\"kind\":\"%s\",\"m\":0,\"d\":1,\"v\":%s,\"kit\":\"%s\",%s\"rel\":%d}", DKIND[e->m],
-                               e->m == 0 ? "0.9" : e->m == 1 ? "0.85" : e->m == 2 ? "0.7" : "0.8", comp_snd_key(2), e->m == 3 ? "\"open\":true," : "", rel);
-    else if (e->part == 0) snprintf(o, n, "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":%d,\"d\":%d,\"v\":1,\"style\":\"%s\",\"rel\":%d}", e->m, e->len, comp_snd_key(0), rel);
-    else snprintf(o, n, "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":%d,\"d\":%d,\"v\":1,\"inst\":\"%s\",\"under\":false,\"lvl\":1,\"rel\":%d}", e->m, e->len, comp_snd_key(1), rel);
+    static const char *const DK[6] = { "kick", "snare", "hat", "hat", "tom", "crash" }, *const DV[6] = { "0.9", "0.85", "0.7", "0.8", "0.85", "0.9" };
+    int k = e->m >= 0 && e->m < 6 ? e->m : 0;
+    switch (e->part) {
+    case 2:
+        snprintf(o, n, "{\"lane\":\"drums\",\"kind\":\"%s\",\"m\":%d,\"d\":1,\"v\":%s,\"kit\":\"%s\",%s\"rel\":%d}", DK[k], k == MD_DRUM_TOM ? e->x : 0, DV[k],
+                 comp_snd_key(2), k == MD_DRUM_OPEN ? "\"open\":true," : k == MD_DRUM_HAT ? "\"open\":false," : "", rel);
+        break;
+    case 0: snprintf(o, n, "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":%d,\"d\":%d,\"v\":1,\"style\":\"%s\",\"rel\":%d}", e->m, e->len, comp_snd_key(0), rel); break;
+    case 3: snprintf(o, n, "{\"lane\":\"pad\",\"kind\":\"pad\",\"m\":%d,\"d\":%d,\"v\":0.8,\"inst\":\"%s\",\"rel\":%d}", e->m, e->len, comp_snd_key(3), rel); break;
+    case 4: snprintf(o, n, "{\"lane\":\"arp\",\"kind\":\"arp\",\"m\":%d,\"d\":%d,\"v\":0.9,\"inst\":\"%s\",\"rel\":%d}", e->m, e->len, comp_snd_key(4), rel); break;
+    case 5: {
+        char tone[32] = "";
+        if (CP.snd[5] >= MD_GM) snprintf(tone, sizeof tone, "\"tone\":\"%s\",", comp_snd_key(5));
+        snprintf(o, n, "{\"lane\":\"guitar\",\"kind\":\"pc\",\"m\":%d,\"d\":%d,\"v\":1,\"mute\":false,%s\"rel\":%d}", e->m, e->len, tone, rel);
+        break;
+    }
+    default: snprintf(o, n, "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":%d,\"d\":%d,\"v\":1,\"inst\":\"%s\",\"under\":false,\"lvl\":1,\"rel\":%d}", e->m, e->len, comp_snd_key(1), rel); break;
+    }
 }
 /* the composition as a catch object (the phone's sketch pad writes its recordings the same way) */
 static char *comp_json(const char *name, size_t *len)
 {
-    static const char *const LN3[3] = { "bass", "lead", "drums" };
-    size_t cap = 4096 + (size_t)CP.n * 160, o = 0;
-    char *b = (char *)malloc(cap), lab[16], ev[200], bpm[32];
-    int p, i, b2, first, any[3] = { 0, 0, 0 };
-    CNote srt[CMAX];
-    if (!b) return NULL;
+    static const char *const LN[NPART] = { "bass", "lead", "drums", "pad", "arp", "guitar" };
+    size_t cap = 4096 + (size_t)CP.n * 200, o = 0;
+    char *b = (char *)malloc(cap), lab[16], ev[240], bpm[32];
+    int p, i, b2, first, any[NPART] = { 0 }, total = CP.bars * 16;
+    CNote *srt = (CNote *)malloc(sizeof(CNote) * (size_t)(CP.n ? CP.n : 1));
+    if (!b || !srt) { free(b); free(srt); return NULL; }
     memcpy(srt, CP.ev, sizeof(CNote) * (size_t)CP.n);
     qsort(srt, (size_t)CP.n, sizeof(CNote), cmp_cnote);
-    for (i = 0; i < CP.n; i++) if (srt[i].s < CP.bars * 16) any[srt[i].part] = 1;
+    for (i = 0; i < CP.n; i++) if (srt[i].s < total) any[srt[i].part % NPART] = 1;
     snprintf(bpm, sizeof bpm, "%g", g_inf.bpm);
     o += (size_t)snprintf(b + o, cap - o, "{\"id\":\"\",\"name\":\"%s\",\"bars\":%d,\"key\":%d,\"scale\":\"%s\",\"bpm\":%s,\"chords\":[", name, CP.bars, g_inf.key, g_inf.scale, bpm);
     for (b2 = 0; b2 < CP.bars; b2++) {
@@ -2050,21 +2118,22 @@ static char *comp_json(const char *name, size_t *len)
         o += (size_t)snprintf(b + o, cap - o, "%s\"%s\"", b2 ? "," : "", lab);
     }
     o += (size_t)snprintf(b + o, cap - o, "],\"layers\":{");
-    for (p = 0, first = 1; p < 3; p++) {
+    for (p = 0, first = 1; p < NPART; p++) {
         int f2 = 1;
         if (!any[p]) continue;
-        o += (size_t)snprintf(b + o, cap - o, "%s\"%s\":[", first ? "" : ",", LN3[p]); first = 0;
-        for (i = 0; i < CP.n; i++) if (srt[i].part == p && srt[i].s < CP.bars * 16) {
+        o += (size_t)snprintf(b + o, cap - o, "%s\"%s\":[", first ? "" : ",", LN[p]); first = 0;
+        for (i = 0; i < CP.n; i++) if (srt[i].part == p && srt[i].s < total) {
             CNote e = srt[i];
-            if (e.part < 2 && e.s + e.len > CP.bars * 16) e.len = CP.bars * 16 - e.s;
+            if (e.part != 2 && e.s + e.len > total) e.len = total - e.s;
             comp_event(&e, e.s, ev, sizeof ev);
             o += (size_t)snprintf(b + o, cap - o, "%s%s", f2 ? "" : ",", ev); f2 = 0;
         }
         o += (size_t)snprintf(b + o, cap - o, "]");
     }
     o += (size_t)snprintf(b + o, cap - o, "},\"keep\":{");
-    for (p = 0, first = 1; p < 3; p++) if (any[p]) { o += (size_t)snprintf(b + o, cap - o, "%s\"%s\":true", first ? "" : ",", LN3[p]); first = 0; }
+    for (p = 0, first = 1; p < NPART; p++) if (any[p]) { o += (size_t)snprintf(b + o, cap - o, "%s\"%s\":true", first ? "" : ",", LN[p]); first = 0; }
     o += (size_t)snprintf(b + o, cap - o, "},\"stars\":0,\"saved\":true,\"made\":0}");
+    free(srt);
     *len = o;
     return b;
 }
@@ -2078,19 +2147,33 @@ static void comp_update(void)   /* what plays changes to what's written (from wh
     app_lock(); md_song_scratch(app.song, j, n); app_unlock();
     free(j);
 }
-static void comp_keep(void)   /* for undo */
+static void comp_keep(void)   /* for undo: the notes, the length and the chords */
 {
-    if (!CP.undo && !(CP.undo = calloc(24, sizeof *CP.undo))) return;
-    if (CP.nu == 24) { memmove(&CP.undo[0], &CP.undo[1], sizeof *CP.undo * 23); CP.nu--; }
-    CP.undo[CP.nu].n = CP.n; memcpy(CP.undo[CP.nu].ev, CP.ev, sizeof(CNote) * (size_t)CP.n); CP.nu++;
+    CNote *c = (CNote *)malloc(sizeof(CNote) * (size_t)(CP.n ? CP.n : 1));
     CP.saved = 0;
+    if (!c) return;
+    memcpy(c, CP.ev, sizeof(CNote) * (size_t)CP.n);
+    if (CP.nu == 24) { free(CP.undo[0].ev); memmove(&CP.undo[0], &CP.undo[1], sizeof CP.undo[0] * 23); CP.nu--; }
+    CP.undo[CP.nu].ev = c; CP.undo[CP.nu].n = CP.n; CP.undo[CP.nu].bars = CP.bars; CP.undo[CP.nu].chords = CP.chords;
+    memcpy(CP.undo[CP.nu].own, CP.own, sizeof CP.own);
+    CP.nu++;
+}
+static void comp_undo(double t)
+{
+    if (!CP.nu) { scr_toast("Nothing to undo", t); return; }
+    CP.nu--;
+    CP.n = CP.undo[CP.nu].n; memcpy(CP.ev, CP.undo[CP.nu].ev, sizeof(CNote) * (size_t)CP.n);
+    CP.bars = CP.undo[CP.nu].bars; CP.chords = CP.undo[CP.nu].chords; memcpy(CP.own, CP.undo[CP.nu].own, sizeof CP.own);
+    free(CP.undo[CP.nu].ev); CP.undo[CP.nu].ev = NULL;
+    if (S.comp.cur >= CP.bars * 16) S.comp.cur = 0;
+    comp_update();
 }
 static void comp_preview(const CNote *e)
 {
     char ev[200];
     CNote x = *e;
     if (!app.player) return;
-    if (x.part < 2 && x.len > 4) x.len = 4;   /* a short preview is enough */
+    if (x.part != 2 && x.len > 4) x.len = 4;   /* a short preview is enough */
     comp_event(&x, 0, ev, sizeof ev);
     app_lock(); md_player_play_now(app.player, ev, strlen(ev)); app_unlock();
 }
@@ -2150,7 +2233,7 @@ static void draw_compose(UiCanvas *c, double t);
    over pad N" puts a new catch on the pad. The original stays on the shelf ("Put original back" on Pad sound). ---- */
 #define EMAX 4096                /* notes the editor holds */
 static struct {
-    int on, pad, src, lane, n, nu, ls, ll, shift, changed, dset, has0, pad_lane;
+    int on, pad, src, lane, n, nu, ls, ll, shift, changed, dset, has0, pad_lane, cpy;
     const MdSong *song;
     MdNote *ev;
     MdCatchShape sh;
@@ -2343,6 +2426,237 @@ static void ed_leave(void)
     scr_goto = S_PADS;
 }
 
+/* ---- Copy and paste (Build 5.7): bars of one part, or of every part, from the cursor's bar, pasted at the cursor's bar
+   over what was there. Compose and Edit notes share what was copied, so bars go from a pad into a composition and back. ---- */
+static const int CPYB[4] = { 1, 2, 4, 8 };
+static void copy_text(char *o, size_t n, int cpy, int edit)   /* "2 bars of this part" */
+{
+    int loop = edit && cpy % 5 == 4, all = cpy >= (edit ? 5 : 4), nb = loop ? 0 : CPYB[cpy % (edit ? 5 : 4)];
+    if (loop) snprintf(o, n, "the loop, %s " UI_LEFT UI_RIGHT, all ? "every layer" : "this layer");
+    else snprintf(o, n, "%d bar%s, %s " UI_LEFT UI_RIGHT, nb, nb == 1 ? "" : "s", all ? (edit ? "every layer" : "every part") : edit ? "this layer" : "this part");
+}
+static int part_of_lay(int lay)   /* a layer's part in Compose (rising and acoustic play as the lead) */
+{
+    int p;
+    for (p = 0; p < NPART; p++) if (PLAY[p] == lay) return p;
+    return 1;
+}
+static void clip_set(ClipNote *ev, int n, int len, int off, int one, const char *what)
+{
+    free(CLIP.ev);
+    CLIP.ev = ev; CLIP.n = n; CLIP.len = len; CLIP.off = off; CLIP.one = one;
+    snprintf(CLIP.what, sizeof CLIP.what, "%s", what);
+}
+static int clip_drums(void) { return CLIP.n && CLIP.ev[0].lay == MD_LAY_DRUMS; }
+/* one part's notes going to another layer move by whole octaves to sit nearest where that layer plays */
+static int clip_octaves(int to_lay, int centre)
+{
+    long sum = 0;
+    int k;
+    if (!CLIP.one || !CLIP.n || clip_drums() || CLIP.ev[0].lay == to_lay) return 0;
+    for (k = 0; k < CLIP.n; k++) sum += CLIP.ev[k].m;
+    return (int)floor((centre - (double)sum / CLIP.n) / 12.0 + 0.5) * 12;
+}
+static void paste_toast(int at, int grew, int sh, int lost, int skipped, double t)
+{
+    char m[160];
+    size_t k = (size_t)snprintf(m, sizeof m, "Pasted %s at bar %d", CLIP.what, at / 16 + 1);
+    if (at % 16) k += (size_t)snprintf(m + k, sizeof m - k, " step %d", at % 16 + 1);
+    if (grew) k += (size_t)snprintf(m + k, sizeof m - k, "; it's %d bars now", grew);
+    if (sh) k += (size_t)snprintf(m + k, sizeof m - k, ", %d octave%s %s", abs(sh) / 12, abs(sh) == 12 ? "" : "s", sh > 0 ? "up" : "down");
+    if (lost) k += (size_t)snprintf(m + k, sizeof m - k, " (%d past the end left out)", lost);
+    if (skipped) k += (size_t)snprintf(m + k, sizeof m - k, " (%d in layers the pad doesn't play left out)", skipped);
+    scr_toast(m, t);
+}
+static void comp_copy(double t)
+{
+    int nb = CPYB[CP.cpy % 4], all = CP.cpy >= 4, b0 = S.comp.cur / 16 * 16, total = CP.bars * 16, k, n = 0, len;
+    ClipNote *c;
+    char what[48], m[96];
+    if (b0 + nb * 16 > total) nb = (total - b0) / 16;
+    len = nb * 16;
+    if (!(c = (ClipNote *)malloc(sizeof *c * (size_t)(CP.n ? CP.n : 1)))) return;
+    for (k = 0; k < CP.n; k++) {
+        const CNote *e = &CP.ev[k];
+        if (e->s < b0 || e->s >= b0 + len || (!all && e->part != S.comp.part)) continue;
+        c[n].lay = PLAY[e->part]; c[n].rel = e->s - b0;
+        if (e->part == 2) { c[n].drum = e->m; c[n].m = e->x; c[n].d = 1; }
+        else { c[n].drum = -1; c[n].m = e->m; c[n].d = e->len; }
+        n++;
+    }
+    if (!n) { free(c); scr_toast(all ? "Nothing in those bars to copy" : "This part has nothing in those bars to copy", t); return; }
+    snprintf(what, sizeof what, "%d bar%s of %s", nb, nb == 1 ? "" : "s", all ? "every part" : PARTS[S.comp.part]);
+    clip_set(c, n, len, 0, !all, what);
+    snprintf(m, sizeof m, "Copied %s (%d note%s)", what, n, n == 1 ? "" : "s");
+    scr_toast(m, t);
+}
+static void comp_paste(double t)
+{
+    static const int bb[5] = { 1, 2, 4, 8, 16 };
+    int b0 = S.comp.cur / 16 * 16 + CLIP.off, end, k, j, part = S.comp.part, mask = 0, sh = 0, lost = 0, grew = 0;
+    if (!CLIP.n) { scr_toast("Nothing copied yet: Copy some bars first", t); return; }
+    if (CLIP.one) {
+        if (clip_drums() != (part == 2)) { scr_toast(part == 2 ? "What's copied is notes: paste it into a part that plays notes" : "What's copied is drums: paste it into Drums", t); return; }
+        mask = 1 << part;
+        sh = clip_octaves(PLAY[part], CBASE[part] + 6);
+    } else for (k = 0; k < CLIP.n; k++) mask |= 1 << part_of_lay(CLIP.ev[k].lay);
+    end = b0 + CLIP.len;
+    if (end > CP.bars * 16) {   /* the piece grows to take it, up to 16 bars */
+        for (k = 0; k < 4 && bb[k] * 16 < end; k++) {}
+        if (bb[k] > CP.bars) grew = bb[k];
+    }
+    comp_keep();
+    if (grew) CP.bars = grew;
+    if (end > CP.bars * 16) end = CP.bars * 16;
+    for (k = j = 0; k < CP.n; k++) { const CNote *e = &CP.ev[k]; if (!(mask >> e->part & 1) || e->s < b0 || e->s >= end) CP.ev[j++] = *e; }
+    CP.n = j;
+    for (k = 0; k < CLIP.n; k++) {
+        const ClipNote *x = &CLIP.ev[k];
+        CNote e;
+        memset(&e, 0, sizeof e);
+        e.part = CLIP.one ? part : part_of_lay(x->lay); e.s = b0 + x->rel;
+        if (e.s >= end || CP.n >= CMAX) { lost++; continue; }
+        if (e.part == 2) { e.m = x->drum < 0 || x->drum == MD_DRUM_OTHER ? MD_DRUM_CRASH : x->drum; e.x = e.m == MD_DRUM_TOM ? x->m : 0; e.len = 1; }
+        else { e.m = x->m + sh; e.len = x->d < 1 ? 1 : x->d; }
+        CP.ev[CP.n++] = e;
+    }
+    comp_update();
+    paste_toast(b0, grew, sh, lost, 0, t);
+}
+static void ed_copy(double t)
+{
+    int total = ED.sh.bars * 16, loop = ED.cpy % 5 == 4, all = ED.cpy >= 5, nb = loop ? 0 : CPYB[ED.cpy % 5], p0, len, k, n = 0;
+    ClipNote *c;
+    char what[48], m[96];
+    if (loop) { p0 = ED.ls; len = ED.ll; }
+    else { p0 = S.comp.cur / 16 * 16; if (p0 + nb * 16 > total) nb = (total - p0) / 16; len = nb * 16; }
+    if (!(c = (ClipNote *)malloc(sizeof *c * (size_t)(ED.n ? ED.n : 1)))) return;
+    for (k = 0; k < ED.n; k++) {
+        const MdNote *e = &ED.ev[k];
+        if (e->rel < p0 || e->rel >= p0 + len || (all ? !ed_lane_ok(e->lane) : e->lane != ED.lane)) continue;
+        c[n].lay = e->lane; c[n].rel = e->rel - p0; c[n].d = e->d;
+        if (e->lane == MD_LAY_DRUMS) { c[n].drum = e->drum; c[n].m = e->drum == MD_DRUM_TOM ? e->m : 0; }
+        else { c[n].drum = -1; c[n].m = e->m + ED.shift; }
+        n++;
+    }
+    if (!n) { free(c); scr_toast(all ? "Nothing there to copy" : "This layer has nothing there to copy", t); return; }
+    if (loop) snprintf(what, sizeof what, "the loop of %s", all ? "every layer" : part_name(ED.lane));
+    else snprintf(what, sizeof what, "%d bar%s of %s", nb, nb == 1 ? "" : "s", all ? "every layer" : part_name(ED.lane));
+    clip_set(c, n, len, loop ? p0 % 16 : 0, !all, what);
+    snprintf(m, sizeof m, "Copied %s (%d note%s)", what, n, n == 1 ? "" : "s");
+    scr_toast(m, t);
+}
+static void ed_paste(double t)
+{
+    int total = ED.sh.bars * 16, p0 = S.comp.cur / 16 * 16 + CLIP.off, end, k, j, mask = 0, sh = 0, lost = 0, skipped = 0, lane = ED.lane, room;
+    if (!CLIP.n) { scr_toast("Nothing copied yet: Copy some bars first", t); return; }
+    if (CLIP.one) {
+        if (clip_drums() != (lane == MD_LAY_DRUMS)) { scr_toast(lane == MD_LAY_DRUMS ? "What's copied is notes: choose a layer that plays notes" : "What's copied is drums: choose the drums layer", t); return; }
+        mask = 1 << lane;
+        sh = clip_octaves(lane, ed_base() + 6);
+    } else for (k = 0; k < CLIP.n; k++) { if (ed_lane_ok(CLIP.ev[k].lay)) mask |= 1 << CLIP.ev[k].lay; else skipped++; }
+    if (!mask) { scr_toast("This pad doesn't play the layers that were copied", t); return; }
+    end = p0 + CLIP.len;
+    if (end > total) end = total;
+    for (k = 0, room = EMAX; k < ED.n; k++) if (!(mask >> ED.ev[k].lane & 1) || ED.ev[k].rel < p0 || ED.ev[k].rel >= end) room--;
+    ed_keep();
+    for (k = j = 0; k < ED.n; k++) { const MdNote *e = &ED.ev[k]; if (!(mask >> e->lane & 1) || e->rel < p0 || e->rel >= end) ED.ev[j++] = *e; }
+    ED.n = j;
+    for (k = 0; k < CLIP.n; k++) {
+        const ClipNote *x = &CLIP.ev[k];
+        MdNote e;
+        int l = CLIP.one ? lane : x->lay;
+        if (!(mask >> l & 1)) continue;
+        memset(&e, 0, sizeof e);
+        e.lane = l; e.rel = p0 + x->rel; e.d = x->d < 1 ? 1 : x->d; e.src = -1;
+        if (e.rel >= end || room <= 0) { lost++; continue; }
+        if (l == MD_LAY_DRUMS) { e.drum = x->drum < 0 ? MD_DRUM_KICK : x->drum; e.m = e.drum == MD_DRUM_TOM ? x->m : 0; e.d = 1; }
+        else { e.drum = -1; e.m = x->m + sh - ED.shift; }
+        ED.ev[ED.n++] = e; room--;
+    }
+    ed_update();
+    paste_toast(p0, 0, sh, lost, skipped, t);
+}
+
+/* ---- Start from a catch (Build 5.7): a catch's notes come into Compose to build on (in the song's key), with its chords
+   as your own and its sounds. Its layers go to the parts that play them; rising and acoustic to the lead. ---- */
+static void key_of(const char *j, const char *key, char *out, size_t n)   /* "key":"value" from a note's JSON */
+{
+    char pat[24];
+    const char *p, *q;
+    *out = 0;
+    snprintf(pat, sizeof pat, "\"%s\":\"", key);
+    if (!(p = strstr(j, pat))) return;
+    p += strlen(pat);
+    if ((q = strchr(p, '"'))) snprintf(out, n, "%.*s", (int)(q - p), p);
+}
+static void comp_from(int ci, double t)
+{
+    static const int bb[5] = { 1, 2, 4, 8, 16 };
+    static const char *const SK[NPART] = { "style", "inst", "kit", "inst", "inst", "tone" };
+    MdNote *nv = (MdNote *)malloc(sizeof(MdNote) * EMAX);
+    MdCatchShape sh;
+    MdCatchInfo inf;
+    char m[160], name[48];
+    int n, k, shift, bars, total, got[NPART] = { 0 }, lost = 0, keep;
+    if (!nv) return;
+    n = md_song_catch_notes(app.song, ci, nv, EMAX, &sh);
+    if (n < 0 || !md_song_catch(app.song, ci, &inf)) { free(nv); scr_toast("Couldn't open its notes (out of memory?)", t); return; }
+    plain(inf.name ? inf.name : "", name, sizeof name);
+    if (n > EMAX) { lost = n - EMAX; n = EMAX; }
+    shift = ((g_inf.key - sh.key) % 12 + 12) % 12;
+    if (shift > 6) shift -= 12;
+    for (k = 0; k < 4 && bb[k] < sh.bars; k++) {}
+    bars = bb[k]; total = bars * 16;
+    keep = sh.keep ? sh.keep : 0xFF;
+    comp_keep();
+    CP.n = 0;
+    for (k = 0; k < n; k++) {
+        const MdNote *x = &nv[k];
+        CNote e;
+        int p;
+        if (x->lane < 0 || x->lane > 7 || !(keep >> x->lane & 1)) continue;
+        if (x->rel < 0 || x->rel >= total || CP.n >= CMAX) { lost++; continue; }
+        p = part_of_lay(x->lane);
+        memset(&e, 0, sizeof e);
+        e.part = p; e.s = x->rel;
+        if (p == 2) { e.m = ed_row(x->drum < 0 ? MD_DRUM_KICK : x->drum); e.x = x->drum == MD_DRUM_TOM ? x->m : 0; e.len = 1; }
+        else { e.m = x->m + shift; e.len = x->d < 1 ? 1 : x->d; }
+        CP.ev[CP.n++] = e;
+        if (!got[p]) {   /* the part's sound: the one its first note plays */
+            char j[600], v[48];
+            int c;
+            got[p] = 1;
+            if (!md_song_note_json(app.song, ci, x, 0, j, sizeof j)) { key_of(j, SK[p], v, sizeof v); if ((c = comp_snd_of(p, v)) >= 0) CP.snd[p] = c; }
+        }
+    }
+    free(nv);
+    CP.bars = bars;
+    if (sh.nchords) {
+        CP.chords = OWN_CHORDS; CP.has_own = 1;
+        for (k = 0; k < 16; k++) {
+            int r, mi;
+            if (chord_parse(sh.chords[k % sh.nchords], &r, &mi)) CP.own[k] = ((r + shift) % 12 + 12) % 12 * 2 + mi;
+            else CP.own[k] = g_inf.key % 12 * 2 + (comp_mode() < 4);
+        }
+    }
+    S.comp.cur = 0; S.comp.oct = 0; CP.saved = 0;
+    comp_update();
+    k = (int)snprintf(m, sizeof m, "Started from \"%.28s\", %d bar%s", name, bars, bars == 1 ? "" : "s");
+    if (lost) snprintf(m + k, sizeof m - (size_t)k, " (%d past 16 bars left out)", lost);
+    scr_toast(m, t);
+    app_log("compose: started from catch %d, %s (%d notes, %d bars, moved %d)", ci, name, CP.n, bars, shift);
+}
+/* the chords "This bar's chord" offers: the scale's own first, then the rest of the 24 (root * 2 + minor) */
+static int chord_list(int *o)
+{
+    const int *sc = MODES7[comp_mode()];
+    int n = 0, d, k, j;
+    for (d = 0; d < 7; d++) o[n++] = (g_inf.key + sc[d]) % 12 * 2 + (((sc[(d + 2) % 7] - sc[d] + 12) % 12) == 3);
+    for (k = 0; k < 24; k++) { for (j = 0; j < 7 && o[j] != k; j++) {} if (j == 7) o[n++] = k; }
+    return n;
+}
+
 static void draw_edit(UiCanvas *c, double t)
 {
     static const char *LEN[5] = { "1/16", "1/8", "1/4", "1/2", "1 bar" };
@@ -2431,7 +2745,7 @@ static void draw_edit(UiCanvas *c, double t)
 }
 
 /* Edit notes' options (R1) */
-enum { EO_LANE, EO_NOTES, EO_LSTART, EO_LEND, EO_CLRSTEP, EO_SAVE, EO_LEAVE, EO_COUNT };
+enum { EO_LANE, EO_NOTES, EO_GOTO, EO_LSTART, EO_LEND, EO_CLRSTEP, EO_COPY, EO_PASTE, EO_SAVE, EO_LEAVE, EO_COUNT };
 static void ed_end_text(char *o, size_t n)
 {
     int end = ED.ls + ED.ll;
@@ -2441,7 +2755,7 @@ static void ed_end_text(char *o, size_t n)
 }
 static void draw_ed_pop(UiCanvas *c)
 {
-    static const char *const L[EO_COUNT] = { "Layer", "Notes", "Loop starts", "Loop ends", "Clear this step", "", "" };
+    static const char *const L[EO_COUNT] = { "Layer", "Notes", "Go to bar", "Loop starts", "Loop ends", "Clear this step", "Copy from this bar", "Paste at this bar", "", "" };
     Row r[EO_COUNT];
     char v[EO_COUNT][64], save[48], title[40];
     int k, bh = body_h(), w = 300, h;
@@ -2451,7 +2765,10 @@ static void draw_ed_pop(UiCanvas *c)
     snprintf(v[EO_NOTES], 64, ED.lane == MD_LAY_DRUMS ? "drums" : CP.mode ? "scale " UI_LEFT UI_RIGHT : "chord " UI_LEFT UI_RIGHT);
     snprintf(v[EO_LSTART], 64, "bar %d step %d " UI_LEFT UI_RIGHT, ED.ls / 16 + 1, ED.ls % 16 + 1);
     ed_end_text(v[EO_LEND], 64);
-    for (k = 0; k <= EO_LEND; k++) r[k].v = v[k];
+    snprintf(v[EO_GOTO], 64, "bar %d of %d " UI_LEFT UI_RIGHT, S.comp.cur / 16 + 1, ED.sh.bars);
+    copy_text(v[EO_COPY], 64, ED.cpy, 1);
+    snprintf(v[EO_PASTE], 64, "%s", CLIP.n ? CLIP.what : "nothing copied yet");
+    for (k = 0; k < EO_COUNT; k++) if (v[k][0]) r[k].v = v[k];
     snprintf(save, sizeof save, "Write over pad %d", ED.pad + 1);
     r[EO_SAVE].l = S.sure == 40 ? "Sure? Press A again" : save;
     r[EO_LEAVE].l = !ED.changed ? "Back to Pads" : S.sure == 41 ? "Sure? Press A again" : "Leave without saving";
@@ -2464,6 +2781,10 @@ static void draw_ed_pop(UiCanvas *c)
         hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " a beat|" UI_EM "A" UI_EN " at the cursor|" UI_EM "B" UI_EN " close");
     else if (S.popsel == EO_SAVE)
         hints(c, bh, UI_EM "A" UI_EN " a new catch on the pad (the original kept)|" UI_EM "B" UI_EN " close");
+    else if (S.popsel == EO_COPY)
+        hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " how much|" UI_EM "A" UI_EN " copy|" UI_EM "B" UI_EN " close");
+    else if (S.popsel == EO_PASTE)
+        hints(c, bh, UI_EM "A" UI_EN " paste over what's there|" UI_EM "L2" UI_EN " undoes it|" UI_EM "B" UI_EN " close");
 }
 static void press_ed_pop(int b, double t)
 {
@@ -2481,6 +2802,9 @@ static void press_ed_pop(int b, double t)
         break;
     }
     case EO_NOTES: if (ED.lane != MD_LAY_DRUMS) CP.mode = !CP.mode; break;
+    case EO_GOTO: if (!d) d = 1; S.comp.cur = (S.comp.cur / 16 + d + ED.sh.bars) % ED.sh.bars * 16; break;
+    case EO_COPY: if (b == B_A) { S.pop = 0; ed_copy(t); } else ED.cpy = (ED.cpy + d + 10) % 10; break;
+    case EO_PASTE: if (b == B_A) { S.pop = 0; ed_paste(t); } break;
     case EO_LSTART: {
         int ns = d ? ED.ls + 4 * d : S.comp.cur, ne = end;
         if (ns < 0) ns = 0;
@@ -2561,27 +2885,35 @@ static void press_edit(int b, double t)
 static void draw_compose(UiCanvas *c, double t)
 {
     static const char *LEN[5] = { "1/16", "1/8", "1/4", "1/2", "1 bar" };
-    static const uint32_t DC[4] = { 0xFFEBDDB8, 0xFFF29A35, 0xFF6FC7B4, 0xFFC79BD0 };
+    static const uint32_t DC[6] = { 0xFFEBDDB8, 0xFFF29A35, 0xFF6FC7B4, 0xFFC79BD0, 0xFFE0B060, 0xFFF07060 };
     const int lens[5] = { 1, 2, 4, 8, 16 }, total = CP.bars * 16;
-    int bh = body_h(), part = S.comp.part, drums = part == 2, win = S.comp.cur / 32 * 32, X0 = 14, SW = 9, hy = 2, Y0, H, dh, dw, s, i, li = 0;
-    int tones[4], hot[4], pw, lo = part == 0 ? 24 : 48, hi = part == 0 ? 64 : 88, ph = -1;
-    char hdr[120], labs[4][16], tx[160];
-    const char *lab[4];
-    uint32_t pc = drums ? LAYC[0] : part ? LAYC[5] : LAYC[1];
+    int bh = body_h(), part = S.comp.part % NPART, drums = part == 2, win = S.comp.cur / 32 * 32, X0 = 14, SW = 9, hy = 2, Y0, H, dh, dw, s, i, li = 0;
+    int tones[4], hot[4], pw, lo = CBASE[part] - 12, hi = CBASE[part] + 28, ph = -1;
+    char hdr[120], labs[4][16], tx[200];
+    const char *lab[4], *go;
+    uint32_t pc = LAYC[PLAY[part]];
     if (!app.song) { no_song(c, bh); return; }
     if (ED.on && ed_valid(t)) { draw_edit(c, t); return; }
+    if (S.comp.cur >= total) S.comp.cur = 0, win = 0;
     for (i = 0; i < 5; i++) if (lens[i] == S.comp.len) li = i;
     if (comp_listening() && S.heard >= S.ps.listen_from) ph = (int)fmod(S.heard - S.ps.listen_from, total);
     pw = dtx(c, 5, hy, F_B13B, 15, pc, PARTS[part]) - 5;
-    snprintf(hdr, sizeof hdr, " " UI_MID " bar %d of %d " UI_MID " step %d " UI_MID " %s%s", S.comp.cur / 16 + 1, CP.bars, S.comp.cur % 16 + 1,
-             LEN[li], CP.saved ? " " UI_MID " saved" : "");
+    snprintf(hdr, sizeof hdr, " " UI_MID " bar %d of %d " UI_MID " step %d%s%s%s", S.comp.cur / 16 + 1, CP.bars, S.comp.cur % 16 + 1,
+             drums ? "" : " " UI_MID " ", drums ? "" : LEN[li], CP.saved ? " " UI_MID " saved" : "");
     dtx_fit(c, 5 + pw, hy + 2, 310 - pw, F_B10S, 12, C_DIM, hdr);
     comp_tones(tones);
     for (i = 0; i < 4; i++) {
-        static const char *const DRN[4] = { "Kick", "Snare", "Hat", "Open hat" };
-        if (drums) lab[i] = DRN[i];
-        else { snprintf(labs[i], sizeof labs[i], "%s%d", SHARP[(tones[i] % 12 + 12) % 12], tones[i] / 12 - 1); lab[i] = labs[i]; }
+        if (drums) lab[i] = EDRN[CP.dset][i];
+        else {
+            snprintf(labs[i], sizeof labs[i], "%s%d", SHARP[(tones[i] % 12 + 12) % 12], (tones[i] - (tones[i] % 12 + 12) % 12) / 12 - 1); lab[i] = labs[i];
+            if (tones[i] - 2 < lo) lo = tones[i] - 2;
+            if (tones[i] + 2 > hi) hi = tones[i] + 2;
+        }
         hot[i] = S.comp.flash == i;
+    }
+    for (i = 0; i < CP.n; i++) if (CP.ev[i].part == part && !drums && CP.ev[i].s >= win && CP.ev[i].s < win + 32) {
+        if (CP.ev[i].m - 1 < lo) lo = CP.ev[i].m - 1;
+        if (CP.ev[i].m + 1 > hi) hi = CP.ev[i].m + 1;
     }
     {
         UiCanvas tmp = *c;
@@ -2605,81 +2937,104 @@ static void draw_compose(UiCanvas *c, double t)
         dtx(c, X0 + i * 16 * SW + 2, 21, F_B10B, 12, C_GOLD, b);
     }
     if (drums) {
-        int rh = H / 4;
-        for (i = 0; i < 4; i++) { static const char d4[4] = { 'K', 'S', 'H', 'O' }; char d[2] = { d4[i], 0 }; dtx(c, 6, Y0 + (3 - i) * rh + (rh - 11) / 2, F_B9B, 11, C_DIM, d); }
+        int rh = H / 6;
+        static const char D6[6] = { 'K', 'S', 'H', 'O', 'T', 'C' };
+        for (i = 0; i < 6; i++) { char d[2] = { D6[i], 0 }; dtx(c, 5, Y0 + (5 - i) * rh + (rh - 11) / 2, F_B9B, 11, C_DIM, d); }
     }
-    for (i = 0; i < CP.n; i++) {
-        const CNote *e = &CP.ev[i];
-        int x;
-        if (e->s < win || e->s >= win + 32 || e->s >= total) continue;
-        x = X0 + (e->s - win) * SW + 1;
-        if (e->part == 2 && drums) { int rh = H / 4; ui_round(c, x, Y0 + (3 - e->m) * rh + 2, SW - 1, rh - 4, 2, DC[e->m]); }
-        else if (e->part < 2) {
-            int y = Y0 + H - 6 - (e->m - lo) * (H - 8) / (hi - lo), w = e->len * SW - 2;
-            if (y < Y0) y = Y0;
-            if (y > Y0 + H - 5) y = Y0 + H - 5;
-            if (x + w > X0 + 32 * SW) w = X0 + 32 * SW - x;
-            if (!drums) ui_round(c, x, y, w > 2 ? w : 2, 5, 1, e->part == part ? pc : ui_mix(e->part ? LAYC[5] : LAYC[1], C_BG, 35));
+    for (int pass = 0; pass < 2; pass++)   /* the other parts faintly first, then this one */
+        for (i = 0; i < CP.n; i++) {
+            const CNote *e = &CP.ev[i];
+            int x, mine = e->part == part;
+            if (mine != pass || e->s < win || e->s >= win + 32 || e->s >= total) continue;
+            x = X0 + (e->s - win) * SW + 1;
+            if (drums) { if (mine) { int rh = H / 6, r = ed_row(e->m); ui_round(c, x, Y0 + (5 - r) * rh + 1, SW - 1, rh - 2, 2, DC[r]); } }
+            else if (e->part != 2 && (mine || (e->m >= lo && e->m <= hi))) {
+                int y = Y0 + H - 6 - (e->m - lo) * (H - 8) / (hi - lo), w = e->len * SW - 2;
+                if (y < Y0) y = Y0;
+                if (y > Y0 + H - 5) y = Y0 + H - 5;
+                if (x + w > X0 + 32 * SW) w = X0 + 32 * SW - x;
+                ui_round(c, x, y, w > 2 ? w : 2, mine ? 5 : 3, 1, mine ? pc : ui_mix(LAYC[PLAY[e->part % NPART]], C_BG, 35));
+            }
         }
-    }
     ui_fill(c, X0 + (S.comp.cur - win) * SW, Y0 - 2, 2, H + 4, C_AMBER);
     if (ph >= win && ph < win + 32) ui_fill(c, X0 + (ph - win) * SW, Y0, 2, H, C_CREAM);
     diamond(c, 4, Y0 + H + 7, lab, hot, NULL);
-    if (drums) snprintf(tx, sizeof tx, "Each button is a drum (again to take it out). %s", comp_listening() ? "Start stops." : "Start plays it.");
-    else if (CP.mode) snprintf(tx, sizeof tx, "The buttons play notes of the scale (" UI_UP UI_DOWN " move along it). %s", comp_listening() ? "Start stops." : "Start plays it.");
+    go = comp_listening() ? "Start stops." : "Start plays it.";
+    if (drums) snprintf(tx, sizeof tx, "Each button is a drum (again to take it out). %s %s", CP.dset ? UI_UP UI_DOWN " for the kit." : UI_UP UI_DOWN " for toms and crash.", go);
+    else if (part == 3) snprintf(tx, sizeof tx, "Each button adds its note here, so notes stack into chords (again takes it out). %s", go);
+    else if (CP.mode) snprintf(tx, sizeof tx, "The buttons play notes of the scale (" UI_UP UI_DOWN " move along it). %s", go);
     else { char ch[16]; int r, m; if (!comp_chord(S.comp.cur / 16, &r, &m, ch, sizeof ch)) snprintf(ch, sizeof ch, "?");
-           snprintf(tx, sizeof tx, "The buttons play the notes of %s, this bar's chord. %s", ch, comp_listening() ? "Start stops." : "Start plays it."); }
+           snprintf(tx, sizeof tx, "The buttons play the notes of %s, this bar's chord. %s", ch, go); }
     ui_wrap(c, 4 + dw + 10, Y0 + H + 8, 320 - (4 + dw + 10) - 4, dh / ui_lh(F_B10S), F_B10S, C_DIM, tx);
-    hints(c, bh, drums ? UI_EM "ABXY" UI_EN " drum|" UI_EM "R2" UI_EN " step|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo"
+    hints(c, bh, drums ? UI_EM "ABXY" UI_EN " drum|" UI_EM UI_TRU UI_TRD UI_EN " toms|" UI_EM "R2" UI_EN " step|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo"
                        : CP.mode ? UI_EM "ABXY" UI_EN " note|" UI_EM UI_TRU UI_TRD UI_EN " scale|" UI_EM "R2" UI_EN " length|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo"
                                  : UI_EM "ABXY" UI_EN " note|" UI_EM UI_TRU UI_TRD UI_EN " octave|" UI_EM "R2" UI_EN " length|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo");
 }
 
 /* the composition's options (R1) */
-enum { CO_PART, CO_NOTES, CO_BARS, CO_CHORDS, CO_WITH, CO_SOUND, CO_CLRBAR, CO_CLRPART, CO_SAVE, CO_NEW, CO_COUNT };
+enum { CO_PART, CO_NOTES, CO_BARS, CO_GOTO, CO_CHORDS, CO_BARCHORD, CO_WITH, CO_SOUND, CO_COPY, CO_PASTE, CO_CLRBAR, CO_CLRPART, CO_FROM, CO_SAVE, CO_NEW, CO_COUNT };
 static void chords_text(char *o, size_t n)
 {
     int b, root, minor;
     size_t k = 0;
     char lab[16];
+    o[0] = 0;
     if (CP.chords >= 100) k += (size_t)snprintf(o, n, "pad %d: ", CP.chords - 100 + 1);
-    for (b = 0; b < 4 && k + 8 < n; b++) if (comp_chord(b, &root, &minor, lab, sizeof lab)) k += (size_t)snprintf(o + k, n - k, "%s%s", b ? " " : "", lab);
+    else if (CP.chords == OWN_CHORDS) k += (size_t)snprintf(o, n, "yours: ");
+    for (b = 0; b < 4 && b < CP.bars && k + 8 < n; b++) if (comp_chord(b, &root, &minor, lab, sizeof lab)) k += (size_t)snprintf(o + k, n - k, "%s%s", b ? " " : "", lab);
+    if (CP.bars > 4 && k + 4 < n) snprintf(o + k, n - k, " " UI_ELL);
 }
 static void draw_comp_pop(UiCanvas *c)
 {
-    static const char *const L[CO_COUNT] = { "Part", "Notes", "Length", "Chords", "Play along with", "Sound", "Clear this bar", "Clear this part",
+    static const char *const L[CO_COUNT] = { "Part", "Notes", "Length", "Go to bar", "Chords", "This bar's chord", "Play along with", "Sound",
+                                             "Copy from this bar", "Paste at this bar", "Clear this bar", "Clear this part", "Start from a catch",
                                              "Save to a free pad", "Start again" };
     Row r[CO_COUNT];
     char v[CO_COUNT][64];
-    int k, bh = body_h(), w = 300, h;
+    int k, bh = body_h(), w = 300, h, p = S.comp.part % NPART;
     for (k = 0; k < CO_COUNT; k++) { v[k][0] = 0; r[k] = row(L[k], NULL); }
-    snprintf(v[CO_PART], 64, "%s " UI_LEFT UI_RIGHT, PARTS[S.comp.part]);
-    snprintf(v[CO_NOTES], 64, "%s " UI_LEFT UI_RIGHT, S.comp.part == 2 ? "drums" : CP.mode ? "scale" : "chord");
+    snprintf(v[CO_PART], 64, "%s " UI_LEFT UI_RIGHT, PARTS[p]);
+    snprintf(v[CO_NOTES], 64, "%s", p == 2 ? "drums" : CP.mode ? "scale " UI_LEFT UI_RIGHT : "chord " UI_LEFT UI_RIGHT);
     snprintf(v[CO_BARS], 64, "%d bar%s " UI_LEFT UI_RIGHT, CP.bars, CP.bars > 1 ? "s" : "");
+    snprintf(v[CO_GOTO], 64, "bar %d of %d " UI_LEFT UI_RIGHT, S.comp.cur / 16 + 1, CP.bars);
     chords_text(v[CO_CHORDS], 56); strcat(v[CO_CHORDS], " " UI_LEFT UI_RIGHT);
+    { char ch[16]; int ro, mi; if (!comp_chord(S.comp.cur / 16, &ro, &mi, ch, sizeof ch)) snprintf(ch, sizeof ch, "none");
+      snprintf(v[CO_BARCHORD], 64, "%s (bar %d) " UI_LEFT UI_RIGHT, ch, S.comp.cur / 16 + 1); }
     if (CP.with >= 0) snprintf(v[CO_WITH], 64, "pad %d " UI_LEFT UI_RIGHT, CP.with + 1); else snprintf(v[CO_WITH], 64, "nothing " UI_LEFT UI_RIGHT);
-    snprintf(v[CO_SOUND], 64, "%s%s " UI_LEFT UI_RIGHT, comp_snd_name(S.comp.part),
-             CP.snd[S.comp.part] >= MD_GM && !md_gm_ready(CP.snd[S.comp.part]) ? " (loading)" : "");
-    if (CP.snd[S.comp.part] >= MD_GM) r[CO_SOUND].l = "Sampled";
-    for (k = 0; k <= CO_SOUND; k++) r[k].v = v[k];
+    snprintf(v[CO_SOUND], 64, "%s%s " UI_LEFT UI_RIGHT, comp_snd_name(p), CP.snd[p] >= MD_GM && !md_gm_ready(CP.snd[p]) ? " (loading)" : "");
+    if (CP.snd[p] >= MD_GM) r[CO_SOUND].l = "Sampled";
+    copy_text(v[CO_COPY], 64, CP.cpy, 0);
+    snprintf(v[CO_PASTE], 64, "%s", CLIP.n ? CLIP.what : "nothing copied yet");
+    if (g_nc) { CP.from = (CP.from % g_nc + g_nc) % g_nc; snprintf(v[CO_FROM], 64, "%.48s " UI_LEFT UI_RIGHT, g_name[g_ord[CP.from]]); }
+    else snprintf(v[CO_FROM], 64, "no catches yet");
+    for (k = 0; k < CO_COUNT; k++) if (v[k][0]) r[k].v = v[k];
     if (S.sure == 30) r[CO_NEW].l = "Sure? Press A again";
     if (S.sure == 31) r[CO_CLRPART].l = "Sure? Press A again";
+    if (S.sure == 32) r[CO_FROM].l = "Sure? Press A again";
     h = scr_box_title_h() + CO_COUNT * scr_row_h() + 8;
     if (h > bh - 8) h = bh - 8;
     scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Composing");
     scr_rows(c, r, CO_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
-    if (S.popsel == CO_SOUND && app.gm)   /* X goes from the synth sounds to the sampled ones (then all of them) */
-        hints(c, bh, S.comp.part == 2 ? UI_EM UI_TRL " " UI_TRR UI_EN " kit|" UI_EM "X" UI_EN " synth or sampled|" UI_EM "B" UI_EN " close"
-                                      : UI_EM UI_TRL " " UI_TRR UI_EN " sound|" UI_EM "X" UI_EN " synth, sampled, all|" UI_EM "B" UI_EN " close");
+    switch (S.popsel) {
+    case CO_SOUND:   /* X goes from the synth sounds to the sampled ones (then all of them) */
+        if (app.gm) hints(c, bh, p == 2 ? UI_EM UI_TRL " " UI_TRR UI_EN " kit|" UI_EM "X" UI_EN " synth or sampled|" UI_EM "B" UI_EN " close"
+                                        : UI_EM UI_TRL " " UI_TRR UI_EN " sound|" UI_EM "X" UI_EN " synth, sampled, all|" UI_EM "B" UI_EN " close");
+        break;
+    case CO_BARCHORD: hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " chord (the key's first)|" UI_EM "B" UI_EN " close"); break;
+    case CO_COPY: hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " how much|" UI_EM "A" UI_EN " copy|" UI_EM "B" UI_EN " close"); break;
+    case CO_PASTE: hints(c, bh, UI_EM "A" UI_EN " paste over what's there|" UI_EM "L2" UI_EN " undoes it|" UI_EM "B" UI_EN " close"); break;
+    case CO_FROM: hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " catch|" UI_EM "A" UI_EN " start from it|" UI_EM "B" UI_EN " close"); break;
+    default: break;
+    }
 }
 static void press_comp_pop(int b, double t)
 {
-    int d = b == B_RIGHT ? 1 : b == B_LEFT ? -1 : 0, k, n;
+    int d = b == B_RIGHT ? 1 : b == B_LEFT ? -1 : 0, k, n, p = S.comp.part % NPART;
     if (b == B_UP) { S.popsel = (S.popsel + CO_COUNT - 1) % CO_COUNT; S.sure = 0; return; }
     if (b == B_DOWN) { S.popsel = (S.popsel + 1) % CO_COUNT; S.sure = 0; return; }
     if (b == B_B || b == B_R1) { S.pop = 0; S.sure = 0; return; }
     if (b == B_X && S.popsel == CO_SOUND) {   /* to the next list: synth, the short sampled list, all of them */
-        int o[CSND_MAX], grp[3], no = comp_sounds(S.comp.part, o, grp), cur = 0, g = 0, p = S.comp.part;
+        int o[CSND_MAX], grp[3], no = comp_sounds(p, o, grp), cur = 0, g = 0;
         for (k = 0; k < no; k++) if (o[k] == CP.snd[p]) cur = k;
         for (k = 0; k < 3; k++) if (grp[k] >= 0 && cur >= grp[k]) g = k;
         for (k = 1; k <= 3; k++) if (grp[(g + k) % 3] >= 0) { g = (g + k) % 3; break; }
@@ -2689,15 +3044,31 @@ static void press_comp_pop(int b, double t)
     if (!d && b != B_A) return;
     if (!d) d = 1;
     switch (S.popsel) {
-    case CO_PART: S.comp.part = (S.comp.part + d + 3) % 3; break;
-    case CO_NOTES: if (S.comp.part < 2) CP.mode = !CP.mode; break;
-    case CO_BARS: { static const int bb[3] = { 1, 2, 4 }; for (k = 0; k < 3 && bb[k] != CP.bars; k++) {} CP.bars = bb[(k + d + 3) % 3]; if (S.comp.cur >= CP.bars * 16) S.comp.cur = 0; comp_update(); break; }
-    case CO_CHORDS: {   /* the ready-made ones, then each pad's own */
-        int opts[NPRESET + 16], no = 0, cur = 0;
+    case CO_PART: S.comp.part = (p + d + NPART) % NPART; CP.dset = 0; break;
+    case CO_NOTES: if (p != 2) CP.mode = !CP.mode; break;
+    case CO_BARS: { static const int bb[5] = { 1, 2, 4, 8, 16 }; for (k = 0; k < 5 && bb[k] != CP.bars; k++) {} CP.bars = bb[(k + d + 5) % 5]; if (S.comp.cur >= CP.bars * 16) S.comp.cur = 0; comp_update(); break; }
+    case CO_GOTO: S.comp.cur = (S.comp.cur / 16 + d + CP.bars) % CP.bars * 16; break;
+    case CO_CHORDS: {   /* the ready-made ones, your own, then each pad's own */
+        int opts[NPRESET + 17], no = 0, cur = 0;
         for (k = 0; k < NPRESET; k++) opts[no++] = k;
+        if (CP.has_own) opts[no++] = OWN_CHORDS;
         for (k = 0; k < 16; k++) { char l[16]; if (md_song_pad_chord(app.song, k, 0, l, sizeof l)) opts[no++] = 100 + k; }
         for (k = 0; k < no; k++) if (opts[k] == CP.chords) cur = k;
         CP.chords = opts[(cur + d + no) % no];
+        comp_update();
+        break;
+    }
+    case CO_BARCHORD: {   /* your own chord for this bar: the others stay as they were */
+        int o[24], no = chord_list(o), r, mi, cur = 0, bar = S.comp.cur / 16;
+        comp_chord_or_key(bar, &r, &mi);
+        for (k = 0; k < no; k++) if (o[k] == r * 2 + mi) { cur = k; break; }
+        if (CP.chords != OWN_CHORDS) {
+            int own[16];
+            for (k = 0; k < 16; k++) { int r2, m2; comp_chord_or_key(k, &r2, &m2); own[k] = r2 * 2 + m2; }
+            memcpy(CP.own, own, sizeof own);
+            CP.chords = OWN_CHORDS;
+        }
+        CP.own[bar % 16] = o[(cur + d + no) % no]; CP.has_own = 1; CP.saved = 0;
         comp_update();
         break;
     }
@@ -2708,7 +3079,7 @@ static void press_comp_pop(int b, double t)
         break;
     }
     case CO_SOUND: {
-        int p = S.comp.part, o[CSND_MAX], grp[3], no = comp_sounds(p, o, grp), cur = -1;
+        int o[CSND_MAX], grp[3], no = comp_sounds(p, o, grp), cur = -1;
         for (k = 0; k < no; k++) if (o[k] == CP.snd[p]) cur = k;
         if (cur < 0) cur = d > 0 ? -1 : 0;   /* (one not on the list: from the start) */
         CP.snd[p] = o[(cur + d + no) % no];
@@ -2716,19 +3087,27 @@ static void press_comp_pop(int b, double t)
         comp_update();
         break;
     }
+    case CO_COPY: if (b == B_A) { S.pop = 0; comp_copy(t); } else CP.cpy = (CP.cpy + d + 8) % 8; break;
+    case CO_PASTE: if (b == B_A) { S.pop = 0; comp_paste(t); } break;
     case CO_CLRBAR: if (b == B_A) {
         int b0 = S.comp.cur / 16 * 16, j = 0;
         comp_keep();
-        for (k = 0; k < CP.n; k++) if (!(CP.ev[k].part == S.comp.part && CP.ev[k].s >= b0 && CP.ev[k].s < b0 + 16)) CP.ev[j++] = CP.ev[k];
+        for (k = 0; k < CP.n; k++) if (!(CP.ev[k].part == p && CP.ev[k].s >= b0 && CP.ev[k].s < b0 + 16)) CP.ev[j++] = CP.ev[k];
         CP.n = j; comp_update(); scr_toast("Bar cleared", t); S.pop = 0;
     } break;
     case CO_CLRPART: if (b == B_A) {
         int j = 0;
         if (!confirmed(31, t)) return;
         comp_keep();
-        for (k = 0; k < CP.n; k++) if (CP.ev[k].part != S.comp.part) CP.ev[j++] = CP.ev[k];
+        for (k = 0; k < CP.n; k++) if (CP.ev[k].part != p) CP.ev[j++] = CP.ev[k];
         CP.n = j; comp_update(); scr_toast("Part cleared (L2 undoes it)", t); S.pop = 0;
     } break;
+    case CO_FROM:
+        if (!g_nc) { scr_toast("No catches yet", t); break; }
+        if (b != B_A) { CP.from = (CP.from + d + g_nc) % g_nc; S.sure = 0; break; }
+        if (!CP.saved && CP.n && !confirmed(32, t)) return;
+        S.pop = 0; comp_from(g_ord[CP.from % g_nc], t);
+        break;
     case CO_SAVE: if (b == B_A) { S.pop = 0; comp_save(t); } break;
     case CO_NEW: if (b == B_A) {
         if (!CP.saved && CP.n && !confirmed(30, t)) return;
@@ -2744,22 +3123,24 @@ static void press_compose(int b, double t)
     if (!app.song) return;
     if (ED.on) { press_edit(b, t); return; }
     if (S.pop == 11) { press_comp_pop(b, t); return; }
+    if (S.comp.cur >= total) S.comp.cur = 0;
     if (i >= 0) {
         CNote e;
-        int part = S.comp.part, had = -1;
+        int part = S.comp.part % NPART, had = -1, each = part == 2 || part == 3;   /* drums and the pad: each note on its own */
         memset(&e, 0, sizeof e);
         e.part = part; e.s = S.comp.cur;
-        if (part == 2) { e.m = i; e.len = 1; }
+        if (part == 2) { e.m = EDRUM[CP.dset][i]; e.x = e.m == MD_DRUM_TOM ? ETOM[i] : 0; e.len = 1; }
         else { int tones[4]; comp_tones(tones); e.m = tones[i]; e.len = S.comp.len; }
-        for (k = 0; k < CP.n; k++) if (CP.ev[k].part == part && CP.ev[k].s == e.s && (part < 2 || CP.ev[k].m == i)) had = k;
-        comp_keep();
-        if (had >= 0) CP.ev[had] = CP.ev[--CP.n];   /* one note a step (a drum again comes out) */
-        if (!(part == 2 && had >= 0)) {
-            if (CP.n >= CMAX) { scr_toast("That's as many notes as a composition holds", t); return; }
-            CP.ev[CP.n++] = e;
-            comp_preview(&e);
+        for (k = 0; k < CP.n; k++) {
+            const CNote *x = &CP.ev[k];
+            if (x->part != part || x->s != e.s) continue;
+            if (!each || (x->m == e.m && (part != 2 || e.m != MD_DRUM_TOM || x->x == e.x))) had = k;
         }
-        S.comp.cur = (S.comp.cur + S.comp.len) % total;
+        if (had < 0 && CP.n >= CMAX) { scr_toast("That's as many notes as a composition holds", t); return; }
+        comp_keep();
+        if (had >= 0) CP.ev[had] = CP.ev[--CP.n];   /* one note a step; a drum or a pad note again comes out */
+        if (!(each && had >= 0)) { CP.ev[CP.n++] = e; comp_preview(&e); }
+        if (part != 3) S.comp.cur = (S.comp.cur + S.comp.len) % total;   /* (the pad's notes stack where they are) */
         S.comp.flash = i; S.comp.ft = t;
         comp_update();
         return;
@@ -2767,17 +3148,13 @@ static void press_compose(int b, double t)
     if (b == B_LEFT) S.comp.cur = (S.comp.cur + total - 1) % total;
     else if (b == B_RIGHT) S.comp.cur = (S.comp.cur + 1) % total;
     else if (b == B_UP || b == B_DOWN) {
-        int d = b == B_UP ? 1 : -1;
-        if (S.comp.part == 2) return;
-        if (CP.mode) CP.win[S.comp.part] = clamp(CP.win[S.comp.part] + 2 * d, -7, 10);
+        int d = b == B_UP ? 1 : -1, p = S.comp.part % NPART;
+        if (p == 2) CP.dset = d > 0;
+        else if (CP.mode) CP.win[p] = clamp(CP.win[p] + 2 * d, -7, 10);
         else S.comp.oct = clamp(S.comp.oct + d, -2, 2);
     }
     else if (b == B_R2) S.comp.len = S.comp.len >= 16 ? 1 : S.comp.len * 2;
-    else if (b == B_L2) {
-        if (!CP.nu) { scr_toast("Nothing to undo", t); return; }
-        CP.nu--; CP.n = CP.undo[CP.nu].n; memcpy(CP.ev, CP.undo[CP.nu].ev, sizeof(CNote) * (size_t)CP.n);
-        comp_update();
-    }
+    else if (b == B_L2) comp_undo(t);
     else if (b == B_R1) { S.pop = 11; S.popsel = 0; S.sure = 0; }
     else if (b == B_START) comp_play(t);
 }
@@ -4004,5 +4381,5 @@ void scr_release(int s, int b, double t)
 
 /* the part being composed, for the menu */
 int scr_comp_part(void) { return S.comp.part; }
-void scr_comp_set_part(int p) { S.comp.part = (p + 3) % 3; scr_ver++; }
-const char *scr_part_name(int p) { return PARTS[(p + 3) % 3]; }
+void scr_comp_set_part(int p) { S.comp.part = (p % NPART + NPART) % NPART; CP.dset = 0; scr_ver++; }
+const char *scr_part_name(int p) { return PARTS[(p % NPART + NPART) % NPART]; }

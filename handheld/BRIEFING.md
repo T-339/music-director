@@ -378,6 +378,13 @@ it as the pad plays it (`md_song_notes_scratch`, `md_player_listen_pad`), and Wr
 "<name> (edited)" on the pad, notes it had keeping all their fields, the original kept for Put original back
 (`md_song_pad_overwrite`). Checked: md_song_test 154/154 (demo) and 155/155 (Terry's copy) with the save loaded back.*
 
+***MD Build 5.7 (11 December): Compose grows.** Six parts (bass, lead, drums, pad, arp, guitar; `PLAY[]` maps them to
+band layers, written as `pad`/`arp`/`pc` events with `inst` or `tone`), pieces of 1 to 16 bars (4096 notes, undo kept
+per change and holding the length and chords), drums in six rows, the pad part stacking notes, your own chord per bar
+(`CP.chords` 99), copy and paste of bars shared with Edit notes (`CLIP`: notes as heard, by layer; one part's moved by
+octaves to the part it lands in; Edit notes can copy the loop), and Start from a catch (`md_song_catch_notes`, moved
+into the song's key, its chords and its sounds from `md_song_note_json`). App only; md-core unchanged.*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a
