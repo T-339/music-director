@@ -354,6 +354,14 @@ buttons changed: Left/Right picks a part, Up/Down sets it, R1 moves to the energ
 RG280V: the drawing thread's share in md-app.log while pads and the band play (the meter screens redraw about 21
 times a second).*
 
+***MD Build 5.4 (11 December): each band part's sound, and the band's effects.** X on a Band column opens Part
+sound: the part's instrument (synth, the phone's sampled picks, all 128), its layer strip (EQ, tone, resonance,
+drive, reverb, echo, pan), level, on/off and alone; Lead and Rising share the voices that take turns. Band effects
+has the phone's reverb, echo, repeats, drive, pumping, width, warmth and gated snare. All saved where the phone keeps
+them (`MdSound`, `md_song_set_sound`, `md_player_sound`). Band's Bass and Pad columns lit at last (their sidechained
+voices weren't metered), and columns light relative to the setting, with "resting" for a part the arrangement has
+left out.*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

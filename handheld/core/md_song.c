@@ -101,6 +101,8 @@ struct MdSong {
     int nclips_cap;            /* room in clips */
     int song_changed;          /* sections were recorded on the handheld */
     int band_changed;          /* the band's energy, feel or levels were changed on the handheld (md_song_set_band) */
+    int sound_changed;         /* the band's sounds or effects were changed (md_song_set_sound) */
+    unsigned char lay_set[8];  /* which parts' shaping changed */
     int rec_loops;             /* st.recLoops: how many loops a recording takes (0: until stopped) */
     char cur;                  /* SONG.cur: the section chosen */
     /* the cell editor's "Undo the last change" (SONG_UNDO in js/31-song-edit.js): one section as it was */
@@ -1683,6 +1685,77 @@ int md_song_set_band(MdSong *s, const MdBandSet *b)
     return 1;
 }
 
+static const char *const RHY_NAMES[MD_RHY_COUNT] = { "chug", "gallop", "sustain", "bossa", "twang", "off" };
+static const char *const BSTY_NAMES[MD_BSTY_COUNT] = { "pulse", "octave", "sub", "pick", "upright", "grit" };
+/* the synth lead voices in LEADS order, and the ones on when st.leads doesn't say (load_band) */
+static const char *const LEAD_NAMES[12] = { "synth", "guitar", "square", "brass", "pluck", "bell", "supersaw", "organ", "nylon", "twang", "lofi", "choir" };
+static const int LEAD_ON[12] = { 1, 1, 0, 1, 0, 0 };
+
+void md_song_sound(const MdSong *s, MdSound *o)
+{
+    const MdBandSet *b = &s->band;
+    int i;
+    memset(o, 0, sizeof *o);
+    o->reverb = s->set.reverb; o->delay = s->set.delay; o->feedback = s->set.feedback; o->drive = s->set.drive;
+    o->sidechain = s->set.sidechain; o->width = s->set.width; o->warmth = s->set.warmth; o->gate = s->set.gate;
+    for (i = 0; i < 8; i++) o->lay[i] = s->lay_fx[i];
+    snprintf(o->kit, sizeof o->kit, "%s", b->kit); snprintf(o->bass, sizeof o->bass, "%s", b->bass_name);
+    snprintf(o->pad, sizeof o->pad, "%s", b->pad); snprintf(o->arp, sizeof o->arp, "%s", b->arp);
+    snprintf(o->ac, sizeof o->ac, "%s", b->ac); snprintf(o->tone, sizeof o->tone, "%s", b->tone);
+    snprintf(o->rhythm, sizeof o->rhythm, "%s", b->rhythm >= 0 && b->rhythm < MD_RHY_COUNT ? RHY_NAMES[b->rhythm] : "chug");
+    o->nleads = b->nleads;
+    for (i = 0; i < b->nleads && i < MD_BAND_LEADS; i++) snprintf(o->leads[i], sizeof o->leads[i], "%s", b->leads[i]);
+}
+
+int md_song_set_sound(MdSong *s, const MdSound *n)
+{
+    MdSound o;
+    MdBandSet *b = &s->band, def;
+    int i, k;
+    md_song_sound(s, &o);
+    for (i = 0; i < 8; i++) if (memcmp(&o.lay[i], &n->lay[i], sizeof o.lay[i])) s->lay_set[i] = 1;
+    if (!memcmp(&o, n, sizeof o)) return 0;
+    s->set.reverb = n->reverb; s->set.delay = n->delay; s->set.feedback = n->feedback; s->set.drive = n->drive;
+    s->set.sidechain = n->sidechain; s->set.width = n->width; s->set.warmth = n->warmth; s->set.gate = n->gate;
+    for (i = 0; i < 8; i++) s->lay_fx[i] = n->lay[i];
+    /* as load_settings and load_band read them */
+    if ((k = pad_of(n->pad)) >= 0) s->set.pad_inst = (MdPadInst)k;
+    if ((k = bass_of(n->bass)) >= 0) s->set.bass_inst = (MdBassInst)k;
+    if ((k = kit_of(n->kit)) >= 0) s->set.kit = (MdKit)k;
+    k = md_gm_code(n->tone); s->set.gtr_tone = k >= MD_GM && k < MD_GM + 128 ? k : -1;
+    md_band_default(&def);
+    snprintf(b->kit, sizeof b->kit, "%s", n->kit); snprintf(b->pad, sizeof b->pad, "%s", n->pad);
+    snprintf(b->arp, sizeof b->arp, "%s", n->arp); snprintf(b->ac, sizeof b->ac, "%s", n->ac);
+    snprintf(b->bass_name, sizeof b->bass_name, "%s", n->bass); snprintf(b->tone, sizeof b->tone, "%s", n->tone);
+    k = find_name(RHY_NAMES, MD_RHY_COUNT, n->rhythm); b->rhythm = k >= 0 ? k : def.rhythm;
+    k = find_name(BSTY_NAMES, MD_BSTY_COUNT, n->bass); if (k >= 0) b->bass = k;
+    b->arp_inst = md_inst_from_name(b->arp); if (b->arp_inst < 0) b->arp_inst = MD_INST_SQUARE;
+    b->ac_inst = md_inst_from_name(b->ac); if (b->ac_inst < 0) b->ac_inst = MD_INST_PLUCK;
+    b->nleads = 0;
+    for (i = 0; i < n->nleads && i < MD_BAND_LEADS; i++) snprintf(b->leads[b->nleads++], sizeof b->leads[0], "%s", n->leads[i]);
+    if (!b->nleads) { strcpy(b->leads[0], "synth"); b->nleads = 1; }   /* leadRotation: ['synth'] when none is on */
+    s->sound_changed = 1; s->changes++;
+    return 1;
+}
+
+void md_player_sound(MdPlayer *p, const MdSong *s)
+{
+    MdSettings set = *md_settings(p->e);
+    MdBandSet b;
+    int i;
+    set.reverb = s->set.reverb; set.delay = s->set.delay; set.feedback = s->set.feedback; set.drive = s->set.drive;
+    set.sidechain = s->set.sidechain; set.width = s->set.width; set.warmth = s->set.warmth; set.gate = s->set.gate;
+    set.pad_inst = s->set.pad_inst; set.bass_inst = s->set.bass_inst; set.kit = s->set.kit; set.gtr_tone = s->set.gtr_tone;
+    md_set_settings(p->e, &set);
+    for (i = 0; i < 8; i++) md_set_layer_fx(p->e, (MdLayer)i, &s->lay_fx[i]);
+    md_band_get(p->band, &b);
+    memcpy(b.kit, s->band.kit, sizeof b.kit); memcpy(b.pad, s->band.pad, sizeof b.pad); memcpy(b.arp, s->band.arp, sizeof b.arp);
+    memcpy(b.ac, s->band.ac, sizeof b.ac); memcpy(b.bass_name, s->band.bass_name, sizeof b.bass_name); memcpy(b.tone, s->band.tone, sizeof b.tone);
+    b.rhythm = s->band.rhythm; b.bass = s->band.bass; b.arp_inst = s->band.arp_inst; b.ac_inst = s->band.ac_inst;
+    b.nleads = s->band.nleads; memcpy(b.leads, s->band.leads, sizeof b.leads);
+    md_band_set(p->band, &b);
+}
+
 int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int *pad, char *err, size_t errlen)
 {
     size_t n;
@@ -2168,6 +2241,64 @@ static int put_set(MdJson *o, const char *key, float v)
     md_json_float_text(v, t);
     return put_num(o, key, t);
 }
+/* the band's sounds (md_song_set_sound) in st, as the phone's panels write them; only what changed */
+static int save_sound(const MdSong *s, MdJson *st)
+{
+    static const char *const fxk[7] = { "reverb", "delay", "feedback", "drive", "sidechain", "width", "warmth" };
+    static const char *const lane[8] = { "drums", "bass", "pad", "arp", "guitar", "lead", "rise", "acoustic" };
+    const MdSettings *t = &s->set;
+    const MdBandSet *b = &s->band;
+    const float fxv[7] = { t->reverb, t->delay, t->feedback, t->drive, t->sidechain, t->width, t->warmth };
+    MdJson *fx = obj_item(st, "fx"), *lf, *leads, *g;
+    const char *names[6][2] = { { "drumKit", b->kit }, { "bassInst", b->bass_name }, { "padInst", b->pad }, { "arpInst", b->arp },
+                                { "acInst", b->ac }, { "gtrTone", b->tone } };
+    int i, j;
+    if (!fx || fx->type != MDJ_OBJ) { if (!(fx = obj_put(st, "fx", MDJ_OBJ))) return -1; }
+    for (i = 0; i < 7; i++) if (put_set(fx, fxk[i], fxv[i])) return -1;
+    g = obj_item(st, "gate");
+    if (!g || (g->type == MDJ_TRUE) != !!t->gate) { if (!obj_put(st, "gate", t->gate ? MDJ_TRUE : MDJ_FALSE)) return -1; }
+    for (i = 0; i < 6; i++) {
+        const char *was = md_json_str(obj_item(st, names[i][0]));
+        if ((!was || strcmp(was, names[i][1])) && (was || names[i][1][0]) && put_str(st, names[i][0], names[i][1])) return -1;
+    }
+    {
+        const char *was = md_json_str(obj_item(st, "rhythmInst")), *now = b->rhythm >= 0 && b->rhythm < MD_RHY_COUNT ? RHY_NAMES[b->rhythm] : "chug";
+        if ((!was || strcmp(was, now)) && put_str(st, "rhythmInst", now)) return -1;
+    }
+    lf = obj_item(st, "layFx");
+    for (i = 0; i < 8; i++) {
+        const MdPadFx *f = &s->lay_fx[i];
+        MdJson *o;
+        if (!s->lay_set[i]) continue;
+        if (!lf || lf->type != MDJ_OBJ) { if (!(lf = obj_put(st, "layFx", MDJ_OBJ))) return -1; }
+        o = obj_item(lf, lane[i]);
+        if (!o || o->type != MDJ_OBJ) { if (!(o = obj_put(lf, lane[i], MDJ_OBJ))) return -1; }
+        if (put_set(o, "low", f->low) || put_set(o, "mid", f->mid) || put_set(o, "high", f->high) || put_set(o, "tone", f->tone) ||
+            put_set(o, "res", f->res) || put_set(o, "drive", f->drive) || put_set(o, "reverb", f->reverb) || put_set(o, "delay", f->delay) ||
+            put_set(o, "pan", f->pan)) return -1;
+    }
+    leads = obj_item(st, "leads");   /* each voice on or off, as the phone's lead buttons */
+    if (!leads || leads->type != MDJ_OBJ) { if (!(leads = obj_put(st, "leads", MDJ_OBJ))) return -1; }
+    for (i = 0; i < 12; i++) {
+        const MdJson *l = obj_item(leads, LEAD_NAMES[i]);
+        int on = 0, was = l ? md_json_truthy(l) : LEAD_ON[i];
+        for (j = 0; j < b->nleads; j++) if (!strcmp(b->leads[j], LEAD_NAMES[i])) on = 1;
+        if (on != was && !obj_put(leads, LEAD_NAMES[i], on ? MDJ_TRUE : MDJ_FALSE)) return -1;
+    }
+    for (j = 0; j < b->nleads; j++) if (!strncmp(b->leads[j], "gm:", 3)) {
+        const MdJson *l = obj_item(leads, b->leads[j]);
+        if ((!l || !md_json_truthy(l)) && !obj_put(leads, b->leads[j], MDJ_TRUE)) return -1;
+    }
+    {
+        MdJson *l;
+        for (l = leads->child; l; l = l->next) if (l->key && !strncmp(l->key, "gm:", 3) && md_json_truthy(l)) {
+            int on = 0;
+            for (j = 0; j < b->nleads; j++) if (!strcmp(b->leads[j], l->key)) on = 1;
+            if (!on && !obj_put(leads, l->key, MDJ_FALSE)) return -1;
+        }
+    }
+    return 0;
+}
 static int save_band(const MdSong *s, MdJson *st)
 {
     static const char *const mixk[8] = { "drums", "bass", "pad", "arp", "guitar", "lead", "rise", "acoustic" };
@@ -2223,10 +2354,11 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
         }
     }
     if (s->song_changed && s->j_song && set_data(data, "music-director-song2", s->j_song)) goto nomem;
-    if (s->band_changed) {   /* st (save() in js/00-core.js: JSON.stringify(st)): the band's settings in their places */
+    if (s->band_changed || s->sound_changed) {   /* st (save() in js/00-core.js: JSON.stringify(st)): the band's settings in their places */
         const char *t = md_json_str(obj_item(data, "music-director"));
         MdJson *st = t ? md_json_parse_ex(t, strlen(t), 1, NULL, 0) : NULL;
-        int bad = !st || st->type != MDJ_OBJ || save_band(s, st) || set_data(data, "music-director", st);
+        int bad = !st || st->type != MDJ_OBJ || (s->band_changed && save_band(s, st)) || (s->sound_changed && save_sound(s, st)) ||
+                  set_data(data, "music-director", st);
         md_json_free(st);
         if (bad) goto nomem;
     }
@@ -2253,7 +2385,7 @@ void md_song_saved(MdSong *s)
     int i;
     for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
     for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip(s, i)]; k->stars_set = k->saved_set = k->keep_set = 0; }
-    s->changes = 0; s->song_changed = 0; s->band_changed = 0;
+    s->changes = 0; s->song_changed = 0; s->band_changed = 0; s->sound_changed = 0; memset(s->lay_set, 0, sizeof s->lay_set);
 }
 
 /* ================================================================ recording sections (startRecording, songRecordStep,

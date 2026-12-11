@@ -41,7 +41,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.3"
+#define BUILD "5.4"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -995,7 +995,9 @@ static void shots(const char *dir)
             static const struct { int scr; const char *keys, *name; } POPS[] = {
                 { S_PADS, "L", "record" }, { S_PADS, "XddrA", "fit" }, { S_SONG, "X", "song-add" }, { S_SONG, "dX", "section" },
                 { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
-                { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" } };
+                { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
+                { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rX", "band-part-guitar" },
+                { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" } };
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
                 FILE *f;
                 const char *q;
@@ -1014,7 +1016,7 @@ static void shots(const char *dir)
                     for (k = 0; k < W * H; k++) { unsigned char px[3] = { (unsigned char)(g_fb[k] >> 16), (unsigned char)(g_fb[k] >> 8), (unsigned char)g_fb[k] }; fwrite(px, 1, 3, f); }
                     fclose(f);
                 }
-                if (POPS[s].scr == S_BAND) scr_press(S_BAND, B_R1, t);
+                if (POPS[s].scr == S_BAND) { scr_close_popup(); if (strchr(POPS[s].keys, '1')) scr_press(S_BAND, B_R1, t); }
                 if (POPS[s].scr == S_SETTINGS) scr_release(S_SETTINGS, B_A, t);
             }
             scr_close_popup();

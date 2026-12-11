@@ -296,6 +296,23 @@ const MdBandSet *md_song_band(const MdSong *s);
 /* The band's settings as the Band screen leaves them (md_band_get): its energy, band brain, feel and mixer levels go
    into the next save, where the phone keeps them (st.inten, st.brain, st.feel, st.mix). 1 if anything changed. */
 int md_song_set_band(MdSong *s, const MdBandSet *b);
+
+/* The band's sounds, as the phone's sound panels and effects set them (js/12-sounds-ui.js, js/13-dice.js,
+   js/18-controls.js): each part's instrument, its shaping (EQ, tone, drive, reverb, echo, pan), and the effects. */
+typedef struct {
+    float reverb, delay, feedback, drive, sidechain, width, warmth;   /* st.fx, 0..1 */
+    int gate;                                                         /* st.gate: the gated reverb on the snare */
+    MdPadFx lay[8];                                                   /* st.layFx, by MdLayer (vol unused: the mix has it) */
+    char kit[16], bass[16], pad[16], arp[16], ac[16], rhythm[16];     /* st.drumKit, bassInst, padInst, arpInst, acInst, rhythmInst */
+    char tone[32];                                                    /* st.gtrTone: "gm:N", or "" for the synth guitar */
+    int nleads;                                                       /* the lead voices taking turns (st.leads that are on), */
+    char leads[MD_BAND_LEADS][16];                                    /* by name: "synth", "brass", "gm:40" */
+} MdSound;
+void md_song_sound(const MdSong *s, MdSound *out);
+/* Keeps a changed sound for the next save (only what changed is written, in the phone's places). 1 if it changed. */
+int md_song_set_sound(MdSong *s, const MdSound *in);
+/* The engine and the band take the song's sound now (after md_song_set_sound); the mixer levels stay as they are. */
+void md_player_sound(MdPlayer *p, const MdSong *s);
 /* "Catch the last n bars" of the band: a new catch on the shelf, and on the first empty pad (*pad, or -1), as composing
  * does. Returns its md_song_catch index, or -1 (err says why: nothing played, not a whole bar yet...). Allocates: hold
  * the lock, on the screen's thread. */

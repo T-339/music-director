@@ -1,4 +1,4 @@
-# MD Build 5.3: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
+# MD Build 5.4: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -19,7 +19,9 @@ The handheld app itself. It plays your song from the phone with md-core:
   the song if you like. Videos take the whole screen; make them on the PC with `tools/to_handheld_video`.
 - **Band** (new in Build 5) is the phone's band: it makes up music in your song's key, scale and tempo, with the
   phone's band brain (sections, fills, instruments that take turns), and you set its energy, groove, feel and
-  fills and each part's level. **R2 catches the last bars it played**, as the phone's Catch button does.
+  fills and each part's level. **R2 catches the last bars it played**, as the phone's Catch button does. From
+  Build 5.4, **X on a part opens its sound**: the instrument, its EQ, tone, drive, reverb, echo and pan, and the
+  band's effects (reverb, echo, drive, pumping, width, warmth, the gated snare), all saved for the phone.
 - **The phone's sampled instruments** (new in Build 5.1): the "Real instruments" and "Real drum kits" you picked on the
   phone play as recordings here too, not as synth stand-ins. The band's settings are now saved for the phone.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
@@ -35,7 +37,7 @@ What you change on the handheld goes back to the phone. Saving writes a backup t
    on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
    backup in Home when it starts.
 2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 5.3** in the menu and start it. It replaces the earlier builds (the same file name).
+3. Unplug it, then find **MD Build 5.4** in the menu and start it. It replaces the earlier builds (the same file name).
 
 ## Buttons
 
@@ -119,13 +121,29 @@ Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goe
 | | B or Y | stop, back to the list. The bar along the bottom shows for a moment after each button, and while paused |
 | Band | Start | start or stop the band. It plays with the pads; playing the song or a catch alone stops it, as on the phone |
 | | Left/Right | pick a part's column (Lead, Guitar, Arp, Acoustic, Pad, Bass, Drums) |
-| | Up/Down | its level, in steps of 5% (the cream line) |
+| | Up/Down | its level, in steps of 5% (the cream line). The column lights as high as the part is sounding, up to that line; "resting" means the band has left it out of this part of the arrangement (Acoustic plays only in acoustic moments) |
 | | A | turn the part off or on |
-| | X | hear it alone; X again for all of them |
+| | X | the part's sound (the Part sound screen, below). Playing a part alone has moved there (Y) |
 | | R1 | move between the parts and the energy and the strip under them; R1 again goes back |
-| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills, Rising or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; the rising melody's level (A turns it off, X plays it alone); the band brain on or off (A too) |
+| | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills, Rising or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; the rising melody's level (A turns it off, X opens its sound); the band brain on or off (A too) |
+| | X (after R1) | the band's effects (the Band effects screen, below); on Rising, the rising melody's sound |
 | | Y | the next energy: 20%, 45%, 72%, 95% |
 | | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
+| Part sound | D-pad | pick the instrument, a knob, Part, the level fader or a button, in the direction pressed |
+| | L2 / R2 on the instrument | the next or last sound: the part's synth sounds, then the phone's sampled ones for it ("Real instruments", or "Real drum kits" for the drums) |
+| | A on the instrument | the whole list, with all 128 sampled instruments after those (not for drums). A chooses one, B goes back. For Lead and Rising it's the voices that take turns (shared by both, as on the phone): A turns each on or off, and one has to stay on |
+| | (Guitar) | two tiles: how it plays (chugs, gallop, power chords, bossa, boom-chick, off) and what it's played on (the synth guitar or a sampled guitar) |
+| | L2 / R2 on a knob | Bass, Middle, Treble (±12 dB in half steps), Tone, Res (filter resonance), Drive (distortion), Reverb and Echo (extra, for this part), Pan. The knob's name shows its value |
+| | L2 / R2 on the level | the part's level, as Up/Down on Band |
+| | A on Part | turn it off or on |
+| | Y, or A on "Alone" | hear it alone; again for everything |
+| | A on "Reset shaping" | the nine knobs back to the start (the instrument and level stay) |
+| | A on "Band effects" | the Band effects screen; B comes back here |
+| | Start | start or stop the band, to hear what you change |
+| Band effects | D-pad, L2 / R2 | pick and turn Reverb, Echo, Repeats (echo repeats), Drive (the rhythm guitar's), Pumping (the bass and pad ducking under the kick), Width and Warmth (darker tops), in 5% steps; the top says what each does |
+| | A on "Gated reverb" | the 80s gated reverb on the snare, on or off |
+| | A on "Phone's defaults" | the phone's starting effects (reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on) |
+| | A on "Put back" | the effects as they were when the song loaded |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -193,6 +211,25 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.4: each band part's sound, and the band's effects
+
+Terry asked for the band's instruments and effects on the handheld ("I can't go into the lead part and change its
+sound", "take off that horrible reverb"), and said Acoustic, Pad and Bass didn't light on Band though they were on.
+
+- **Part sound** (X on a Band column) is the phone's sound panel for that part: its instrument (the synth sounds,
+  then the sampled ones), nine knobs for its shaping (the phone's layer strip: bass, middle and treble EQ, tone,
+  resonance, drive, extra reverb, extra echo, pan), its level, on/off and alone. Lead and Rising share their list of
+  voices that take turns, as on the phone. A sampled sound you choose gets ready in the background, as in Compose.
+- **Band effects** (X on the energy or the strip, or the button on Part sound): the phone's effects on the whole band,
+  with buttons for the phone's defaults and for putting back what was loaded.
+- **Saved for the phone**: the instruments (`st.drumKit`, `bassInst`, `padInst`, `arpInst`, `acInst`, `rhythmInst`,
+  `gtrTone`, `leads`), each changed part's shaping (`st.layFx`), and the effects (`st.fx`, `st.gate`). Only what you
+  changed is written; everything else stays as it was, in its place.
+- **Band's columns**: the Bass and Pad parts go through the pumping (the sidechain), and their meters were missed
+  there, so they never lit. Fixed. The columns now also light relative to each part's setting, so a part at 10%
+  still shows when it plays, and a part the band has left out of this part of the arrangement says "resting".
+  Acoustic plays only in acoustic moments, so it rests most of the time; that's the phone's band too.
 
 ## Build 5.3: the new look
 

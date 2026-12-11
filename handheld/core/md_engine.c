@@ -570,7 +570,9 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     v->send_scale = e->ctx_send;
     v->strip = e->ctx_strip_owner >= 0 ? strip_for(e, e->ctx_strip_owner, e->cur, dest) : -1;
     v->meter = e->cur == MD_GRAPH_PADS ? (e->ctx_meter >= 0 ? MD_METER_PAD + e->ctx_meter : -1)
-             : dest >= 0 && dest < 8 ? MD_METER_LAY + dest : -1;
+             : dest >= 0 && dest < 8 ? MD_METER_LAY + dest
+             : dest == DEST_DUCK ? MD_METER_LAY + MD_LAY_BASS : dest == DEST_DUCKPAD ? MD_METER_LAY + MD_LAY_PAD
+             : dest == DEST_GUITARIN ? MD_METER_LAY + MD_LAY_GUITAR : -1;   /* (the bass and pad go through the ducking, as dest_layer says) */
     if (v->strip >= 0) {
         MdStrip *st = &e->strips[v->strip];
         int hold = (int)(v->start - e->now) + e->sr / 2;   /* keep the strip until the note starts (it may be planned ahead) */

@@ -87,7 +87,10 @@ static struct {
     struct { int pad, ref, len_i; } fit;   /* the fitting sheet (popup 10): the pad, the pad it fits to (-1: not picked) */
     int move, move_from;         /* moving a pad (Terry, 10 December): picked up from move_from, now over sel */
     char toast[160]; double toast_t;
-    struct { int inited, row, catch_len, off[8], solo, focus, cell; float mix[8]; unsigned msgs; } band;   /* Band: mix, off and solo by MdLayer; row: the column picked, focus 1: the energy and strip (cell) */
+    struct { int inited, row, catch_len, off[8], solo, focus, cell; float mix[8]; unsigned msgs; } band;
+    struct { int part, which, lsel, from, have0; MdSound was; } snd;   /* Part sound (pop 12) and its list (14), Band effects (13):
+                                    the part (MdLayer), which list (1: the guitar's "played on"), where effects was opened from,
+                                    the sound as it was loaded (Put back) */   /* Band: mix, off and solo by MdLayer; row: the column picked, focus 1: the energy and strip (cell) */
     struct { int sel; } cat;
     struct { int area, sel, ssel; char loop; } song;   /* loop: the section looping, 0 for the song */
     struct { int part, cur, oct, len, flash; double ft; } comp;   /* Compose: the part, the cursor (a step), octave, note length */
@@ -195,9 +198,11 @@ int scr_rec_finish(char *msg, size_t n)
 }
 
 static void media_poll(double t);
+static void band_init(void);
+static char *snd_field(MdSound *o, int lay, int which);
 /* a sampled sound chosen in Compose is got ready once it has stayed chosen a moment (not each one on the way past) */
-static int g_want_code[3];   /* one for each part */
-static double g_want_t[3];
+static int g_want_code[4];   /* one for each of Compose's parts, and the band's */
+static double g_want_t[4];
 static void comp_want(int code, double t) { g_want_code[S.comp.part % 3] = code >= MD_GM ? code : 0; g_want_t[S.comp.part % 3] = t; }
 /* a level as the meters show it: 0..1 from -30 dB to -3 dB (parts mostly peak between -25 and -5 dB) */
 static float meter_norm(float x)
@@ -235,15 +240,17 @@ static void meters_take(double t)
         } else S.wcol[k] = -1;
         S.hist[k][10] = (unsigned char)(playing ? (int)(n * 4 + 0.5f) : 0);
     }
-    for (k = 0; k < 8; k++) {
-        float n = meter_norm(m[MD_METER_LAY + k]);
+    if (!S.band.inited) band_init();
+    for (k = 0; k < 8; k++) {   /* the band's parts before their levels (the Band screen scales them by the level) */
+        float g = S.band.off[k] || (S.band.solo >= 0 && S.band.solo != k) ? 0 : S.band.mix[k];
+        float n = g > 0.001f ? meter_norm(m[MD_METER_LAY + k] / g) : 0;
         S.blv[k] = n > S.blv[k] * 0.82f ? n : S.blv[k] * 0.82f;
     }
 }
 void scr_poll(double t)
 {
     media_poll(t);
-    { int p; for (p = 0; p < 3; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
+    { int p; for (p = 0; p < 4; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
     S.have = 0;
     if (!app.player) return;
     app_lock(); md_player_state(app.player, &S.ps); S.heard = app_heard_step(&S.ps); app_unlock();
@@ -252,6 +259,14 @@ void scr_poll(double t)
     if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
         static int was = -1;
         int c = CP.snd[S.comp.part % 3], r = c >= MD_GM ? md_gm_ready(c) : 1;
+        if (S.pop == 12 || S.pop == 14) {   /* Part sound's sampled ones say "getting it ready" until they are */
+            MdSound o;
+            const char *f;
+            md_song_sound(app.song, &o);
+            f = snd_field(&o, S.snd.part, 0);
+            if (f && md_gm_code(f) >= MD_GM) r = r * 2 + md_gm_ready(md_gm_code(f));
+            if (S.snd.part == MD_LAY_GUITAR && md_gm_code(o.tone) >= MD_GM) r = r * 2 + md_gm_ready(md_gm_code(o.tone));
+        }
         if (r != was) { was = r; scr_ver++; }
     }
     if (S.ps.recording == 3) {   /* finished by itself (its loops, or the song started): keep it */
@@ -265,8 +280,16 @@ void scr_poll(double t)
 long scr_top_key(void)
 {
     unsigned long k = S.have && S.ps.recording ? (unsigned long)(S.ps.recording * 7919L + S.ps.rec_bars * 31L + S.ps.rec_section) : 0;
-    k = k * 3 + (S.pop == 1) + 1;
+    k = k * 31 + (unsigned long)S.pop + 1;
     if (S.pop == 1) k = k * 17 + (unsigned long)S.sel;
+    if (S.pop == 12 || S.pop == 14) {   /* Part sound: the part, its level, and whether it's playing or resting */
+        MdBandInfo bi;
+        int l = S.snd.part & 7;
+        bi.layers = 0;
+        if (app.player && S.have && S.ps.band_on) { app_lock(); md_band_info(md_player_band_get(app.player), &bi); app_unlock(); }
+        k = ((k * 17 + (unsigned long)l) * 23 + (unsigned long)(S.band.mix[l] * 20 + 0.5f)) * 64 + (unsigned long)(S.band.off[l] + 2 * (S.band.solo + 1) +
+            16 * (S.have && S.ps.band_on) + 32 * (bi.layers >> l & 1));
+    }
     if (S.have && S.ps.running) k = k * 4099 + (unsigned long)floor(S.heard / 4);   /* the bar and beat */
     return (long)((k * 7 + (unsigned long)g_inf.key) & 0x3FFFFFFFul);
 }
@@ -459,11 +482,13 @@ static void key_name(char *o, size_t n)
 }
 static void pad_context(char *o, size_t n);
 static int in_padsound(int cur) { return cur == S_PADS && S.pop == 1 && app.song; }
+static int in_partsound(int cur) { return cur == S_BAND && (S.pop == 12 || S.pop == 14) && app.song && app.player; }
+static void part_context(char *o, size_t n);
 void scr_draw_top(UiCanvas *c, int cur, int load)
 {
     char ctx[96], pct[16];
     int k, lit = (load + 5) / 10;
-    const char *name = in_padsound(cur) ? "PAD SOUND" : TNAME[cur];
+    const char *name = in_padsound(cur) ? "PAD SOUND" : in_partsound(cur) ? "PART SOUND" : cur == S_BAND && S.pop == 13 ? "EFFECTS" : TNAME[cur];
     ui_fill(c, 0, 0, 320, 17, C_GOLD);
     ui_fill(c, 0, 17, 320, 2, C_MAROON);
     ui_round(c, 3, 2, 70, 13, 2, C_MAROON);
@@ -488,6 +513,7 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
     if (scr_is_mockup(cur)) snprintf(ctx, sizeof ctx, "mock-up: plays nothing yet");
     else if (!app.song) snprintf(ctx, sizeof ctx, "Hold L1: screens");
     else if (in_padsound(cur)) pad_context(ctx, sizeof ctx);
+    else if (in_partsound(cur)) part_context(ctx, sizeof ctx);
     else {
         char kn[32];
         key_name(kn, sizeof kn);
@@ -578,12 +604,15 @@ static void draw_band(UiCanvas *c, double t)
     for (k = 0; k < 7; k++) {
         int r = BCOL[k], l = LMAP[r], x = 13 + 44 * k, j, n, out = S.band.off[l] || (S.band.solo >= 0 && S.band.solo != l);
         float set = S.band.mix[l];
-        n = on && !out ? (int)(S.blv[l] * 13 + 0.5f) : 0;
+        /* lit as high as the part sounds, under its setting (the meter is taken before the level) */
+        n = on && !out ? (int)(set * S.blv[l] * 13 + 0.5f) : 0;
+        if (!n && on && !out && set > 0 && S.blv[l] > 0.05f) n = 1;
         for (j = 0; j < 13; j++) seg(c, x, 151 - 8 * j, 30, 6, j < n, lc(r), C_DASH);
         if (!out) ui_fill(c, x - 3, 157 - (int)(set * 102 + 0.5f) - 2, 36, 2, C_CREAM);
         dtx_c(c, x - 5, 40, 159, F_B10B, 12, out ? C_DIM : C_CREAM, LN[r]);
         if (S.band.off[l]) snprintf(s1, sizeof s1, "off");
         else if (S.band.solo == l) snprintf(s1, sizeof s1, "alone");
+        else if (on && !out && !(bi.layers >> l & 1)) snprintf(s1, sizeof s1, "resting");
         else snprintf(s1, sizeof s1, "%d%%", (int)(set * 100 + 0.5f));
         dtx_c(c, x - 5, 40, 170, F_B9S, 11, C_DIM, s1);
         if (!fs && S.band.row == k) chosen(c, x - 6, 50, 42, 133);
@@ -603,9 +632,10 @@ static void draw_band(UiCanvas *c, double t)
         if (sel) chosen(c, x, 188, w, 17);
     }
     if (!fs) snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " part|" UI_EM UI_TRU UI_TRD UI_EN " level|" UI_EM "A" UI_EN " on/off|"
-                      UI_EM "R2" UI_EN " catch %d|" UI_EM "X" UI_EN " alone|" UI_EM "R1" UI_EN " energy", on ? "stop" : "start", S.band.catch_len);
-    else snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " pick|" UI_EM UI_TRU UI_TRD UI_EN " change|" UI_EM "R2" UI_EN " catch %d|"
-                  UI_EM "R1" UI_EN " parts|" UI_EM "Y" UI_EN " next energy", on ? "stop" : "start", S.band.catch_len);
+                      UI_EM "X" UI_EN " sound|" UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " energy", on ? "stop" : "start", S.band.catch_len);
+    else snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " pick|" UI_EM UI_TRU UI_TRD UI_EN " change|" UI_EM "X" UI_EN " %s|"
+                  UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " parts", on ? "stop" : "start",
+                  S.band.cell == BC_RISE ? "sound" : "effects", S.band.catch_len);
     hints(c, bh, hb);
 }
 
@@ -751,6 +781,10 @@ static void media_poll(double t)
 
 static int clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
 
+static void press_partsound(int b, double t);
+static void press_bandfx(int b, double t);
+static void press_snd_list(int b, double t);
+static void band_start_stop(double t);
 static void press_band(int b, double t)
 {
     static const float PRESET[4] = { 0.2f, 0.45f, 0.72f, 0.95f };   /* Calm, Build, Battle, Full assault (the phone's buttons) */
@@ -761,6 +795,9 @@ static void press_band(int b, double t)
     if (!app.player) return;
     band_init();
     B = md_player_band_get(app.player);
+    if (S.pop == 12) { press_partsound(b, t); return; }
+    if (S.pop == 13) { press_bandfx(b, t); return; }
+    if (S.pop == 14) { press_snd_list(b, t); return; }
     if (b == B_R1) { S.band.focus = !S.band.focus; return; }
     if (b == B_LEFT || b == B_RIGHT) {
         int e = b == B_RIGHT ? 1 : -1;
@@ -784,13 +821,13 @@ static void press_band(int b, double t)
         bs.brain = !bs.brain;
         app_lock(); md_band_set(B, &bs); app_unlock();
         scr_toast(bs.brain ? "Band brain on: feel, phrasing and a conductor" : "Band brain off: the old robot band, for comparing", t);
-    } else if ((b == B_A || b == B_X) && (!S.band.focus || S.band.cell == BC_RISE)) {
+    } else if (b == B_X && (!S.band.focus || S.band.cell == BC_RISE)) {   /* the part's sound */
+        S.pop = 12; S.popsel = 0; S.snd.part = l;
+    } else if (b == B_X) {   /* the band's effects */
+        S.pop = 13; S.popsel = 0; S.snd.from = 0;
+    } else if (b == B_A && (!S.band.focus || S.band.cell == BC_RISE)) {
         const char *nm = S.band.focus ? "Rising" : LN[BCOL[S.band.row % 7]];
-        if (b == B_A) { S.band.off[l] = !S.band.off[l]; snprintf(m, sizeof m, "%s %s", nm, S.band.off[l] ? "off" : "back in"); }
-        else {
-            S.band.solo = S.band.solo == l ? -1 : l;
-            if (S.band.solo >= 0) snprintf(m, sizeof m, "%s alone (X again: everything)", nm); else snprintf(m, sizeof m, "Everything back in");
-        }
+        S.band.off[l] = !S.band.off[l]; snprintf(m, sizeof m, "%s %s", nm, S.band.off[l] ? "off" : "back in");
         app_lock(); band_levels(); app_unlock();
         scr_toast(m, t);
     } else if (b == B_Y) {
@@ -798,12 +835,7 @@ static void press_band(int b, double t)
         bs.inten = PRESET[k % 4];
         app_lock(); md_band_set(B, &bs); app_unlock();
         snprintf(m, sizeof m, "Energy: %s (%d%%)", energy_name(bs.inten), (int)(bs.inten * 100 + 0.5f)); scr_toast(m, t);
-    } else if (b == B_START) {
-        int was;
-        app_lock(); was = md_player_band_on(app.player); md_player_band(app.player, !was); band_levels(); app_unlock();
-        scr_toast(was ? "The band stops" : "The band starts", t);
-        app_log("band: %s (energy %.2f)", was ? "stopped" : "started", bs.inten);
-    } else if (b == B_R2) {
+    } else if (b == B_START) band_start_stop(t); else if (b == B_R2) {
         char name[40], err[96];
         int pad = -1, ci;
         time_t now = time(NULL);
@@ -1159,19 +1191,23 @@ static void knob_dot_xy(int d, int *x, int *y)
     *x = (int)floor(22 + 19 * sin(ang)) - 2; *y = (int)floor(21 - 19 * cos(ang)) - 2;
 }
 /* a knob at x, y (its cell's corner): v 0..1, bipolar ones lit from the middle */
-static void draw_knob(UiCanvas *c, int x, int y, float v, int bipolar, int sel, const char *label)
+static void draw_knob_w(UiCanvas *c, int x, int y, int w, float v, int bipolar, int sel, const char *label)
 {
-    int d, sx = x + 10, sy = y + 2, at = (int)(v * 10 + 0.5f);
-    panel(c, x, y, 63, 56, sel ? C_ACTIVE : C_PANEL);
+    int d, sx = x + (w - 43) / 2, sy = y + 2, at = (int)(v * 10 + 0.5f);
+    if (v < 0) v = 0;
+    if (v > 1) v = 1;
+    at = (int)(v * 10 + 0.5f);
+    panel(c, x, y, w, 56, sel ? C_ACTIVE : C_PANEL);
     for (d = 0; d < 11; d++) {
         int dx, ddy, lit = bipolar ? (at >= 5 ? d >= 5 && d <= at : d <= 5 && d >= at) : d <= at && v > 0.001f;
         knob_dot_xy(d, &dx, &ddy);
         ui_blit(c, sx + dx, sy + ddy, 6, 6, g_dot[lit][d]);
     }
     ui_blit(c, sx + 7, sy + 6, 31, 31, g_knob[(int)(v * 40 + 0.5f)]);
-    dtx_c(c, x + 1, 61, y + 42, F_B10B, 12, C_CREAM, label);
-    if (sel) chosen(c, x, y, 63, 56);
+    dtx_c(c, x + 1, w - 2, y + 42, F_B10B, 12, C_CREAM, label);
+    if (sel) chosen(c, x, y, w, 56);
 }
+static void draw_knob(UiCanvas *c, int x, int y, float v, int bipolar, int sel, const char *label) { draw_knob_w(c, x, y, 63, v, bipolar, sel, label); }
 static float ps_norm(const MdPadFx *f, int field)
 {
     switch (field) {
@@ -1256,6 +1292,351 @@ static void draw_padfx(UiCanvas *c)
     if (S.popsel >= PS_BTN) hints(c, bh, UI_EM "A" UI_EN " do it|" UI_EM UI_PAD UI_EN " pick|" UI_EM "Y" UI_EN " hear|" UI_EM "B" UI_EN " back");
     else if (S.popsel == PS_TURN) hints(c, bh, UI_EM UI_PAD UI_EN " pick|" UI_EM "L2" UI_EN " back a step|" UI_EM "R2" UI_EN " next|" UI_EM "Y" UI_EN " hear|" UI_EM "B" UI_EN " back");
     else hints(c, bh, UI_EM UI_PAD UI_EN " pick|" UI_EM "L2" UI_EN " turn down|" UI_EM "R2" UI_EN " turn up|" UI_EM "Y" UI_EN " hear|" UI_EM "B" UI_EN " back");
+}
+
+/* ------------------------------------------------------------------ a band part's sound, and the band's effects */
+
+/* The phone's choices (SOUND_OPTS in js/12-sounds-ui.js, LEADS, GM_PICKS in js/26-samples.js) */
+typedef struct { const char *key, *name; } SndOpt;
+static const SndOpt KIT_OPT[] = { { "gated", "80s gated" }, { "heavy", "Heavy rock" }, { "tight", "Tight electronic" }, { "industrial", "Industrial metal" }, { "brushes", "Brushes" } };
+static const SndOpt BASS_OPT[] = { { "pulse", "Synthwave 8th pulse" }, { "octave", "Octave bounce" }, { "sub", "Deep sub" }, { "pick", "Picked rock bass" }, { "upright", "Upright (plucked)" }, { "grit", "Industrial grind" } };
+static const SndOpt PAD_OPT[] = { { "saw", "Wide saw pad" }, { "choir", "Airy choir" }, { "organ", "Dark organ" }, { "strings", "Strings" }, { "supersaw", "Trance supersaw" }, { "drawbar", "Drawbar organ (wobbly)" } };
+static const SndOpt ARP_OPT[] = { { "square", "Square" }, { "pluck", "Steel pluck" }, { "nylon", "Nylon pluck" }, { "bell", "Glass bell" }, { "supersaw", "Trance supersaw" }, { "lofi", "Lo-fi pocket synth" }, { "organ", "Drawbar organ" } };
+static const SndOpt RHY_OPT[] = { { "chug", "Palm-muted chugs" }, { "gallop", "Gallop" }, { "sustain", "Big power chords" }, { "bossa", "Bossa nova" }, { "twang", "Country boom-chick" }, { "off", "Off" } };
+static const SndOpt AC_OPT[] = { { "pluck", "Steel-string fingerpicking" }, { "nylon", "Nylon fingerpicking" } };
+static const SndOpt TONE_OPT[] = { { "", "The synth guitar" } };
+static const SndOpt LEAD_OPT[] = { { "synth", "Saw synth lead" }, { "guitar", "Overdriven guitar" }, { "square", "Square lead" }, { "brass", "Synth brass" }, { "pluck", "Acoustic pluck" },
+                                   { "bell", "Glass bell" }, { "supersaw", "Trance supersaw" }, { "organ", "Drawbar organ" }, { "nylon", "Nylon guitar" }, { "twang", "Twangy slide guitar" },
+                                   { "lofi", "Lo-fi pocket synth" }, { "choir", "Cinematic choir" } };
+static const int GMP_DRUMS[] = { 0, 8, 16, 24, 25, 26, 32, 40, 48 }, GMP_BASS[] = { 32, 33, 34, 35, 36, 38, 39, 43, 87 },
+                 GMP_PAD[] = { 48, 49, 44, 50, 52, 53, 54, 89, 88, 91, 95, 19, 16, 61, 0, 4 }, GMP_ARP[] = { 0, 4, 5, 6, 8, 9, 10, 11, 12, 13, 46, 45, 24, 25, 108, 114, 80, 81 },
+                 GMP_MEL[] = { 0, 4, 5, 7, 11, 12, 24, 25, 26, 27, 29, 30, 40, 56, 60, 61, 65, 66, 71, 73, 75, 79, 22, 80, 81, 84, 46, 108, 114 },
+                 GMP_AC[] = { 24, 25, 26, 27, 46, 105, 104, 107, 15 }, GMP_GTR[] = { 29, 30, 27, 28, 26, 25, 24, 84 };
+#define NOPT(a) ((int)(sizeof a / sizeof a[0]))
+
+/* a part's choices: its synth sounds, then the sampled ones picked for it, then (not for drums or the guitar's
+   rhythm) all the others. key: the name the phone keeps; group 0 synth, 1 sampled. Returns how many. */
+static char g_okey[160][10];
+static const char *g_oname[160];
+static int g_ogroup[160], g_nfirst;   /* g_nfirst: synth and picked ones, which L2 and R2 go through */
+static int part_opts(int lay, int which)
+{
+    const SndOpt *so = NULL;
+    const int *gp = NULL;
+    int ns = 0, ng = 0, n = 0, k, all = 1, drums = lay == MD_LAY_DRUMS;
+    switch (lay) {
+    case MD_LAY_DRUMS: so = KIT_OPT; ns = NOPT(KIT_OPT); gp = GMP_DRUMS; ng = NOPT(GMP_DRUMS); all = 0; break;
+    case MD_LAY_BASS: so = BASS_OPT; ns = NOPT(BASS_OPT); gp = GMP_BASS; ng = NOPT(GMP_BASS); break;
+    case MD_LAY_PAD: so = PAD_OPT; ns = NOPT(PAD_OPT); gp = GMP_PAD; ng = NOPT(GMP_PAD); break;
+    case MD_LAY_ARP: so = ARP_OPT; ns = NOPT(ARP_OPT); gp = GMP_ARP; ng = NOPT(GMP_ARP); break;
+    case MD_LAY_ACOUSTIC: so = AC_OPT; ns = NOPT(AC_OPT); gp = GMP_AC; ng = NOPT(GMP_AC); break;
+    case MD_LAY_GUITAR:
+        if (which) { so = TONE_OPT; ns = 1; gp = GMP_GTR; ng = NOPT(GMP_GTR); }
+        else { so = RHY_OPT; ns = NOPT(RHY_OPT); all = 0; }
+        break;
+    default: so = LEAD_OPT; ns = NOPT(LEAD_OPT); gp = GMP_MEL; ng = NOPT(GMP_MEL); break;
+    }
+    for (k = 0; k < ns; k++) { snprintf(g_okey[n], sizeof g_okey[n], "%s", so[k].key); g_oname[n] = so[k].name; g_ogroup[n++] = 0; }
+    for (k = 0; k < ng; k++) {
+        snprintf(g_okey[n], sizeof g_okey[n], drums ? "gmd:%d" : "gm:%d", gp[k]);
+        g_oname[n] = snd_label(g_okey[n]); g_ogroup[n++] = 1;
+    }
+    g_nfirst = n;
+    if (all) for (k = 0; k < 128 && n < 160; k++) {
+        int j, had = 0;
+        for (j = 0; j < ng; j++) if (gp[j] == k) had = 1;
+        if (had) continue;
+        snprintf(g_okey[n], sizeof g_okey[n], "gm:%d", k);
+        g_oname[n] = snd_label(g_okey[n]); g_ogroup[n++] = 1;
+    }
+    return n;
+}
+static int is_lead(int lay) { return lay == MD_LAY_LEAD || lay == MD_LAY_RISE; }
+/* the field of the sound a part's choice is kept in */
+static char *snd_field(MdSound *o, int lay, int which)
+{
+    switch (lay) {
+    case MD_LAY_DRUMS: return o->kit;
+    case MD_LAY_BASS: return o->bass;
+    case MD_LAY_PAD: return o->pad;
+    case MD_LAY_ARP: return o->arp;
+    case MD_LAY_ACOUSTIC: return o->ac;
+    case MD_LAY_GUITAR: return which ? o->tone : o->rhythm;
+    default: return NULL;
+    }
+}
+static size_t snd_field_n(int lay, int which) { return lay == MD_LAY_GUITAR && which ? sizeof ((MdSound *)0)->tone : 16; }
+static const char *opt_label(int lay, int which, const char *key)
+{
+    int n = part_opts(lay, which), k;
+    for (k = 0; k < n; k++) if (!strcmp(g_okey[k], key)) return g_oname[k];
+    return snd_label(key);
+}
+static int lead_on(const MdSound *o, const char *key) { int j; for (j = 0; j < o->nleads; j++) if (!strcmp(o->leads[j], key)) return 1; return 0; }
+
+/* a sampled sound chosen here is got ready once it has stayed chosen a moment */
+static void band_want(const char *key, double t)
+{
+    int code = md_gm_code(key);
+    g_want_code[3] = code >= MD_GM ? code : 0; g_want_t[3] = t;
+}
+static void sound_put(MdSound *n)
+{
+    app_lock();
+    if (md_song_set_sound(app.song, n) && app.player) md_player_sound(app.player, app.song);
+    app_unlock();
+}
+static void snd_keep_was(void) { if (!S.snd.have0 && app.song) { md_song_sound(app.song, &S.snd.was); S.snd.have0 = 1; } }
+
+/* the shaping knobs (layFx: openLaySheet in js/13-dice.js), in the phone's ranges */
+enum { PK_LOW, PK_MID, PK_HIGH, PK_TONE, PK_RES, PK_DRIVE, PK_REV, PK_ECHO, PK_PAN, PK_COUNT };
+static const char *const PK_NAME[PK_COUNT] = { "Bass", "Middle", "Treble", "Tone", "Res", "Drive", "Reverb", "Echo", "Pan" };
+static const float PK_LO[PK_COUNT] = { -12, -12, -12, 0, 0, 0, 0, 0, -1 }, PK_HI[PK_COUNT] = { 12, 12, 12, 1, 1, 1, 1, 1, 1 };
+static const double PK_STEP[PK_COUNT] = { 0.5, 0.5, 0.5, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05 };
+static float *pk_field(MdPadFx *f, int k)
+{
+    switch (k) {
+    case PK_LOW: return &f->low; case PK_MID: return &f->mid; case PK_HIGH: return &f->high; case PK_TONE: return &f->tone;
+    case PK_RES: return &f->res; case PK_DRIVE: return &f->drive; case PK_REV: return &f->reverb; case PK_ECHO: return &f->delay;
+    default: return &f->pan;
+    }
+}
+static void pk_short(MdPadFx *f, int k, char *v, size_t n)
+{
+    float x = *pk_field(f, k);
+    if (k <= PK_HIGH) snprintf(v, n, "%s%g", x > 0 ? "+" : "", x);
+    else if (k == PK_TONE) { if (x >= 0.99f) snprintf(v, n, "open"); else { int hz = (int)(180.0 * pow(2.0, x * 6.8) + 0.5); if (hz >= 1000) snprintf(v, n, "%.1fk", hz / 1000.0); else snprintf(v, n, "%d", hz); } }
+    else if (k == PK_PAN) { if (fabsf(x) < 0.03f) snprintf(v, n, "C"); else snprintf(v, n, "%c%d", x < 0 ? 'L' : 'R', (int)floorf(fabsf(x) * 100 + 0.5f)); }
+    else snprintf(v, n, "%d%%", (int)floorf(x * 100 + 0.5f));
+}
+/* a value a step up or down, worked out in double so 0.35 is saved as 0.35 (the phone's steps) */
+static float step_val(float v, double st, int d, float lo, float hi)
+{
+    float x = (float)((floor(v / st + 0.5) + d) * st);
+    if (x < lo) x = lo;
+    if (x > hi) x = hi;
+    if (fabsf(x) < 1e-6f) x = 0;
+    return x;
+}
+
+/* ---- Part sound (X on a Band column): the part's instrument, nine knobs, its level, and buttons ---- */
+enum { PI_INST, PI_INST2, PI_KNOB, PI_PART = PI_KNOB + PK_COUNT, PI_VOL, PI_BTN };
+enum { PSB_ALONE, PSB_RESET, PSB_FX, PSB_COUNT };
+/* where each part of the screen is; ids[] says what each rect is */
+static int part_rects(int r[][4], int *ids)
+{
+    int n = 0, k, guitar = S.snd.part == MD_LAY_GUITAR;
+    static const int BX[PSB_COUNT] = { 3, 108, 213 }, BW[PSB_COUNT] = { 103, 103, 104 };
+    if (guitar) { r[n][0] = 3; r[n][1] = 3; r[n][2] = 155; r[n][3] = 66; ids[n++] = PI_INST; r[n][0] = 162; r[n][1] = 3; r[n][2] = 155; r[n][3] = 66; ids[n++] = PI_INST2; }
+    else { r[n][0] = 3; r[n][1] = 3; r[n][2] = 314; r[n][3] = 66; ids[n++] = PI_INST; }
+    for (k = 0; k < PK_COUNT + 1; k++) { r[n][0] = 3 + 52 * (k % 5); r[n][1] = k < 5 ? 72 : 130; r[n][2] = 50; r[n][3] = 56; ids[n++] = k < PK_COUNT ? PI_KNOB + k : PI_PART; }
+    r[n][0] = 264; r[n][1] = 72; r[n][2] = 53; r[n][3] = 114; ids[n++] = PI_VOL;
+    for (k = 0; k < PSB_COUNT; k++) { r[n][0] = BX[k]; r[n][1] = 189; r[n][2] = BW[k]; r[n][3] = 16; ids[n++] = PI_BTN + k; }
+    return n;
+}
+static const char *part_name(int lay) { static const char *const N[8] = { "Drums", "Bass", "Pad", "Arp", "Guitar", "Lead", "Rising", "Acoustic" }; return N[lay & 7]; }
+/* how the part is now: off, alone, out (another alone), resting (not in this part of the arrangement), playing, stopped */
+static const char *part_state(int lay)
+{
+    MdBandInfo bi;
+    if (S.band.off[lay]) return "off";
+    if (S.band.solo >= 0 && S.band.solo != lay) return "out (another alone)";
+    if (!(S.have && S.ps.band_on)) return S.band.solo == lay ? "alone, stopped" : "stopped";
+    app_lock(); md_band_info(md_player_band_get(app.player), &bi); app_unlock();
+    if (!(bi.layers >> lay & 1)) return lay == MD_LAY_ACOUSTIC ? "resting (plays in acoustic moments)" : "resting";
+    return S.band.solo == lay ? "alone" : "playing";
+}
+static void part_context(char *o, size_t n)
+{
+    int l = S.snd.part;
+    snprintf(o, n, "%s " UI_MID " %d%% " UI_MID " %s", part_name(l), (int)(S.band.mix[l] * 100 + 0.5f), part_state(l));
+}
+static void inst_tile(UiCanvas *c, int x, int y, int w, int h, const char *lab, const char *name, const char *sub, int sel)
+{
+    panel(c, x, y, w, h, sel ? C_ACTIVE : C_PANEL);
+    panel_label(c, x + 6, y + 3, lab);
+    if (ui_text_w(F_B15B, name) <= w - 12) dtx(c, x + 6, y + 17, F_B15B, 17, C_CREAM, name);
+    else ui_wrap(c, x + 6, y + 15, w - 12, 2, F_B11B, C_CREAM, name);
+    dtx_fit(c, x + 6, y + h - 16, w - 12, F_B10S, 12, C_DIM, sub);
+    if (sel) chosen(c, x, y, w, h);
+}
+static void sub_of(const char *key, char *o, size_t n)
+{
+    int code = md_gm_code(key);
+    if (code >= MD_GM) snprintf(o, n, "%s", app.gm ? (md_gm_ready(code) ? "sampled" : "sampled (getting it ready)") : "sampled: no pack here");
+    else snprintf(o, n, "synth");
+}
+static void draw_partsound(UiCanvas *c)
+{
+    int r[24][4], ids[24], n, bh = body_h(), k, l = S.snd.part, sel;
+    MdSound o;
+    MdPadFx *f;
+    char lab[48], v[24], sub[64], hb[200];
+    if (!app.song || !app.player) { S.pop = 0; return; }
+    knob_init();
+    band_init();
+    md_song_sound(app.song, &o);
+    f = &o.lay[l];
+    n = part_rects(r, ids);
+    if (S.popsel >= n) S.popsel = n - 1;
+    sel = ids[S.popsel];
+    /* the instrument */
+    if (is_lead(l)) {
+        char names[200];
+        size_t at = 0;
+        names[0] = 0;
+        for (k = 0; k < o.nleads && at + 4 < sizeof names; k++)
+            at += (size_t)snprintf(names + at, sizeof names - at, "%s%s", k ? ", " : "", opt_label(l, 0, o.leads[k]));
+        snprintf(lab, sizeof lab, o.nleads == 1 ? "VOICE (SHARED BY LEAD AND RISING)" : "%d VOICES TAKING TURNS (LEAD AND RISING)", o.nleads);
+        panel(c, 3, 3, 314, 66, sel == PI_INST ? C_ACTIVE : C_PANEL);
+        panel_label(c, 9, 6, lab);
+        ui_wrap(c, 9, 19, 302, 3, F_B11B, C_CREAM, names);
+        if (sel == PI_INST) chosen(c, 3, 3, 314, 66);
+    } else if (l == MD_LAY_GUITAR) {
+        inst_tile(c, 3, 3, 155, 66, "RHYTHM", opt_label(l, 0, o.rhythm), "how it plays", sel == PI_INST);
+        sub_of(o.tone, sub, sizeof sub);
+        inst_tile(c, 162, 3, 155, 66, "PLAYED ON", opt_label(l, 1, o.tone), o.tone[0] ? sub : "synth", sel == PI_INST2);
+    } else {
+        const char *key = snd_field(&o, l, 0);
+        sub_of(key, sub, sizeof sub);
+        inst_tile(c, 3, 3, 314, 66, l == MD_LAY_DRUMS ? "KIT" : "INSTRUMENT", opt_label(l, 0, key), sub, sel == PI_INST);
+    }
+    /* the knobs */
+    for (k = 0; k < PK_COUNT; k++) {
+        int q = 1 + (l == MD_LAY_GUITAR) + k, s1 = sel == PI_KNOB + k;
+        float x = *pk_field(f, k), nv = k <= PK_HIGH ? (x + 12) / 24 : k == PK_PAN ? (x + 1) / 2 : x;
+        if (s1) {
+            pk_short(f, k, v, sizeof v);
+            snprintf(lab, sizeof lab, "%s %s", PK_NAME[k], v);
+            if (ui_text_w(F_B10B, lab) > 46) snprintf(lab, sizeof lab, "%s", v);
+        }
+        draw_knob_w(c, r[q][0], r[q][1], 50, nv, k <= PK_HIGH || k == PK_PAN, s1, s1 ? lab : PK_NAME[k]);
+    }
+    /* on, off or alone */
+    {
+        int q = 1 + (l == MD_LAY_GUITAR) + PK_COUNT, s1 = sel == PI_PART;
+        const char *st = S.band.off[l] ? "Off" : S.band.solo == l ? "Alone" : "On";
+        panel(c, r[q][0], r[q][1], 50, 56, s1 ? C_ACTIVE : C_PANEL);
+        dtx_c(c, r[q][0] + 1, 48, r[q][1] + 8, F_B10B, 12, C_DIM, "Part");
+        dtx_c(c, r[q][0] + 1, 48, r[q][1] + 26, F_B15B, 17, S.band.off[l] ? C_DIM : S.band.solo == l ? C_AMBER : C_CREAM, st);
+        if (s1) chosen(c, r[q][0], r[q][1], 50, 56);
+    }
+    /* the level: its setting, and the part as heard in amber */
+    {
+        int x = 264, y = 72, set = S.band.mix[l] > 0 ? (int)(S.band.mix[l] * 14 + 0.5f) : 0, sy, live, out = S.band.off[l] || (S.band.solo >= 0 && S.band.solo != l);
+        live = S.have && S.ps.band_on && !out ? (int)(S.band.mix[l] * S.blv[l] * 14 + 0.5f) : 0;
+        if (live == 0 && S.have && S.ps.band_on && !out && S.blv[l] > 0.05f && set > 0) live = 1;
+        panel(c, x, y, 53, 114, sel == PI_VOL ? C_ACTIVE : C_PANEL);
+        for (k = 0; k < 14; k++) seg(c, 273, 162 - 6 * k, 14, 4, k < set, k < live ? C_AMBER : C_GOLD, C_DASH);
+        ui_fill(c, 301, 78, 2, 88, C_BADGE);
+        sy = 78 + (int)((1 - S.band.mix[l]) * 80 + 0.5f);
+        ui_round(c, 293, sy, 18, 8, 2, C_CREAM);
+        snprintf(lab, sizeof lab, "%d%%", (int)(S.band.mix[l] * 100 + 0.5f));
+        dtx_c(c, x + 1, 51, 171, F_B10B, 12, C_CREAM, sel == PI_VOL ? lab : "Level");
+        if (sel == PI_VOL) chosen(c, x, y, 53, 114);
+    }
+    /* the buttons */
+    for (k = 0; k < PSB_COUNT; k++) {
+        int *q = r[n - PSB_COUNT + k], s1 = sel == PI_BTN + k;
+        const char *bl = k == PSB_ALONE ? (S.band.solo == l ? "Everything back" : "Alone") : k == PSB_RESET ? "Reset shaping" : "Band effects";
+        panel(c, q[0], q[1], q[2], q[3], s1 ? C_ACTIVE : C_PANEL);
+        dtx_c(c, q[0] + 2, q[2] - 4, q[1] + 2, F_B10S, 12, C_CREAM, bl);
+        if (s1) chosen(c, q[0], q[1], q[2], q[3]);
+    }
+    {
+        const char *st = S.have && S.ps.band_on ? "stop" : "start";
+        if (sel == PI_INST || sel == PI_INST2) {
+            if (is_lead(l)) snprintf(hb, sizeof hb, UI_EM "A" UI_EN " choose voices|" UI_EM UI_PAD UI_EN " pick|" UI_EM "Start" UI_EN " %s|" UI_EM "B" UI_EN " back", st);
+            else snprintf(hb, sizeof hb, UI_EM "L2 R2" UI_EN " change|" UI_EM "A" UI_EN " list|" UI_EM UI_PAD UI_EN " pick|" UI_EM "Start" UI_EN " %s|" UI_EM "B" UI_EN " back", st);
+        } else if (sel >= PI_BTN || sel == PI_PART)
+            snprintf(hb, sizeof hb, UI_EM "A" UI_EN " %s|" UI_EM UI_PAD UI_EN " pick|" UI_EM "Y" UI_EN " alone|" UI_EM "Start" UI_EN " %s|" UI_EM "B" UI_EN " back", sel == PI_PART ? "on/off" : "do it", st);
+        else snprintf(hb, sizeof hb, UI_EM UI_PAD UI_EN " pick|" UI_EM "L2" UI_EN " down|" UI_EM "R2" UI_EN " up|" UI_EM "Y" UI_EN " alone|" UI_EM "Start" UI_EN " %s|" UI_EM "B" UI_EN " back", st);
+    }
+    hints(c, bh, hb);
+}
+/* the list of a part's sounds (A on the instrument) */
+static void draw_snd_list(UiCanvas *c)
+{
+    static Row rr[160];
+    int n = part_opts(S.snd.part, S.snd.which), k, bh = body_h(), l = S.snd.part;
+    MdSound o;
+    const char *cur;
+    char ttl[64];
+    md_song_sound(app.song, &o);
+    cur = is_lead(l) ? NULL : snd_field(&o, l, S.snd.which);
+    if (S.snd.lsel >= n) S.snd.lsel = n - 1;
+    for (k = 0; k < n; k++) {
+        int on = cur ? !strcmp(cur, g_okey[k]) : lead_on(&o, g_okey[k]);
+        rr[k] = row(g_oname[k], is_lead(l) ? (on ? "on" : "off") : on ? "chosen" : NULL);
+        rr[k].sub = g_ogroup[k] ? (k < g_nfirst ? "sampled" : "sampled, all") : NULL;
+        if (on) rr[k].dot = 1, rr[k].col = C_AMBER;
+    }
+    if (is_lead(l)) snprintf(ttl, sizeof ttl, "Voices for the lead and rising melodies");
+    else if (l == MD_LAY_GUITAR) snprintf(ttl, sizeof ttl, S.snd.which ? "The guitar plays on" : "How the guitar plays");
+    else snprintf(ttl, sizeof ttl, "%s sound", part_name(l));
+    scr_box(c, 6, 4, 308, bh - 8, ttl);
+    scr_rows(c, rr, n, S.snd.lsel, 10, 5 + scr_box_title_h(), 294, bh - 12 - scr_box_title_h());
+    hints(c, bh, is_lead(l) ? UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "L2 R2" UI_EN " page|" UI_EM "A" UI_EN " on/off|" UI_EM "B" UI_EN " done"
+                            : UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "L2 R2" UI_EN " page|" UI_EM "A" UI_EN " choose|" UI_EM "B" UI_EN " back");
+}
+
+/* ---- Band effects: the effects on the whole band (st.fx, st.gate; js/18-controls.js) ---- */
+enum { FX_REVERB, FX_ECHO, FX_REPEATS, FX_DRIVE, FX_PUMP, FX_WIDTH, FX_WARMTH, FX_GATE, FX_DEFAULTS, FX_PUTBACK, FX_PART, FX_COUNT };
+static float *fx_field(MdSound *o, int k)
+{
+    switch (k) {
+    case FX_REVERB: return &o->reverb; case FX_ECHO: return &o->delay; case FX_REPEATS: return &o->feedback; case FX_DRIVE: return &o->drive;
+    case FX_PUMP: return &o->sidechain; case FX_WIDTH: return &o->width; default: return &o->warmth;
+    }
+}
+static int fx_rects(int r[][4])
+{
+    int n = 0, k;
+    for (k = 0; k < 8; k++) { r[n][0] = 3 + 79 * (k % 4); r[n][1] = k < 4 ? 72 : 130; r[n][2] = 77; r[n][3] = 56; n++; }
+    for (k = 0; k < 3; k++) { r[n][0] = 3 + 105 * k; r[n][1] = 189; r[n][2] = k == 2 ? 104 : 103; r[n][3] = 16; n++; }
+    return n;
+}
+static void draw_bandfx(UiCanvas *c)
+{
+    static const char *const NAME[7] = { "Reverb", "Echo", "Repeats", "Drive", "Pumping", "Width", "Warmth" };
+    static const char *const SAY[FX_COUNT] = {
+        "Reverb: the room the whole band plays in.", "Echo: a dotted-eighth echo on the band.", "Echo repeats: how many times the echo comes back.",
+        "Guitar drive: how hard the rhythm guitar is distorted.", "Pumping: the bass and pad duck under each kick. A lot of it can sound thin.",
+        "Stereo width: how wide the band is.", "Warmth: darkens the tops. Less is brighter.", "Gated reverb on the snare: the big 80s snare.",
+        "Phone's defaults: reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on.",
+        "Put back: the effects as they were when the song was loaded.", "The sound of the part you came from." };
+    int r[16][4], n = fx_rects(r), bh = body_h(), k, sel;
+    MdSound o;
+    char lab[48], v[24];
+    if (!app.song) { S.pop = 0; return; }
+    knob_init();
+    snd_keep_was();
+    md_song_sound(app.song, &o);
+    if (S.popsel >= n) S.popsel = n - 1;
+    sel = S.popsel;
+    panel(c, 3, 3, 314, 66, C_PANEL);
+    panel_label(c, 9, 6, "BAND EFFECTS");
+    dtx_r(c, 311, 6, F_B9S, 11, C_DIM, "saved for the phone");
+    ui_wrap(c, 9, 20, 302, 3, F_B11S, C_CREAM, SAY[sel]);
+    for (k = 0; k < 7; k++) {
+        float x = *fx_field(&o, k);
+        if (sel == k) snprintf(lab, sizeof lab, "%s %d%%", NAME[k], (int)floorf(x * 100 + 0.5f));
+        draw_knob_w(c, r[k][0], r[k][1], 77, x, 0, sel == k, sel == k ? lab : NAME[k]);
+    }
+    panel(c, r[FX_GATE][0], r[FX_GATE][1], 77, 56, sel == FX_GATE ? C_ACTIVE : C_PANEL);
+    dtx_c(c, r[FX_GATE][0] + 1, 75, r[FX_GATE][1] + 8, F_B10B, 12, C_DIM, "Gated reverb");
+    dtx_c(c, r[FX_GATE][0] + 1, 75, r[FX_GATE][1] + 26, F_B15B, 17, o.gate ? C_CREAM : C_DIM, o.gate ? "On" : "Off");
+    if (sel == FX_GATE) chosen(c, r[FX_GATE][0], r[FX_GATE][1], 77, 56);
+    for (k = 0; k < 3; k++) {
+        int *q = r[FX_DEFAULTS + k], s1 = sel == FX_DEFAULTS + k;
+        if (k == 2) snprintf(v, sizeof v, S.snd.from == 12 ? "%s sound" : "Back to Band", part_name(S.snd.part));
+        panel(c, q[0], q[1], q[2], q[3], s1 ? C_ACTIVE : C_PANEL);
+        dtx_c(c, q[0] + 2, q[2] - 4, q[1] + 2, F_B10S, 12, C_CREAM, k == 0 ? "Phone's defaults" : k == 1 ? "Put back" : v);
+        if (s1) chosen(c, q[0], q[1], q[2], q[3]);
+    }
+    if (sel >= FX_GATE) hints(c, bh, UI_EM "A" UI_EN " do it|" UI_EM UI_PAD UI_EN " pick|" UI_EM "Start" UI_EN " band|" UI_EM "B" UI_EN " back");
+    else hints(c, bh, UI_EM UI_PAD UI_EN " pick|" UI_EM "L2" UI_EN " turn down|" UI_EM "R2" UI_EN " turn up|" UI_EM "Start" UI_EN " band|" UI_EM "B" UI_EN " back");
+    (void)v;
 }
 
 /* ------------------------------------------------------------------ making a pad fit another (the fitting sheet, js/21-fit.js) */
@@ -2386,9 +2767,9 @@ static void press_rec_pop(int b, double t)
 static void put_fx(int pad, const MdPadFx *fx) { app_lock(); md_song_set_pad_fx(app.song, pad, fx); app_unlock(); }
 
 /* the D-pad on Pad sound: to the nearest thing that way */
-static int ps_move(int from, int dx, int dy_)
+static int rect_move(int r[][4], int n, int from, int dx, int dy_)
 {
-    int r[16][4], n = ps_rects(r), k, best = from, bs = 1 << 30;
+    int k, best = from, bs = 1 << 30;
     int cx = r[from][0] * 2 + r[from][2], cy = r[from][1] * 2 + r[from][3];
     for (k = 0; k < n; k++) {
         int ox = r[k][0] * 2 + r[k][2] - cx, oy = r[k][1] * 2 + r[k][3] - cy, along = ox * dx + oy * dy_, side = dx ? abs(oy) : abs(ox), sc;
@@ -2398,6 +2779,7 @@ static int ps_move(int from, int dx, int dy_)
     }
     return best;
 }
+static int ps_move(int from, int dx, int dy_) { int r[16][4], n = ps_rects(r); return rect_move(r, n, from, dx, dy_); }
 static void press_padsound(int b, double t, const MdPadInfo *pi, const MdCatchInfo *ci)
 {
     int r[16][4], n = ps_rects(r), ids[5], nb = ps_buttons(ids), sel = S.popsel;
@@ -2464,6 +2846,175 @@ static void press_padsound(int b, double t, const MdPadInfo *pi, const MdCatchIn
     if (b == B_Y && app.player) { app_lock(); md_player_pad_now(app.player, S.sel); app_unlock(); }
     else if (b == B_B) S.pop = 0;
     if (b != B_A) S.sure = 0;
+}
+static void band_start_stop(double t)
+{
+    int was;
+    MdBandSet bs;
+    app_lock(); was = md_player_band_on(app.player); md_player_band(app.player, !was); band_levels(); md_band_get(md_player_band_get(app.player), &bs); app_unlock();
+    scr_toast(was ? "The band stops" : "The band starts", t);
+    app_log("band: %s (energy %.2f)", was ? "stopped" : "started", bs.inten);
+}
+/* the band's levels are kept for the phone (as the Band screen's) */
+static void part_level(int l, int d)
+{
+    MdBandSet bs;
+    MdBand *B = md_player_band_get(app.player);
+    S.band.mix[l] = clampf(roundf(S.band.mix[l] * 20 + d) / 20, 0, 1);
+    app_lock(); md_band_get(B, &bs); bs.mix[l] = S.band.mix[l]; md_band_set(B, &bs); band_levels(); app_unlock();
+}
+static void part_alone(int l, double t)
+{
+    char m[96];
+    S.band.solo = S.band.solo == l ? -1 : l;
+    if (S.band.solo >= 0) snprintf(m, sizeof m, "%s alone", part_name(l)); else snprintf(m, sizeof m, "Everything back in");
+    app_lock(); band_levels(); app_unlock();
+    scr_toast(m, t);
+}
+/* a part's sound one step along its synth and picked sampled sounds */
+static void part_cycle(int l, int which, int d, double t)
+{
+    MdSound o;
+    char *f, m[96];
+    int n, k, at = -1;
+    md_song_sound(app.song, &o);
+    f = snd_field(&o, l, which);
+    if (!f) return;
+    part_opts(l, which);
+    n = g_nfirst;
+    for (k = 0; k < n; k++) if (!strcmp(g_okey[k], f)) at = k;
+    at = at < 0 ? (d > 0 ? 0 : n - 1) : (at + d + n) % n;
+    snprintf(f, snd_field_n(l, which), "%s", g_okey[at]);
+    sound_put(&o);
+    band_want(g_okey[at], t);
+    snprintf(m, sizeof m, "%s: %s", part_name(l), g_oname[at]);
+    scr_toast(m, t);
+}
+static void press_snd_list(int b, double t)
+{
+    int l = S.snd.part, n = part_opts(l, S.snd.which), page = 8;
+    MdSound o;
+    char m[96];
+    if (b == B_UP) S.snd.lsel = (S.snd.lsel + n - 1) % n;
+    else if (b == B_DOWN) S.snd.lsel = (S.snd.lsel + 1) % n;
+    else if (b == B_L2 || b == B_LEFT) S.snd.lsel = S.snd.lsel >= page ? S.snd.lsel - page : 0;
+    else if (b == B_R2 || b == B_RIGHT) S.snd.lsel = S.snd.lsel + page < n ? S.snd.lsel + page : n - 1;
+    else if (b == B_B) S.pop = 12;
+    else if (b == B_START) band_start_stop(t);
+    else if (b == B_A) {
+        const char *key = g_okey[S.snd.lsel];
+        md_song_sound(app.song, &o);
+        if (is_lead(l)) {   /* switched on or off, in the phone's order: its synth voices, then the sampled ones as added */
+            MdSound q = o;
+            int on = lead_on(&o, key), j, k;
+            if (on && o.nleads <= 1) { scr_toast("Keep at least one voice on", t); return; }
+            if (!on && o.nleads >= MD_BAND_LEADS) { scr_toast("That's as many voices as there can be", t); return; }
+            q.nleads = 0;
+            for (k = 0; k < NOPT(LEAD_OPT); k++) {
+                int want = !strcmp(LEAD_OPT[k].key, key) ? !on : lead_on(&o, LEAD_OPT[k].key);
+                if (want) snprintf(q.leads[q.nleads++], sizeof q.leads[0], "%s", LEAD_OPT[k].key);
+            }
+            for (j = 0; j < o.nleads; j++) if (!strncmp(o.leads[j], "gm:", 3) && strcmp(o.leads[j], key)) snprintf(q.leads[q.nleads++], sizeof q.leads[0], "%s", o.leads[j]);
+            if (!on && !strncmp(key, "gm:", 3)) snprintf(q.leads[q.nleads++], sizeof q.leads[0], "%s", key);
+            sound_put(&q);
+            if (!on) band_want(key, t);
+            snprintf(m, sizeof m, "%s %s", g_oname[S.snd.lsel], on ? "off" : "on: it takes turns");
+            scr_toast(m, t);
+            return;
+        }
+        snprintf(snd_field(&o, l, S.snd.which), snd_field_n(l, S.snd.which), "%s", key);
+        sound_put(&o);
+        band_want(key, t);
+        snprintf(m, sizeof m, "%s: %s", part_name(l), g_oname[S.snd.lsel]);
+        scr_toast(m, t);
+        S.pop = 12;
+    }
+}
+static void press_partsound(int b, double t)
+{
+    int r[24][4], ids[24], n, l = S.snd.part, sel;
+    MdSound o;
+    if (!app.song || !app.player) { S.pop = 0; return; }
+    n = part_rects(r, ids);
+    if (S.popsel >= n) S.popsel = n - 1;
+    sel = ids[S.popsel];
+    if (b <= B_RIGHT) { S.popsel = rect_move(r, n, S.popsel, b == B_LEFT ? -1 : b == B_RIGHT ? 1 : 0, b == B_UP ? -1 : b == B_DOWN ? 1 : 0); return; }
+    if (b == B_B) { S.pop = 0; return; }
+    if (b == B_START) { band_start_stop(t); return; }
+    if (b == B_Y) { part_alone(l, t); return; }
+    if (sel == PI_INST || sel == PI_INST2) {
+        int which = sel == PI_INST2;
+        if (b == B_A) {
+            MdSound q;
+            const char *f;
+            int k, m = part_opts(l, which);
+            md_song_sound(app.song, &q);
+            f = is_lead(l) ? q.leads[0] : snd_field(&q, l, which);
+            S.snd.which = which; S.snd.lsel = 0;
+            for (k = 0; k < m; k++) if (!strcmp(g_okey[k], f)) { S.snd.lsel = k; break; }
+            S.pop = 14;
+        } else if ((b == B_L2 || b == B_R2) && !is_lead(l)) part_cycle(l, which, b == B_R2 ? 1 : -1, t);
+        else if (b == B_L2 || b == B_R2) scr_toast("A: choose the voices", t);
+        return;
+    }
+    if (sel >= PI_KNOB && sel < PI_KNOB + PK_COUNT && (b == B_L2 || b == B_R2)) {
+        int k = sel - PI_KNOB;
+        float *p, x;
+        md_song_sound(app.song, &o);
+        p = pk_field(&o.lay[l], k);
+        x = step_val(*p, PK_STEP[k], b == B_R2 ? 1 : -1, PK_LO[k], PK_HI[k]);
+        if (x != *p) { *p = x; sound_put(&o); }
+        return;
+    }
+    if (sel == PI_VOL && (b == B_L2 || b == B_R2 || b == B_A)) { if (b != B_A) part_level(l, b == B_R2 ? 1 : -1); return; }
+    if (sel == PI_PART && (b == B_A || b == B_L2 || b == B_R2)) {
+        char m[64];
+        S.band.off[l] = !S.band.off[l];
+        app_lock(); band_levels(); app_unlock();
+        snprintf(m, sizeof m, "%s %s", part_name(l), S.band.off[l] ? "off" : "back in");
+        scr_toast(m, t);
+        return;
+    }
+    if (b == B_A && sel >= PI_BTN) {
+        int k = sel - PI_BTN;
+        if (k == PSB_ALONE) part_alone(l, t);
+        else if (k == PSB_RESET) {
+            md_song_sound(app.song, &o);
+            md_pad_fx_default(&o.lay[l]);
+            sound_put(&o);
+            scr_toast("Its shaping is back to normal", t);
+        } else { S.pop = 13; S.popsel = 0; S.snd.from = 12; }
+    }
+}
+static void press_bandfx(int b, double t)
+{
+    int r[16][4], n = fx_rects(r), sel;
+    MdSound o;
+    if (!app.song) { S.pop = 0; return; }
+    snd_keep_was();
+    if (S.popsel >= n) S.popsel = n - 1;
+    sel = S.popsel;
+    if (b <= B_RIGHT) { S.popsel = rect_move(r, n, sel, b == B_LEFT ? -1 : b == B_RIGHT ? 1 : 0, b == B_UP ? -1 : b == B_DOWN ? 1 : 0); return; }
+    if (b == B_B) { S.pop = S.snd.from == 12 ? 12 : 0; S.popsel = 0; return; }
+    if (b == B_START && app.player) { band_start_stop(t); return; }
+    md_song_sound(app.song, &o);
+    if (sel < FX_GATE && (b == B_L2 || b == B_R2)) {
+        float *p = fx_field(&o, sel), x = step_val(*p, 0.05, b == B_R2 ? 1 : -1, 0, 1);
+        if (x != *p) { *p = x; sound_put(&o); }
+        return;
+    }
+    if (sel == FX_GATE && (b == B_A || b == B_L2 || b == B_R2)) { o.gate = !o.gate; sound_put(&o); scr_toast(o.gate ? "Gated reverb on" : "Gated reverb off", t); return; }
+    if (b != B_A) return;
+    if (sel == FX_DEFAULTS) {   /* the phone's st.fx to start with (js/00-core.js) */
+        o.reverb = 0.35f; o.delay = 0.25f; o.feedback = 0.35f; o.drive = 0.6f; o.sidechain = 0.6f; o.width = 0.6f; o.warmth = 0.5f; o.gate = 1;
+        sound_put(&o);
+        scr_toast("The phone's default effects", t);
+    } else if (sel == FX_PUTBACK) {
+        o.reverb = S.snd.was.reverb; o.delay = S.snd.was.delay; o.feedback = S.snd.was.feedback; o.drive = S.snd.was.drive;
+        o.sidechain = S.snd.was.sidechain; o.width = S.snd.was.width; o.warmth = S.snd.was.warmth; o.gate = S.snd.was.gate;
+        sound_put(&o);
+        scr_toast("The effects as they were loaded", t);
+    } else if (sel == FX_PART) { S.pop = S.snd.from == 12 ? 12 : 0; S.popsel = 0; }
 }
 static void press_pads(int b, double t)
 {
@@ -2895,6 +3446,9 @@ void scr_draw(UiCanvas *c, int s, double t)
     if (s == S_PADS && S.pop == 1) { draw_padfx(c); return; }
     if (s == S_PADS && S.pop == 10) { draw_fit(c); return; }
     if (s == S_SONG && S.pop >= 7) { draw_cells(c); return; }
+    if (s == S_BAND && S.pop == 12) { draw_partsound(c); return; }
+    if (s == S_BAND && S.pop == 13) { draw_bandfx(c); return; }
+    if (s == S_BAND && S.pop == 14) { draw_snd_list(c); return; }
     switch (s) {
     case S_PADS: draw_pads(c); break;
     case S_BAND: draw_band(c, t); break;

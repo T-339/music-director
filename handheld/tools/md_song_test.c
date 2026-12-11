@@ -133,6 +133,80 @@ out:
     md_song_free(S);
 }
 
+/* the same sound, field by field (the names' unused ends can differ) */
+static int snd_same(const MdSound *a, const MdSound *b, char *why, size_t n)
+{
+    int i;
+    #define F(x) if (a->x != b->x) { snprintf(why, n, #x " %g/%g", (double)a->x, (double)b->x); return 0; }
+    #define S_(x) if (strcmp(a->x, b->x)) { snprintf(why, n, #x " %s/%s", a->x, b->x); return 0; }
+    F(reverb) F(delay) F(feedback) F(drive) F(sidechain) F(width) F(warmth) F(gate) F(nleads)
+    S_(kit) S_(bass) S_(pad) S_(arp) S_(ac) S_(rhythm) S_(tone)
+    for (i = 0; i < a->nleads; i++) S_(leads[i])
+    for (i = 0; i < 8; i++) { F(lay[i].low) F(lay[i].mid) F(lay[i].high) F(lay[i].tone) F(lay[i].res) F(lay[i].drive) F(lay[i].reverb) F(lay[i].delay) F(lay[i].pan) }
+    #undef F
+    #undef S_
+    return 1;
+}
+
+/* Build 5.4: the band's sounds and effects (Part sound, Band effects) saved in the phone's places */
+static void build54(const char *text, size_t len)
+{
+    char err[200];
+    MdSong *S = md_song_load(text, len, err, sizeof err), *S2;
+    MdSound o, n, g;
+    MdJson *r1, *s1o;
+    const MdJson *s1, *lf, *ld;
+    char *t2, *t3;
+    size_t n2, n3;
+    if (!S) { CHECK(0, "Build 5.4: the backup loads (%s)", err); return; }
+    E = md_create(44100, 32, 7);
+    P = md_player_new(E, S, 7);
+    md_song_sound(S, &o);
+    n = o;
+    CHECK(md_song_set_sound(S, &n) == 0 && md_song_changes(S) == 0, "the band's sounds untouched: nothing new to save");
+    n.reverb = 0.2f; n.gate = 0; n.sidechain = 0.25f;
+    n.lay[MD_LAY_LEAD].reverb = 0; n.lay[MD_LAY_LEAD].high = -6;
+    snprintf(n.arp, sizeof n.arp, "pluck"); snprintf(n.pad, sizeof n.pad, "strings"); snprintf(n.tone, sizeof n.tone, "gm:29");
+    n.nleads = 2; snprintf(n.leads[0], sizeof n.leads[0], "brass"); snprintf(n.leads[1], sizeof n.leads[1], "gm:73");
+    CHECK(md_song_set_sound(S, &n) == 1 && md_song_changes(S) > 0, "changed on Part sound and Band effects: something to save");
+    md_player_sound(P, S);
+    {
+        MdBandSet b;
+        md_band_get(md_player_band_get(P), &b);
+        CHECK(md_settings(E)->reverb == 0.2f && !md_settings(E)->gate && md_settings(E)->sidechain == 0.25f && b.nleads == 2 &&
+              !strcmp(b.leads[1], "gm:73") && b.arp_inst == md_inst_from_name("pluck"), "and the band plays them now");
+    }
+    t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err);
+    CHECK(t2 != NULL, "and it saves (%s)", t2 ? "ok" : err);
+    if (!t2) goto out;
+    r1 = md_json_parse(t2, n2, NULL, 0);
+    s1 = st_of(r1, &s1o);
+    lf = md_json_get(md_json_get(s1, "layFx"), "lead");
+    ld = md_json_get(s1, "leads");
+    CHECK(s1 && md_json_get(md_json_get(s1, "fx"), "reverb")->num == 0.2 && md_json_get(s1, "gate")->type == MDJ_FALSE &&
+          lf && md_json_get(lf, "reverb")->num == 0 && md_json_get(lf, "high")->num == -6 &&
+          !strcmp(md_json_str(md_json_get(s1, "arpInst")), "pluck") && !strcmp(md_json_str(md_json_get(s1, "padInst")), "strings") &&
+          !strcmp(md_json_str(md_json_get(s1, "gtrTone")), "gm:29") && ld && md_json_truthy(md_json_get(ld, "brass")) &&
+          md_json_truthy(md_json_get(ld, "gm:73")) && !md_json_truthy(md_json_get(ld, "synth")),
+          "the phone's settings have them: reverb 0.2, gated reverb off, lead's reverb off and treble -6, pluck arp, strings pad, leads brass and gm:73");
+    md_json_free(s1o); md_json_free(r1);
+    S2 = md_song_load(t2, n2, err, sizeof err);
+    CHECK(S2 != NULL, "the save loads again");
+    if (S2) {
+        char why[80] = "";
+        md_song_sound(S2, &g);
+        CHECK(snd_same(&g, &n, why, sizeof why), "with the band's sounds as they were left%s%s", why[0] ? ": " : "", why);
+        t3 = md_song_save(S2, t2, n2, 0, &n3, err, sizeof err);
+        CHECK(t3 && n3 == n2 && !memcmp(t3, t2, n2), "and saving it again changes nothing");
+        free(t3);
+        md_song_free(S2);
+    }
+    free(t2);
+out:
+    md_player_free(P); md_destroy(E); P = NULL; E = NULL;
+    md_song_free(S);
+}
+
 static void build33(const char *text, size_t len)
 {
     char err[200], nm[64];
@@ -757,6 +831,7 @@ int main(int argc, char **argv)
 done:
     build33(text, len);
     build51(text, len);
+    build54(text, len);
     free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);
