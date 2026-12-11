@@ -35,12 +35,10 @@ straight away instead.
    again" on the button.
 
 8. **A way back from Edit notes to Pad sound, and "back" in general** (Terry). Edit notes opens in Compose, which
-   Terry likes, but there's no visible way back: R1's last row goes to Pads, not Pad sound, and B Y X A are note
-   buttons there. Terry held L1 and went round by Pads. Wanted: from any screen opened from another (Edit notes from
-   Pad sound, Part sound from Band, and so on), an obvious way back to where you came from, like leaving a menu.
-   Ideas: a quick tap of L1 goes back to the screen you came from (it already goes to the last screen, so make Edit
-   notes count Pad sound as that); the hints say "L1 back"; R1's "Back to Pads" becomes "Back to Pad sound" (Edit
-   pad, item 6), with the pad still picked, still asking first if there are unwritten changes. Check every screen
-   and pop-up opened from another for the same.
+   Terry likes, but there's no visible way back. Terry found that a quick tap of L1 goes back to the last screen
+   (works everywhere, "works perfectly already"), so this is about showing it and landing in the right place:
+   from Edit notes a tap of L1 should open Pad sound (Edit pad, item 6) on that pad, not just Pads; the hints say
+   "L1 back" where it helps; R1's "Back to Pads" becomes "Back to Pad sound", still asking first if there are
+   unwritten changes. Check other screens opened from a pop-up land back in it too.
 
 ## Done
