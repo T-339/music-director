@@ -18,6 +18,7 @@ Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 | `md_inst.c` | The instruments, drums, pads, bass and guitar chords, each one a port of its JavaScript recipe |
 | `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement. Also what the handheld's screens use: pad and catch details, moving pads, pad sound settings, stars, play now, stop all pads, a catch played alone, and saving those changes back as a backup the phone loads (`md_song_save`). Recording pads into a section (`md_player_record`, `md_player_record_stop`, or the three steps `md_player_record_take`, `md_song_take_prepare` and `md_song_take_commit` so the sound isn't held up), saved into the backup's song as the web app writes it. Putting a catch on a pad and emptying pads (`md_song_put_on_pad`, `md_song_empty_pad`, `md_player_pad_cleared`), keeping or leaving out a catch's layers (`md_song_set_keep`), the song line (`md_song_line_insert`, `md_song_line_remove`) and undoing a section's last take (`md_song_takes`, `md_song_undo_take`). Build 3.1: a pad's turnaround (`md_song_set_turn`), a section's single bars (`md_song_bar_entries`, `md_song_bar_repeat`, `md_song_bar_delete`, `md_player_section_from`), clearing a section (`md_song_section_clear`), and the ready-made song lines (`md_song_line_pattern`, `md_song_line_clear`). Build 3.2: the grid of single pads in a section's bars (`md_song_cell_rows`, `md_song_cell_grid`, and `md_song_cells_mark`, `_delete`, `_add`, `_swap`, `_turn`, `_undo`). All saved as the web app writes them |
 | `md_band.h`, `md_band.c` | The band (Phase 3): a port of the web app's composer (`js/02-composer.js`), its band brain (`js/03-brain.js`) and the catch (`js/05-capture.js`). It plays each step through the engine with the song's key, scale, chords, lead list, instruments and mix; it keeps the last notes it played so the last bars can be caught as a catch the phone loads. The song player runs it (`md_player_band`, `md_player_band_get`, `md_player_band_levels`, `md_player_band_catch`); the engine adds the band's layer strips (`md_set_layer_fx`) and a note's pan (`md_note_pan`) |
+| `md_gm.c` | The phone's sampled instruments (Build 5.1): reads `md-gm.pack` (`md_gm_open`), gets an instrument's or kit's recordings ready (`md_gm_prepare`, or later from the program's own thread: `md_gm_later`, `md_gm_prepare_wanted`), and plays a note as the web app's `gmNote` does. Sounds are numbers: `MD_GM + program`, `MD_GMD + kit` (`md_gm_code`, `md_gm_key`, `md_gm_name`). md-core has no decoder: the program passes one in |
 | `md_json.h`, `md_json.c` | A small JSON reader for the backup file, and a writer that gives what `JSON.stringify` would |
 
 The tools that test it are in `handheld/tools/`:
@@ -25,6 +26,8 @@ The tools that test it are in `handheld/tools/`:
 | File | What it does |
 |---|---|
 | `md_render.c` | Plays a little text score through md-core and writes a WAV file |
+| `make_gm_pack.py` | Makes `build/md-gm.pack` from the phone's `sounds/gm` (`make` does it) |
+| `gm_decode.c` | The Ogg Vorbis decoder the tools give md-core (stb_vorbis), and where they find the pack |
 | `web_harness.html`, `web_render.js` | Play the same score through the web app's own code in headless Chromium |
 | `compare.py` | Renders every test case both ways and compares loudness, how the loudness moves, and tone |
 | `md_play.c` | Plays a backup's song, one section or some pads through md-core and writes a WAV file |
@@ -65,8 +68,9 @@ energy, parts and instruments, then how many notes each part played), `-catch N 
 the end and save the backup with the catch in it to `c.json`). `node tools/web_song.js render backup.json out.wav
 --what band --energy X` plays the phone's band the same way, in steady mode.
 
-Other options: `-human X` (timing feel, 0 to 1; the backup's own by default), `-seed N`, `-voices N` (default 32),
-`-seconds N`, `-speed`. `node tools/web_song.js render backup.json out.wav` takes the same choices
+Other options: `-human X` (timing feel, 0 to 1; the backup's own by default), `-seed N`, `-voices N` (default 64, as
+the app), `-seconds N`, `-speed`, `-gm pack` (the sampled instruments: `$MD_GM` or `build/md-gm.pack` if not given;
+`-gm none` plays their synth stand-ins). `node tools/web_song.js render backup.json out.wav` takes the same choices
 (`--what`, `--pads`, `--bars`, `--human`, `--seed`) and plays it through the web app.
 
 ## Score format
@@ -92,8 +96,9 @@ tom 0 45 1                    # time, note, velocity
 
 ## How close is it?
 
-`make test` checks 55 cases: all 12 lead instruments, strums, all 6 pads, all 5 basses, power chords, every drum
-in all 5 kits, the reverb, the gated reverb, the echo, and four bars of a full band. All 55 match the web version to within 1.5 dB of
+`make test` checks 75 cases: all 12 lead instruments, strums, all 6 pads, all 5 basses, power chords, every drum
+in all 5 kits, the reverb, the gated reverb, the echo, four bars of a full band, and 20 of the phone's sampled
+instruments and kits (Build 5.1). All 75 match the web version to within 1.5 dB of
 loudness, 2.5 dB of loudness over time and 4 dB in any octave of the tone. Most are within a few tenths of a dB.
 
 Details that had to match Chromium exactly, for anyone porting more:
@@ -114,6 +119,36 @@ Details that had to match Chromium exactly, for anyone porting more:
   or a reverb starting at full leaks into the first notes.
 - **Ramps with no start point** (the tom's pitch drop) begin at the note, as in the app, because the app schedules
   each note just before it plays.
+
+### The sampled instruments (Build 5.1)
+
+The phone's "Real instruments" and "Real drum kits" are GeneralUser GS recordings in `sounds/gm`.
+`tools/make_gm_pack.py` puts them in one file, `md-gm.pack` (8 MB): the recordings as they are (Ogg Vorbis, or plain
+16-bit), each instrument's zones (which recording for which notes and velocities, its tuning, loop, volume
+envelope, filter and its envelope, reverb send, choke group) and the presets. md-core plays a note the way
+`gmNote` and `gmVoice` in `js/26-samples.js` do, with the same trims (`GM_TRIM`) and hooks (melody, pad, bass,
+the guitar's power chords, every drum). The 20 cases in `compare.py` match within a few tenths of a dB.
+
+Details that had to match:
+
+- **The browser resamples each Vorbis recording** to the decoding context's rate (48 kHz) with a band-limited
+  resampler (`decodeAudioData`). Reading a 22 kHz recording straight, with straight lines between samples, adds
+  mirror images up to 9 to 14 dB too loud in the top octave of a kit. md-core resamples the same way as it gets
+  them ready. A program with a slower sound says so (`md_gm_rate`; the app: 32 kHz), so nothing above its top folds
+  back down.
+- **Each band layer ends in the phone mixer's 10 Hz low cut** (`mixAttach` in `22-mix.js`: the first thing in each
+  layer's auto mix stage, there even with auto mix off). A distorted layer built up an offset without it.
+- **A low-pass at the top of the range passes everything**, as Web Audio does at Nyquist. Just below, a filter
+  whose frequency moves block by block rang at the top pitch (a sampled hi-hat's sweeps to 21.9 kHz), so md-core
+  passes everything from 98% of Nyquist, which no one can hear the difference of.
+- **A released sampled note ends once it is below -80 dB.** The web app keeps it to the end of its release time,
+  but a full sampled band then needs 85 voices; the handheld has 64. Now it needs 72 at most, and when the pool is
+  full the quietest released note is taken first: with 64 voices the band is within -59 dB of having as many as it
+  wants.
+- **The band's choices drift apart** from the phone's after a bar or two (with the synth sounds too), so the band
+  compares part by part on average: the sampled parts are within about 1.5 dB of the phone's.
+- **`web_song.js` turns auto mix off on the phone's side for real.** The app doesn't restore auto mix from the
+  save (it starts on), so the band comparisons before Build 5.1 had it on there.
 
 ### The song player
 

@@ -12,7 +12,7 @@ public: the build script takes the system from a card you already have.
 
 | Where | What |
 |---|---|
-| `/usr/share/music-director/` | `md-app` (the Music Director), `md-keyheld`, `md-start`, `md-stop`, `VERSION` |
+| `/usr/share/music-director/` | `md-app` (the Music Director), `md-gm.pack` (the phone's sampled instruments, from Build 5.1), `md-keyheld`, `md-start`, `md-stop`, `VERSION` |
 | `/usr/sbin/frontend_start` | runs `md-start` just before the usual menu |
 | `/etc/inittab` | `md-stop` first at power-off, so the Music Director saves before anything is unmounted |
 | `/etc/init.d` | Bluetooth and Avahi (network names) moved to `/etc/init.d/off`, for a quicker start |
@@ -37,7 +37,8 @@ Nothing else changes. Owners, permissions and setuid bits are kept (the build ru
    Win32 Disk Imager or balenaEtcher, from a backup image), or OpenDingux on a fresh card. Check it starts.
 2. Put the spare card in the PC. On its first partition (the small one with `rootfs.squashfs` on it), copy
    `update_r.bin` and `update_r.bin.sha1` next to `rootfs.squashfs`. Check that `update_r.bin` is the full size
-   (79,482,880 bytes for the 10 December build). The start-up program doesn't check it.
+   (84,570,112 bytes for Build 5.1, 11 December). The start-up program doesn't check it. A card that already has
+   the Music Director system is updated the same way.
 3. Eject the card, put it in the handheld's system slot, and switch on. The start-up program renames `update_r.bin`
    to `rootfs.squashfs` and keeps the old system as `rootfs.squashfs.bak`. That card now starts the Music Director.
 
@@ -50,6 +51,7 @@ to `rootfs.squashfs` (and the same for its `.sha1`). Or just put the everyday ca
 make -C ../app opk CROSS=... SDL_INCLUDE=... SDL_LIBDIR=...    # makes ../app/md-app for the handheld
 mipsel-gcw0-linux-uclibc-gcc -O2 -o md-keyheld md_keyheld.c
 sudo sh build_card_system.sh --rootfs path/to/rootfs.squashfs --app ../app/md-app --keyheld md-keyheld --out out
+# (--gm path/to/md-gm.pack: the sampled instruments; ../build/md-gm.pack, made by make in handheld/, if not given)
 ```
 
 This needs `unsquashfs` and `mksquashfs` 4.x with zstd, and Python 3 with Pillow for the start-up picture (it's

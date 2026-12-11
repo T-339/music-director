@@ -324,11 +324,22 @@ first empty pad, as the phone). Checked against the web app in Chromium on Terry
 depend on chance play exactly the same notes, and the rest the same numbers of notes; the sound is within about
 1 dB overall and part by part (bass, pad, drums at 0.1 to 0.3 dB). It costs about as much as Terry's song. The
 saved catches load on the phone (phone_load_check, save_check); clean under ASan; the MIPS build gives the same
-sound under QEMU. Known differences: the phone's General MIDI leads ("gm:") and guitar tone play as the synth lead;
+sound under QEMU. Known differences: the phone's General MIDI leads ("gm:") and guitar tone play as the synth lead
+(until Build 5.1);
 at low energy, with only the kick left, the drums are about 3 dB quieter (the phone's hat panners seem to keep the
-drum layer stereo after the hats stop); band settings changed on the handheld last until the app closes; game mode
+drum layer stereo after the hats stop); band settings changed on the handheld last until the app closes (saved
+from Build 5.1); game mode
 isn't ported. Still to do: the drum programmer (`js/24-drums.js`, the Drums screen), and timing the band on the
 RG280V (the sound thread's share is in md-app.log).*
+***MD Build 5.1 (11 December): the phone's sampled instruments, and band settings saved.** md-core plays the
+phone's General MIDI recordings (`core/md_gm.c`, from `md-gm.pack`, made from `sounds/gm`) as `js/26-samples.js`
+does: sampled leads, pad, bass, arp, acoustic, kits and the guitar's tone, in the band, pads, catches and the song.
+20 cases match the phone in `compare.py`, and the band's sampled parts are within about 1.5 dB part by part. The app
+gets them ready in the background after it starts (stand-ins until then) at its 32 kHz; the OPK and the card system
+carry the pack. The Band screen's energy, band brain, feel and levels are saved for the phone (`st.inten`,
+`st.brain`, `st.feel`, `st.mix`); the phone loads them (phone_load_check). Fixed on the way for every sound: the
+mixer's 10 Hz low cut on each band layer, filters at the top of the range, and silent released notes holding
+voices. Still to do: timing the sampled sounds' load on the RG280V (md-app.log says), and Compose's sound lists.*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

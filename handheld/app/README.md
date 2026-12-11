@@ -1,4 +1,4 @@
-# MD Build 5: your song on the RG280V, the band, and a music and video player
+# MD Build 5.1: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
 
 The handheld app itself. It plays your song from the phone with md-core:
 
@@ -19,6 +19,8 @@ The handheld app itself. It plays your song from the phone with md-core:
 - **Band** (new in Build 5) is the phone's band: it makes up music in your song's key, scale and tempo, with the
   phone's band brain (sections, fills, instruments that take turns), and you set its energy, groove, feel and
   fills and each part's level. **R2 catches the last bars it played**, as the phone's Catch button does.
+- **The phone's sampled instruments** (new in Build 5.1): the "Real instruments" and "Real drum kits" you picked on the
+  phone play as recordings here too, not as synth stand-ins. The band's settings are now saved for the phone.
 - **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
 
 What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
@@ -153,10 +155,11 @@ As on the phone: press **L2** on Pads, pick a section and press **A**.
   that one wins.
 - **To take the changes to the phone:** copy `music-director-backup-handheld.json` to the phone, then on the
   phone use Song tab → "Load a backup file…" → "Replace everything with this backup". Moved, filled and emptied
-  pads, pad sound settings, stars, kept layers, recorded sections and the song line come across.
+  pads, pad sound settings, stars, kept layers, recorded sections, the song line and the band's settings come across.
 - Saved on the handheld: moved pads, each pad's eight sound settings, pads filled or emptied (written as the
   phone's savePads writes them), stars and kept layers, and the song: recorded sections (the bars, the take marks,
-  the section's copies of catches, the section chosen), undone takes and the song line. Starring a catch or
+  the section's copies of catches, the section chosen), undone takes and the song line, and the Band screen's
+  energy, band brain, groove, feel, fills and part levels (Build 5.1). Starring a catch or
   putting it on a pad also marks it kept, as the phone does. Nothing else in the backup changes, down to the last
   digit of every number.
 - The backup's "saved" time is moved on by how long the app ran, so the handheld's clock doesn't matter.
@@ -189,6 +192,37 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
 
 Everything on the phone's Song tab is now on the handheld too.
 
+## Build 5.1: the phone's sampled instruments, and the band's settings saved
+
+Terry asked for the phone's General MIDI sounds and for band settings to be saved.
+
+- **Sampled instruments.** Every sampled sound your backup uses (a lead in the lead list, the pad, bass or arp
+  sound, the drum kit, the acoustic part, the guitar's tone, and any catch or pad sound that uses one) plays from
+  the same recordings the phone uses (GeneralUser GS). They come in one file, `md-gm.pack` (8 MB), in the OPK and
+  in the Music Director system. The app finds it next to itself, in `/usr/share/music-director`, or where
+  `MD_GM` says (`MD_GM=none` turns them off).
+- **They get ready after the app starts**, in the background: until each one is ready, its synth stand-in plays,
+  as on the phone while a sound downloads. The log says when: `sampled sounds: 9 ready, 9.9 MB, in 0.32 s` on a PC.
+  Under the MIPS emulator that took 11 s for a backup with seven sampled sounds; the RG280V's own time will show in
+  `md-app.log`. While they play they cost the chip about what the synth band does.
+- **Names**: the Band screen shows a sampled lead by its name ("Violin", not "gm:40").
+- **The band's settings are saved for the phone.** The energy, band brain, groove (with its swing), feel, fills and
+  each part's level go into the save, where the phone keeps them (`st.inten`, `st.brain`, `st.feel`, `st.mix`),
+  and the handheld starts with them next time. Every other phone setting stays as it was, in its place. Parts
+  switched off (A) or played alone (X) aren't saved, as on the phone ("for this visit only"). Quitting saves
+  them too.
+- Checked against the phone in Chromium: each sampled instrument and kit, alone, matches the phone (20 cases in
+  `tools/compare.py`); the band's sampled parts are within about 1.5 dB of the phone's on average, part by part
+  (the band's choices drift apart after a bar or two, with the synth sounds too, so only averages compare). A
+  save with changed band settings loads in the phone app, and the phone shows those settings.
+- Found and fixed on the way, for every sound: each band part now ends in the phone mixer's 10 Hz low cut (a
+  distorted part had an offset without it); a filter right at the top of the range no longer rings (a sampled
+  hi-hat's filter goes up to 21.9 kHz); and a released sampled note ends once it's silent, so the 64 voices are
+  enough (a full sampled band needed 85 and had notes cut short, with clicks; now 72 at most, and with 64 it sounds
+  the same).
+- Compose doesn't offer the sampled sounds yet: with a sampled bass or kit in the song, it starts on its own first
+  choice.
+
 ## Build 5: the band (Phase 3)
 
 The Band screen plays the phone's band: md-core has a port of the phone's composer, its band brain and its catch
@@ -197,14 +231,13 @@ own channel strips (each part's EQ, drive, tone, pan, reverb and echo), all from
 
 - The top shows the last two bars as the band played them, a line per part, and under it the chord, the section
   the band is in (Calm, Build, Battle, Full assault, or an acoustic moment), which instrument has the lead and which is coming in.
-- What you change on this screen lasts until the app closes. It isn't saved in the backup (the phone keeps its own
-  settings), except catches, which are saved like any other change.
+- What you change on this screen is saved for the phone (from Build 5.1): see Build 5.1 below. Parts switched off
+  or played alone aren't, as on the phone. Catches are saved like any other change.
 - Catches made here are named by the time ("Catch 21:04:15") and go on the first empty pad, as on the phone. If
   every pad is full, the catch is only on the shelf; put it on a pad from Catches.
 - Checked against the phone in Chromium on your backup: the notes match (the parts that don't depend on chance
   match exactly), and the sound is within about 1 dB, part by part. What's different:
-  - The phone's General MIDI lead instruments (the "gm:" ones in your lead list) and its guitar-tone setting play
-    as the synth lead here; the handheld has no General MIDI sounds.
+  - (Until Build 5.1, the phone's sampled instruments played as synth stand-ins here.)
   - At low energy, when only the kick is left, the drums are about 3 dB quieter than on the phone.
   - The phone's game mode isn't here.
 - The band costs about as much as your song does (the sound thread, at full energy with every part). It plays
