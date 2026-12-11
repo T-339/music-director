@@ -33,6 +33,10 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#endif
 
 #include "app.h"
 #include "md_core.h"
@@ -41,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.4"
+#define BUILD "5.5"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -270,10 +274,47 @@ static void find_song(const char *dir)
         app.bpm = inf.bpm;
         app_log("backup: %s/%s: %.0f bpm, %d catches, %d pads, song %s (%d bars)", dir, app.file, inf.bpm, inf.clips, inf.pads,
                 inf.order[0] ? inf.order : "(empty)", inf.song_bars);
-    } else app_log("backup: none in %s (copy a Music Director backup .json there)", dir);
+    } else app_log("backup: none in %s", dir);
 }
 
-/* the Band screen's energy, feel and levels go into the next save too, for the phone */
+/* No backup in the home folder: a new, empty song made here (A minor, 100 bpm, the band's usual sounds), so the
+   handheld works on its own from the first start. Nothing is written until there's a change to save; then it is
+   music-director-backup-handheld.json, like any save. */
+static void new_song(void)
+{
+    static const char BLANK[] =
+        "{\"app\":\"music-director\",\"format\":1,\"saved\":\"2026-12-11T00:00:00.000Z\",\"data\":{"
+        "\"music-director\":\"{\\\"mode\\\":\\\"reactive\\\",\\\"meter\\\":30,\\\"danger\\\":0.3,\\\"nerf\\\":false,\\\"autoplay\\\":false,"
+        "\\\"gameFx\\\":true,\\\"launchQ\\\":\\\"loop\\\",\\\"recLoops\\\":1,\\\"lite\\\":true,\\\"steady\\\":false,\\\"steadyV\\\":2,"
+        "\\\"inten\\\":0.5,\\\"evo\\\":16,\\\"acFreq\\\":0.25,\\\"progEvo\\\":0.4,\\\"leads\\\":{\\\"synth\\\":true,\\\"guitar\\\":true,"
+        "\\\"square\\\":false,\\\"brass\\\":true,\\\"pluck\\\":false,\\\"bell\\\":false},\\\"rhythmInst\\\":\\\"chug\\\",\\\"bassInst\\\":\\\"pulse\\\","
+        "\\\"padInst\\\":\\\"saw\\\",\\\"drumKit\\\":\\\"gated\\\",\\\"arpInst\\\":\\\"square\\\",\\\"acInst\\\":\\\"pluck\\\",\\\"gtrTone\\\":\\\"\\\","
+        "\\\"layFx\\\":{},\\\"brain\\\":true,\\\"feel\\\":{\\\"groove\\\":\\\"laid\\\",\\\"swing\\\":0.12,\\\"human\\\":0.6,\\\"fills\\\":0.5},"
+        "\\\"key\\\":9,\\\"scale\\\":\\\"aeolian\\\",\\\"bpm\\\":100,\\\"gate\\\":true,\\\"mix\\\":{\\\"drums\\\":0.8,\\\"bass\\\":0.75,"
+        "\\\"pad\\\":0.5,\\\"arp\\\":0.35,\\\"guitar\\\":0.55,\\\"lead\\\":0.7,\\\"rise\\\":0.7,\\\"acoustic\\\":0.7},\\\"fx\\\":{\\\"reverb\\\":0.35,"
+        "\\\"delay\\\":0.25,\\\"feedback\\\":0.35,\\\"drive\\\":0.6,\\\"sidechain\\\":0.6,\\\"width\\\":0.6,\\\"warmth\\\":0.5},"
+        "\\\"trackVol\\\":0.85,\\\"trackOn\\\":true}\","
+        "\"music-director-clips\":\"[]\","
+        "\"music-director-pads\":\"[{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false}"
+        ",{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false}"
+        ",{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false}"
+        ",{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false},{\\\"clipId\\\":null,\\\"lane\\\":null,\\\"fx\\\":null,\\\"snd\\\":null,\\\"turn\\\":false}]\","
+        "\"music-director-song2\":\"{\\\"sections\\\":{},\\\"order\\\":[],\\\"cur\\\":null,\\\"drums\\\":{\\\"on\\\":true,"
+        "\\\"style\\\":\\\"rock\\\",\\\"kit\\\":null,\\\"intro\\\":true,\\\"fills\\\":true,\\\"end\\\":true,\\\"phrase\\\":false,"
+        "\\\"own\\\":\\\"keep\\\",\\\"secPart\\\":{},\\\"edits\\\":{},\\\"mine\\\":{}}}\"}}";
+    char err[160];
+    size_t len = sizeof BLANK - 1;
+    char *text = (char *)malloc(len + 1);
+    MdSong *sg;
+    if (!text) return;
+    memcpy(text, BLANK, len + 1);
+    if (!(sg = md_song_load(text, len, err, sizeof err))) { app_log("backup: the new song didn't load (%s)", err); free(text); return; }
+    app.song = sg; g_text = text; g_text_len = len; app.bpm = 100;
+    snprintf(app.file, sizeof app.file, "%s", "music-director-backup-handheld.json");
+    app_log("backup: none in the home folder: a new song (A minor, 100 bpm), saved as %s once there's something to save", app.file);
+}
+
+/* the Band screen's energy, feel and levels go into the next save too */
 static void band_to_song(void)
 {
     MdBandSet bs;
@@ -315,7 +356,7 @@ int app_save(char *msg, size_t n)
     g_text = text; g_text_len = len; g_text_t = now_s();
     md_song_saved(app.song);
     snprintf(app.file, sizeof app.file, "%s", SAVE_NAME);
-    snprintf(msg, n, "Saved %u change%s for the phone", ch, ch == 1 ? "" : "s");
+    snprintf(msg, n, "Saved %u change%s", ch, ch == 1 ? "" : "s");
     app_log("save: %u changes saved to %s (%lu bytes)", ch, path, (unsigned long)len);
     return 0;
 }
@@ -334,6 +375,7 @@ typedef struct {
     Uint64 last;
 } Live;
 static Live g_live;
+static void output_apply(int force);
 static SDL_AudioDeviceID g_dev;
 
 static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
@@ -342,7 +384,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
     Uint64 t0 = SDL_GetPerformanceCounter();
     double c0 = cpu_s();
     Sint16 *out = (Sint16 *)stream;
-    int frames = len / 4, done = 0, i;
+    int frames = len / 4, done = 0;
     if (!a->prio_tried) {   /* the sound goes first: real-time if the system lets us, else a high ordinary priority */
         struct sched_param sp;
         int r;
@@ -365,10 +407,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         if (app.player) md_player_run(app.player, md_time(a->e) + (double)n / a->freq + 0.25);
         md_render(a->e, a->buf, n);
         media_mix(a->buf, n);   /* the Media screen's track: one more channel, decoded on its own thread */
-        for (i = 0; i < 2 * n; i++) {
-            float x = a->buf[i] * 32767.0f;
-            out[2 * done + i] = (Sint16)(x > 32767.0f ? 32767 : x < -32768.0f ? -32768 : (int)x);
-        }
+        md_output(a->e, a->buf, (int16_t *)out + 2 * done, n);   /* the last stage: speaker shaping, soft ceiling, dither */
         done += n;
     }
     {
@@ -409,6 +448,7 @@ static void live_open(void)
     if (!g_live.e || (app.song && !(app.player = md_player_new(g_live.e, app.song, 1u)))) { app_log("sound: could not start the engine"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return; }
     if (media_init(have.freq, have.samples)) app_log("media: could not start its decoder");
     md_set_pad_volume(g_live.e, app.pad_vol);
+    output_apply(1);   /* the handheld's own sound, for the headphones or the speaker */
     app.rate = have.freq; app.buffer = have.samples; app.voices = 64;
     app_log("sound: %d Hz, buffer %d frames, 64 voices, SDL sound driver %s", have.freq, have.samples,
             SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
@@ -426,6 +466,7 @@ static void cfg_load(void)
     char path[1024], line[128];
     FILE *f;
     app.style = 1; app.size = 2; app.slide_i = 3; app.pad_vol = 1;   /* smooth large text: Terry, test 3 */
+    app.out_mode = 0; app.jack = -1;
     snprintf(path, sizeof path, "%s/md-handheld.cfg", g_home);
     if (!(f = fopen(path, "r"))) return;
     while (fgets(line, sizeof line, f)) {
@@ -434,6 +475,7 @@ static void cfg_load(void)
         else if (sscanf(line, "text_size %d", &v) == 1) app.size = v < 0 ? 0 : v > 2 ? 2 : v;
         else if (sscanf(line, "slides %d", &v) == 1) app.slide_i = v < 0 ? 0 : v > 5 ? 5 : v;
         else if (sscanf(line, "pads_volume %f", &x) == 1) app.pad_vol = x < 0 ? 0 : x > 1.5f ? 1.5f : x;
+        else if (sscanf(line, "sound_out %d", &v) == 1) app.out_mode = v < 0 || v > 2 ? 0 : v;
     }
     fclose(f);
 }
@@ -443,7 +485,8 @@ static void cfg_save(void)
     FILE *f;
     snprintf(path, sizeof path, "%s/md-handheld.cfg", g_home);
     if (!(f = fopen(path, "w"))) return;
-    fprintf(f, "# Music Director handheld settings\ntext_style %d\ntext_size %d\nslides %d\npads_volume %.2f\n", app.style, app.size, app.slide_i, app.pad_vol);
+    fprintf(f, "# Music Director handheld settings\ntext_style %d\ntext_size %d\nslides %d\npads_volume %.2f\nsound_out %d\n",
+            app.style, app.size, app.slide_i, app.pad_vol, app.out_mode);
     fclose(f);
 }
 
@@ -548,6 +591,55 @@ void app_set_pad_volume(float v)
     cfg_save();
 }
 void app_quit(void) { A.quit = 1; }
+
+/* ---- where the sound goes: the headphones or the built-in speaker ---- */
+
+/* The headphone socket: the sound card's jack shows up as an input device ("... Headphones") whose
+   SW_HEADPHONE_INSERT switch is on while a plug is in. -1 when there's no such device (a PC). */
+static int g_jack_fd = -2;
+static int jack_read(void)
+{
+#if defined(__linux__) && defined(EVIOCGSW)
+    if (g_jack_fd == -2) {
+        int i;
+        g_jack_fd = -1;
+        for (i = 0; i < 16 && g_jack_fd < 0; i++) {
+            char path[32], name[128] = "";
+            unsigned long sw = 0;
+            int fd;
+            snprintf(path, sizeof path, "/dev/input/event%d", i);
+            if ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0) continue;
+            if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, "Headphone") &&
+                ioctl(fd, EVIOCGSW(sizeof sw), &sw) >= 0) { g_jack_fd = fd; app_log("sound out: the headphone socket is %s (%s)", path, name); }
+            else close(fd);
+        }
+        if (g_jack_fd < 0) app_log("sound out: no headphone socket found: headphones assumed");
+    }
+    if (g_jack_fd >= 0) {
+        unsigned long sw = 0;
+        if (ioctl(g_jack_fd, EVIOCGSW(sizeof sw), &sw) >= 0) return (sw >> SW_HEADPHONE_INSERT) & 1;
+    }
+#endif
+    return -1;
+}
+/* Look again (Settings and the main loop call it about once a second) and shape the sound for what's in use */
+static void output_apply(int force)
+{
+    int jack = jack_read(), spk = app.out_mode == 2 || (app.out_mode == 0 && jack == 0);
+    if (!force && spk == app.out_spk && jack == app.jack) return;
+    app.jack = jack;
+    if (spk != app.out_spk || force) {
+        app.out_spk = spk;
+        if (g_live.e) { app_lock(); md_set_output(g_live.e, 1, spk); app_unlock(); }
+        app_log("sound out: %s (%s)", spk ? "the speaker" : "headphones", app.out_mode == 0 ? (jack < 0 ? "found by itself: can't tell, headphones" : "found by itself") : "chosen in Settings");
+    }
+}
+void app_set_output(int mode)
+{
+    app.out_mode = (mode % 3 + 3) % 3;
+    output_apply(1);
+    cfg_save();
+}
 
 /* ---- the Select menu ---- */
 
@@ -728,6 +820,8 @@ static int frame(double t)
     double c0, c1;
     long k;
     UiCanvas c;
+    static double out_t;
+    if (t - out_t > 1.0) { out_t = t; output_apply(0); }   /* headphones plugged in or out */
     scr_poll(t);
     k = load * 7L + A.cur * 1009L + scr_top_key() * 100003L;
     if (k != g_ktop) {
@@ -963,6 +1057,7 @@ static void shots(const char *dir)
     /* and the pads, the band and a pad's sound while they play: a few seconds of sound made without a sound device,
        so the meters and the pad's picture fill in */
     if (!app.song || !(g_live.e = md_create(APP_RATE, 64, 12345u)) || !(app.player = md_player_new(g_live.e, app.song, 1u))) return;
+    md_set_output(g_live.e, 1, 0);
     {
         static float buf[2 * 1024];
         static const int SHOT_PADS[5] = { 0, 5, 7, 8, 12 };
@@ -970,21 +1065,22 @@ static void shots(const char *dir)
         for (k = 0; k < 5; k++) md_player_pad_now(app.player, SHOT_PADS[k]);
         md_player_band(app.player, 1);
         app.style = 1; app.size = 1; scr_theme(1, 1);
-        for (s = 0; s < 3; s++) {
+        for (s = 0; s < 4; s++) {
             FILE *f;
             int n;
-            for (n = 0; n < (s ? 40 : 300); n++) {   /* 10 s, then a little more for each */
+            if (s == 3) md_player_dm_start(app.player, MD_DM_A);   /* the drum machine, a few bars in */
+            for (n = 0; n < (s == 3 ? 220 : s ? 40 : 300); n++) {   /* 10 s, then a little more for each */
                 md_player_run(app.player, md_time(g_live.e) + 1024.0 / APP_RATE + 0.25);
                 md_render(g_live.e, buf, 1024);
                 t += 1024.0 / APP_RATE;
                 scr_poll(t);
             }
-            A.menu = 0; A.pick = 0; A.cur = s == 1 ? S_BAND : S_PADS;
+            A.menu = 0; A.pick = 0; A.cur = s == 1 ? S_BAND : s == 3 ? S_DRUMS : S_PADS;
             scr_close_popup();
             if (s == 2) scr_press(S_PADS, B_X, t);
             draw_soft(g_fb, t, 34);
             scr_close_popup();
-            snprintf(path, sizeof path, "%s/playing-%s.ppm", dir, s == 0 ? "pads" : s == 1 ? "band" : "padsound");
+            snprintf(path, sizeof path, "%s/playing-%s.ppm", dir, s == 0 ? "pads" : s == 1 ? "band" : s == 2 ? "padsound" : "drums");
             if (!(f = fopen(path, "wb"))) continue;
             fprintf(f, "P6 %d %d 255\n", W, H);
             for (k = 0; k < W * H; k++) { unsigned char px[3] = { (unsigned char)(g_fb[k] >> 16), (unsigned char)(g_fb[k] >> 8), (unsigned char)g_fb[k] }; fwrite(px, 1, 3, f); }
@@ -1053,6 +1149,7 @@ int main(int argc, char **argv)
     app_log("Music Director handheld, Build %s. Log: %s", BUILD, logpath);
     open_gm();
     find_song(g_home);
+    if (!app.song) new_song();
     g_text_t = g_load_t = now_s();
     scr_theme(app.style, app.size);
     scr_init();

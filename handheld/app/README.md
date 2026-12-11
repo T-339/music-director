@@ -1,43 +1,32 @@
-# MD Build 5.4: your song on the RG280V, the band, the phone's sampled instruments, and a music and video player
+# MD Build 5.5: Music Director on the RG280V
 
-The handheld app itself. It plays your song from the phone with md-core:
+The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
+made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
+backup file (`.json`); that's the only link it needs.
 
-- **Pads** play your 16 pads, coming in on the loop as on the phone. You can move pads and change each pad's sound,
-  and **record what you play into a section of the song** (new in Build 2), as the phone's Record button does.
-- **Catches** shows your shelf, starred first, with stars you can change. You can play a catch on its own, keep or
-  leave out its layers, and **put it on a pad** (new in Build 3). Pads can be emptied too.
-- **Song** plays the song from the top or from any block, or loops a section. You can **add and take out blocks of
-  the song line, and undo a section's last take** (new in Build 3), as on the phone's Song tab. Build 3.1 adds
-  **the ready-made song lines, clearing the line, and a section's bars: play from a bar, repeat it, delete it, or
-  clear the section**, and each pad's **turnaround**. Build 3.2 adds **the phone's grid for editing single pads in
-  the bars**: delete them, add a row's pad, swap them for another pad, or make them turnarounds, with undo.
-  Build 3.3 adds **Fit** on Pads (make one pad fit another, as on the phone) and **Put the original back**.
-- **Compose** (new in Build 3.3) writes bass, lead and drums a step at a time on the face buttons, plays it back
-  (alone or with a pad), and saves it to a free pad as a new catch the phone can load. From Build 5.2 its bass,
-  lead and drums can be the phone's sampled instruments and kits too.
-- **Media** (new in Build 4) plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and
-  the song if you like. Videos take the whole screen; make them on the PC with `tools/to_handheld_video`.
-- **Band** (new in Build 5) is the phone's band: it makes up music in your song's key, scale and tempo, with the
-  phone's band brain (sections, fills, instruments that take turns), and you set its energy, groove, feel and
-  fills and each part's level. **R2 catches the last bars it played**, as the phone's Catch button does. From
-  Build 5.4, **X on a part opens its sound**: the instrument, its EQ, tone, drive, reverb, echo and pan, and the
-  band's effects (reverb, echo, drive, pumping, width, warmth, the gated snare), all saved for the phone.
-- **The phone's sampled instruments** (new in Build 5.1): the "Real instruments" and "Real drum kits" you picked on the
-  phone play as recordings here too, not as synth stand-ins. The band's settings are now saved for the phone.
-- **Settings** has the Pads volume, text size, slide length, saving, a button test and quit.
+- **Pads** play your 16 pads, coming in on the loop. You can move pads, change each pad's sound, and **record what
+  you play into a section of the song** (L2).
+- **Band** makes up music in your song's key, scale and tempo (sections, fills, instruments that take turns). You set
+  its energy, groove, feel, fills and each part's level; **R2 catches the last bars it played** as a new catch. **X on
+  a part opens its sound** (instrument, EQ, tone, drive, reverb, echo, pan) and the band's effects.
+- **Drums** (new in Build 5.5) is a drum machine: Start, verse A and B, fills and an ending, in 13 styles and any kit,
+  keeping time with the pads and the band. Recording a section records the drums too.
+- **Catches** shows your catches, starred first. Play one alone, keep or leave out its layers, put it on a pad.
+- **Song** plays the song from the top or from any block, or loops a section; edit the song line and a section's bars
+  (play from a bar, repeat, delete, swap single pads, turnarounds), with undo.
+- **Compose** writes bass, lead and drums a step at a time on the face buttons and saves the result as a new catch.
+- **Media** plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and the song if you like.
+- **Settings** has the Pads volume, **Sound out** (new in Build 5.5), text size, slide length, saving, a button test
+  and quit.
 
-What you change on the handheld goes back to the phone. Saving writes a backup the phone loads with its own
-"Load a backup file…" button. Everything else in the backup is written back exactly as it was.
-
-**Drums is still the mock-up** from the screen tests. It's marked "mock-up" at the top and plays nothing.
+With no backup in Home, the app starts a new, empty song (A minor, 100 bpm): catch from the Band, write in Compose,
+and play the drums from there. It's saved as `music-director-backup-handheld.json` once there's something to save.
 
 ## Running it
 
-1. Your backup should be in the handheld's **Home** folder from the earlier tests. To use a newer one, save a backup
-   on the phone (Song tab, "Save a backup file") and copy the `.json` file there. The app loads the **newest**
-   backup in Home when it starts.
-2. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-3. Unplug it, then find **MD Build 5.4** in the menu and start it. It replaces the earlier builds (the same file name).
+1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
+2. Unplug it, then find **MD Build 5.5** in the menu and start it. It replaces the earlier builds (the same file name).
+3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
 
@@ -167,24 +156,16 @@ As on the phone: press **L2** on Pads, pick a section and press **A**.
   own copy of the catches it uses, so it still plays after the pads change.
 - It's in the song straight away (Song screen), and it's saved with the other changes, so the phone gets it.
 
-## Saving, and going back to the phone
+## Saving, and sharing a song
 
 - **Settings → Save changes** (or Select → Save changes) writes `music-director-backup-handheld.json` in Home.
   Quitting saves first if anything changed.
-- That file is now the newest, so the handheld loads it next time. If you copy a newer backup from the phone,
-  that one wins.
-- **To take the changes to the phone:** copy `music-director-backup-handheld.json` to the phone, then on the
-  phone use Song tab → "Load a backup file…" → "Replace everything with this backup". Moved, filled and emptied
-  pads, pad sound settings, stars, kept layers, recorded sections, the song line and the band's settings come across.
-- Saved on the handheld: moved pads, each pad's eight sound settings, pads filled or emptied (written as the
-  phone's savePads writes them), stars and kept layers, and the song: recorded sections (the bars, the take marks,
-  the section's copies of catches, the section chosen), undone takes and the song line, and the Band screen's
-  energy, band brain, groove, feel, fills and part levels (Build 5.1). Starring a catch or
-  putting it on a pad also marks it kept, as the phone does. Nothing else in the backup changes, down to the last
-  digit of every number.
+- That file is now the newest, so the handheld loads it next time. A newer backup copied into Home wins.
+- **To share a song**, copy `music-director-backup-handheld.json` off the card. It's an ordinary Music Director
+  backup: the phone app loads it with "Load a backup file…". Everything the handheld doesn't change is written back
+  exactly as it was loaded, down to the last digit of every number.
 - The backup's "saved" time is moved on by how long the app ran, so the handheld's clock doesn't matter.
-- The Pads volume isn't in the backup, because the phone doesn't keep it either (a known phone bug). The
-  handheld keeps its own.
+- The Pads volume and Sound out are the handheld's own settings (`md-handheld.cfg`), not part of the song.
 
 ## What it writes to Home
 
@@ -211,6 +192,42 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.5: the drum machine, sound made for the RG280V, and a handheld of its own
+
+Terry asked: "can we get the drum machine working", "why are we referring to phone settings so often? this is a
+stand alone build", and "the sound for the unit needs to be the best this unit can produce, not trying to stay true
+to the phone build", for headphones and for the built-in speaker, which may be miked up and recorded.
+
+- **Drums plays.** Start begins (with a lead-in bar if Intro is on); A and Y switch between verse A and verse B at the
+  next bar (with a fill between them if Auto fill is on); X plays a fill; B plays the ending and stops. Start again
+  stops at the end of the bar (twice: at once). It keeps time with the pads, the band and the song, and while it plays
+  the band's own drums rest. The NOW panel shows the part, what's next and the 16 steps. Style (13, each with its
+  usual tempo) and Kit (the style's, five synth kits, or a sampled kit) are the song's and saved with it.
+  Recording a section (L2 on Pads) records the drum machine's bars as well, fills and all.
+- **Sound made for the RG280V**, on whatever plays:
+  - **A new reverb**: eight loops feeding one another through a mixing matrix, after four diffusers, with the top end
+    dying away first and two loops drifting slowly. The old one was four plain loops, which rang on certain notes
+    (metallic) and came back as separate repeats. The new tail is smooth and dense from the first moment, wide in
+    headphones and whole on one speaker, at about the same level, so the Reverb setting means the same. Measured:
+    its ringing peaks are 14 dB above the tail around them, down from 22 dB.
+  - **Smoother sampled instruments**: recordings are read along a curve through four samples instead of a straight
+    line between two. The grit this reading adds (tones that weren't in the recording) is about 17 dB quieter:
+    measured on a tone played a fifth higher than it was recorded, from 43 dB below the tone to 60 dB below.
+  - **No more hard clipping.** The old sound went over full scale and was cut off flat: 426 samples in 40 seconds of
+    Terry's song at its settings, each one a click (part of the "scratchy" sound). Now the very tops are rounded off
+    smoothly and never reach full scale, and the last step to 16 bits adds dither, so quiet tails fade out smoothly.
+  - **Sound out** (Settings): **Auto** (the default) follows the headphone socket; or choose **Headphones** or
+    **Speaker**. The speaker gets one channel (both sides added, so nothing panned is lost), the deep bass it can't
+    play taken out (below 170 Hz, steeply: it only used up loudness and made the speaker buzz), then levelled, so it
+    is about 5 dB louder in the middle of the range with nothing clipping. If Auto can't find the socket it assumes
+    headphones; choose Speaker by hand then.
+  - Cost: the new reverb is cheaper than the old one; the output stage adds about 1% (headphones) or 6% (speaker) to
+    the sound's work.
+- **A handheld of its own.** With no backup in Home it starts a new song. The screens no longer talk about the
+  phone: effects have "Defaults", things are "saved with the song", and the Catches screen says how to catch on the
+  handheld. Sharing a song is still a backup file, which the phone app can load.
+- **Screens without sound** say "No sound" (and why to look in `md-app.log`) instead of "No song".
 
 ## Build 5.4: each band part's sound, and the band's effects
 

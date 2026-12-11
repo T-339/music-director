@@ -64,6 +64,7 @@ struct MdBand {
     double lay_fade_t[NLANE], lay_fade_d[NLANE];   /* a part fading in (fadeLayer) */
     int lead_last_abs, has_lead_last, lead_notes_bar, lead_breath;
     int inst_turn;
+    int dm_on;                                     /* the drum machine is playing: it takes over the drums */
     Voice lead, rise, out; int has_out;
     char chord_name[8];
     const char *msg; unsigned msgs;
@@ -421,7 +422,7 @@ static void play_step(MdBand *b, double t)
     }
     /* drums */
     b->kick_now = 0;
-    if (!ac0 && I > 0.18f && !held(b, P_DRUMS) && !play_fill(b, step, t)) {
+    if (!ac0 && I > 0.18f && !b->dm_on && !held(b, P_DRUMS) && !play_fill(b, step, t)) {
         int heavy = I > 0.82f, kit = E->st.kit;
         int kicks[8], nk = 0, snares[4], ns = 0;
 #define SETL(a, n, ...) do { static const int l_[] = { __VA_ARGS__ }; n = (int)(sizeof l_ / sizeof l_[0]); memcpy(a, l_, sizeof l_); } while (0)
@@ -566,6 +567,7 @@ MdBand *md_band_new(uint32_t seed)
 }
 void md_band_free(MdBand *b) { if (b) { free(b->cap); free(b); } }
 void md_band_set(MdBand *b, const MdBandSet *set) { b->set = *set; }
+void md_band_drum_machine(MdBand *b, int on) { b->dm_on = on; }
 void md_band_get(const MdBand *b, MdBandSet *out) { *out = b->set; }
 
 /* startMusic: the bar count restarts, so the old notes go (they would be caught by mistake) */

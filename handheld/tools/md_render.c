@@ -2,6 +2,7 @@
  *
  *   md_render score.txt out.wav          render
  *   md_render -speed score.txt out.wav   also report how fast it rendered
+ *   MD_OUTPUT=handheld or speaker        the handheld's own sound (md_set_output), for headphones or the speaker
  *
  * Score format, one command per line ('#' starts a comment; times and lengths in seconds):
  *   rate 44100                      sample rate (default 44100)
@@ -134,6 +135,10 @@ int main(int argc, char **argv)
     e = md_create(rate, 64, (unsigned)seed);
     if (!e) { fprintf(stderr, "md_create failed\n"); return 1; }
     md_set_settings(e, &st);
+    {
+        const char *o = getenv("MD_OUTPUT");
+        if (o && (!strcmp(o, "handheld") || !strcmp(o, "speaker"))) md_set_output(e, 1, !strcmp(o, "speaker"));
+    }
 
     out = fopen(argv[ai + 1], "wb");
     if (!out) { perror(argv[ai + 1]); return 1; }
@@ -155,7 +160,11 @@ int main(int argc, char **argv)
             next++;
         }
         md_render(e, buf, n);
-        for (i = 0; i < 2 * n; i++) {
+        if (getenv("MD_OUTPUT")) {
+            int16_t s16[2 * 512];
+            md_output(e, buf, s16, n);
+            for (i = 0; i < 2 * n; i++) put16(out, (uint16_t)s16[i]);
+        } else for (i = 0; i < 2 * n; i++) {
             float x = buf[i] * 32767.0f;
             if (x > 32767) x = 32767;
             if (x < -32768) x = -32768;

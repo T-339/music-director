@@ -133,6 +133,14 @@ void md_pad_fx_default(MdPadFx *f);
 int md_pad_fx_on(const MdPadFx *f);                    /* any setting away from its default (padFxOn) */
 
 void md_stats(const MdEngine *e, MdStats *out);
+
+/* The handheld's own sound. handheld 1: a smoother, fuller reverb, samples read on a curve, and md_output's last
+   stage (a soft ceiling in place of a hard clip, and dither). speaker 1: shaped for the built-in speaker (one channel,
+   the bass it can't play taken out, levelled and louder). md_create starts with both 0, the web app's sound, which the
+   comparison tests check against. */
+void md_set_output(MdEngine *e, int handheld, int speaker);
+/* The last stage: frames of rendered stereo (md_render's, plus anything mixed in after it) to 16-bit samples. */
+void md_output(MdEngine *e, const float *in, int16_t *out, int frames);
 /* Filters in fixed point (1, the default: much faster on the RG280V) or floating point (0). One switch for the whole
    program, for timing the two; it can change between md_render() calls. */
 void md_fixed_filters(int on);

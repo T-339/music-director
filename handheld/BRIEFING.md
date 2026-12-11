@@ -362,6 +362,15 @@ them (`MdSound`, `md_song_set_sound`, `md_player_sound`). Band's Bass and Pad co
 voices weren't metered), and columns light relative to the setting, with "resting" for a part the arrangement has
 left out.*
 
+***MD Build 5.5 (11 December): the drum machine, sound made for the RG280V, and a handheld of its own.** Drums plays:
+start (with the intro), verse A and B, fills, the ending, 13 styles and any kit, in time with the pads and the band,
+whose own drums rest meanwhile; recorded into sections with L2 (`md_player_dm_*`, `md_song_set_drums`). The handheld
+now has its own sound (`md_set_output`, `md_output`): a diffused 8-loop reverb in place of the web app's 4-loop one,
+Hermite-read recordings, a soft ceiling and dither in place of the hard clip (the old path clipped 426 samples in 40 s
+of Terry's song), and Sound out in Settings (Auto from the headphone socket, Headphones, Speaker: mono, high-pass at
+170 Hz, levelled, about 5 dB louder). With no backup it starts a new song; the screens stop talking about the phone.
+`make test` still checks the web app's sound, which `md_create` starts with.*
+
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
   ahead; the audio callback only mixes it in as one more channel, so it can play under the band (play along to a

@@ -97,6 +97,10 @@ int main(int argc, char **argv)
 
     e = md_create(rate, voices, seed);
     if (!e) { fprintf(stderr, "md_create failed\n"); return 1; }
+    {   /* MD_OUTPUT=handheld or speaker: the handheld's own sound (md_set_output) */
+        const char *o = getenv("MD_OUTPUT");
+        if (o && (!strcmp(o, "handheld") || !strcmp(o, "speaker"))) md_set_output(e, 1, !strcmp(o, "speaker"));
+    }
     p = md_player_new(e, song, seed);
     if (!p) { fprintf(stderr, "md_player_new failed\n"); return 1; }
     {
@@ -150,7 +154,15 @@ int main(int argc, char **argv)
             }
         }
         md_render(e, buf, n);
-        for (i = 0; i < 2 * n; i++) {
+        if (getenv("MD_OUTPUT")) {
+            int16_t s16[2 * 4096];
+            int k;
+            for (k = 0; k < n; k += 4096) {
+                int m = n - k > 4096 ? 4096 : n - k;
+                md_output(e, buf + 2 * k, s16, m);
+                for (i = 0; i < 2 * m; i++) put16(out, (uint16_t)s16[i]);
+            }
+        } else for (i = 0; i < 2 * n; i++) {
             float x = buf[i] * 32767.0f;
             if (x > 32767) x = 32767;
             if (x < -32768) x = -32768;

@@ -15,6 +15,9 @@ typedef struct {
     /* the app's settings (kept in md-handheld.cfg in the home folder) */
     int style, size, slide_i;  /* text: 0 pixel, 1 smooth; 0 small, 1 medium, 2 large; slide length (app_slide_ms) */
     float pad_vol;             /* the Pads volume, 0..1.5 (st.padVol) */
+    int out_mode;              /* where the sound goes: 0 found by itself (the headphone socket), 1 headphones, 2 speaker */
+    int out_spk;               /* shaped for the speaker now */
+    int jack;                  /* headphones in the socket: 1 yes, 0 no, -1 can't tell */
     /* the sound */
     int rate, buffer, voices;
     int gm;                    /* the sampled sounds' pack (md-gm.pack) is open */
@@ -33,6 +36,7 @@ int app_slide_ms(int i);   /* i 0..5 */
 void app_set_text(int style, int size);
 void app_set_slides(int i);
 void app_set_pad_volume(float v);
+void app_set_output(int mode);   /* app.out_mode */
 /* Save the handheld's changes as a backup the phone can load (music-director-backup-handheld.json in the home
  * folder). Returns 0 when saved; msg says what happened, for a toast. */
 int app_save(char *msg, size_t n);

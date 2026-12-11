@@ -66,12 +66,7 @@ static const char *LN[L_COUNT] = { "Lead", "Rising", "Guitar", "Arp", "Acoustic"
 static const char *TNAME[S_COUNT] = { "PADS", "BAND", "CATCHES", "SONG", "COMPOSE", "DRUMS", "SETTINGS", "MEDIA" };
 static const char *TTITLE[S_COUNT] = { "Pads", "Band", "Catches", "Song", "Compose", "Drums", "Settings", "Media" };
 const char *scr_title(int s) { return TTITLE[(s + S_COUNT) % S_COUNT]; }
-#define BPM 142
-#define STEP (60.0 / BPM / 4)
-static int stepnow(double t) { return (int)(t / STEP); }
 static const char *BTN4[4] = { "B", "Y", "X", "A" };   /* the face buttons, lowest note first */
-static const char *DSTYLES[10] = { "Rock", "Hard rock", "Metal", "Synthwave", "Pop", "Four on the floor", "Industrial", "Hip hop", "Funk", "Bossa nova" };
-static const char *KITS[5] = { "Gated", "Tight", "Heavy", "Brushes", "Industrial" };
 static const char *PARTS[3] = { "Bass", "Lead", "Drums" };
 
 static struct {
@@ -94,7 +89,7 @@ static struct {
     struct { int sel; } cat;
     struct { int area, sel, ssel; char loop; } song;   /* loop: the section looping, 0 for the song */
     struct { int part, cur, oct, len, flash; double ft; } comp;   /* Compose: the part, the cursor (a step), octave, note length */
-    struct { int on, row, style, kit, intro; const char *part, *next, *verse; } dm;
+    struct { int row; MdDrumState st; } dm;   /* Drums: the row picked, and the drum machine as it is (scr_poll) */
     struct { int sel, under, scanned, video_was; double osd_t, ended_t; } media;   /* Media: the picked file, under the band */
     int setup_row;
     int last_bar;
@@ -142,7 +137,7 @@ void scr_close_popup(void)   /* also puts back a pad being moved, and ends a fit
     S.sure = 0;
     if (S.move) { S.move = 0; S.sel = S.move_from; scr_ver++; }
 }
-int scr_is_mockup(int s) { return s == S_DRUMS; }
+int scr_is_mockup(int s) { (void)s; return 0; }
 
 static void real_init(void);
 static void no_song(UiCanvas *c, int bh);
@@ -154,7 +149,6 @@ void scr_init(void)
     S.band.catch_len = 4; S.band.solo = -1;
     S.comp.cur = 0; S.comp.len = 2; S.comp.flash = -1;
     CP.bars = 4; CP.with = -1; CP.snd[1] = 5;   /* 4 bars, a plucked lead */
-    S.dm.style = 3; S.dm.intro = 1; S.dm.part = "Stopped"; S.dm.next = ""; S.dm.verse = "Verse A";
     S.media.sel = 0; S.media.under = 1; S.media.osd_t = -10;
     S.last_bar = -1;
     real_init();
@@ -253,7 +247,7 @@ void scr_poll(double t)
     { int p; for (p = 0; p < 4; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
     S.have = 0;
     if (!app.player) return;
-    app_lock(); md_player_state(app.player, &S.ps); S.heard = app_heard_step(&S.ps); app_unlock();
+    app_lock(); md_player_state(app.player, &S.ps); md_player_dm_state(app.player, &S.dm.st); S.heard = app_heard_step(&S.ps); app_unlock();
     S.have = 1;
     if (app.song) meters_take(t);
     if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
@@ -294,25 +288,9 @@ long scr_top_key(void)
     return (long)((k * 7 + (unsigned long)g_inf.key) & 0x3FFFFFFFul);
 }
 
-/* the mock-up's drum machine changes part each bar (of its own made-up clock) */
-static void on_bar(int bar)
-{
-    (void)bar;
-    if (S.dm.on) {
-        if (!strcmp(S.dm.part, "Ending")) { S.dm.on = 0; S.dm.part = "Stopped"; S.dm.next = ""; }
-        else if (S.dm.next[0]) {
-            S.dm.part = S.dm.next;
-            S.dm.next = !strcmp(S.dm.part, "Fill") || !strcmp(S.dm.part, "Intro") ? S.dm.verse : "";
-            if (!strcmp(S.dm.part, "Ending")) S.dm.next = "";
-        }
-        scr_ver++;
-    }
-}
 
 static void tick(double t)
 {
-    int bar = stepnow(t) / 16;
-    if (bar != S.last_bar) { S.last_bar = bar; on_bar(bar); }
     if (S.comp.flash >= 0 && t - S.comp.ft > 0.25) { S.comp.flash = -1; scr_ver++; }
 }
 
@@ -639,31 +617,76 @@ static void draw_band(UiCanvas *c, double t)
     hints(c, bh, hb);
 }
 
+/* ---- Drums: the drum machine (md_player_dm_*), the song's drum style and kit ---- */
+static const char *const DM_PART[6] = { "Intro", "Verse A", "Verse B", "Fill", "Fill", "Ending" };
+/* the kits: the style's own, the five synth kits, then the sampled ones */
+static const int DM_KITS[] = { -1, MD_KIT_GATED, MD_KIT_TIGHT, MD_KIT_HEAVY, MD_KIT_BRUSHES, MD_KIT_INDUSTRIAL,
+                               MD_GMD + 0, MD_GMD + 8, MD_GMD + 16, MD_GMD + 24, MD_GMD + 25, MD_GMD + 26, MD_GMD + 32, MD_GMD + 40, MD_GMD + 48 };
+static const char *kit_label(int k)
+{
+    static const char *const SYN[5] = { "80s gated", "Tight electronic", "Heavy rock", "Brushes", "Industrial metal" };
+    const char *n = k >= MD_GMD ? md_gm_name(k) : NULL;
+    return n ? n : k >= 0 && k < 5 ? SYN[k] : "?";
+}
 static void draw_drums(UiCanvas *c, double t)
 {
-    int bh = body_h(), i, st = stepnow(t) % 16, dw, hot[4];
     static const char *pl[4] = { "Ending", "Verse B", "Fill", "Verse A" };   /* B, Y, X, A */
-    Row r[3];
-    char v[3][40], nx[64], hb[160];
+    int bh = body_h(), i, dw, hot[4], style = 0, kit = -1, st = -1, playing;
+    const MdDrumState *d = &S.dm.st;
+    Row r[4];
+    char v[4][64], nx[96], big[32], hb[200], sub[40];
+    (void)t;
+    if (!app.song) { no_song(c, bh); return; }
+    md_song_drums(app.song, &style, &kit);
+    playing = d->on && d->part >= 0 && !d->starts_in;
+    if (playing && S.have) st = (int)floor(S.heard) % 16;
+    if (st < 0) st += 16;
     panel(c, 3, 3, 314, 62, C_PANEL);
     panel_label(c, 9, 6, "NOW");
-    dtx(c, 9, 17, F_B26B, 28, S.dm.on ? C_AMBER : C_CREAM, S.dm.part);
-    if (S.dm.next[0]) snprintf(nx, sizeof nx, "Next bar: %s", S.dm.next);
-    else snprintf(nx, sizeof nx, "%s", S.dm.on ? "Keeps going" : S.dm.intro ? "Start: begin with an intro" : "Start: begin");
+    if (!d->on) snprintf(big, sizeof big, "Stopped");
+    else if (d->starts_in || d->part < 0) snprintf(big, sizeof big, "Starting");
+    else snprintf(big, sizeof big, "%s", DM_PART[d->part]);
+    dtx(c, 9, 17, F_B26B, 28, playing ? C_AMBER : C_CREAM, big);
+    if (!d->on) snprintf(nx, sizeof nx, "Start: begin%s", d->intro ? " with the intro" : "");
+    else if (d->starts_in) { int beats = (d->starts_in + 3) / 4; snprintf(nx, sizeof nx, "Starts in %d beat%s", beats, beats == 1 ? "" : "s"); }
+    else if (d->queued == MD_DMQ_FILL) snprintf(nx, sizeof nx, "Next bar: fill into %s", d->verse == MD_DM_B ? "Verse B" : "Verse A");
+    else if (d->queued == MD_DMQ_SWITCH) snprintf(nx, sizeof nx, "Next bar: %s", d->verse == MD_DM_B ? "Verse B" : "Verse A");
+    else if (d->queued == MD_DMQ_END) snprintf(nx, sizeof nx, "Next bar: the ending");
+    else if (d->queued == MD_DMQ_STOP) snprintf(nx, sizeof nx, "Stops at the end of the bar");
+    else if (d->bars > 1) snprintf(nx, sizeof nx, "Bar %d of %d", d->bar + 1, d->bars);
+    else snprintf(nx, sizeof nx, "Keeps going");
     dtx_r(c, 311, 6, F_B10S, 12, C_DIM, nx);
-    for (i = 0; i < 16; i++) seg(c, 160 + i * 9, 30, 7, 15, S.dm.on && i <= st, i == st ? C_AMBER : C_GOLD, i % 4 == 0 ? C_EDGE : C_DASH);
-    for (i = 0; i < 4; i++) hot[i] = !strcmp(S.dm.next, pl[i]) || (!strcmp(S.dm.part, pl[i]) && !S.dm.next[0]);
+    for (i = 0; i < 16; i++) seg(c, 160 + i * 9, 30, 7, 15, playing && i <= st, i == st ? C_AMBER : C_GOLD, i % 4 == 0 ? C_EDGE : C_DASH);
+    hot[0] = d->on && (d->part == MD_DM_END || d->queued == MD_DMQ_END);
+    hot[1] = d->on && d->verse == MD_DM_B;
+    hot[2] = d->on && (d->part == MD_DM_FILL_A || d->part == MD_DM_FILL_B || d->queued == MD_DMQ_FILL);
+    hot[3] = d->on && d->verse == MD_DM_A;
     {
         UiCanvas tmp = *c;
         tmp.cx1 = tmp.cx0;
         diamond(&tmp, 0, 0, pl, hot, &dw);
     }
-    snprintf(v[0], 40, "%s " UI_LEFT UI_RIGHT, DSTYLES[S.dm.style]);
-    snprintf(v[1], 40, "%s " UI_LEFT UI_RIGHT, KITS[S.dm.kit]);
-    r[0] = row("Style", v[0]); r[1] = row("Kit", v[1]); r[2] = row("Intro", S.dm.intro ? "yes" : "no");
-    list_panel(c, r, 3, S.dm.row, 3, 68, 314 - dw - 8, 3 * scr_row_h() + 6);
+    snprintf(v[0], sizeof v[0], "%s " UI_LEFT UI_RIGHT, md_drum_style_name(style));
+    if (kit < 0) snprintf(v[1], sizeof v[1], "style's " UI_LEFT UI_RIGHT);   /* the kit's name goes beside "Kit" */
+    else snprintf(v[1], sizeof v[1], "%s " UI_LEFT UI_RIGHT, kit_label(kit));
+    r[0] = row("Style", v[0]); r[1] = row("Kit", v[1]);
+    r[2] = row("Intro", d->intro ? "on" : "off"); r[3] = row("Auto fill", d->autofill ? "on" : "off");
+    snprintf(sub, sizeof sub, "about %d bpm", md_drum_style_bpm(style));
+    r[0].sub = sub;
+    if (kit < 0) r[1].sub = kit_label(md_drum_style_kit(style));
+    r[2].sub = "a lead-in bar"; r[3].sub = "between verses";
+    list_panel(c, r, 4, S.dm.row, 3, 68, 314 - dw - 8, 4 * scr_row_h() + 6);
     diamond(c, 317 - dw, 70, pl, hot, NULL);
-    snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM "A" UI_EN " verse A|" UI_EM "Y" UI_EN " verse B|" UI_EM "X" UI_EN " fill|" UI_EM "B" UI_EN " ending|%d bpm", S.dm.on ? "ending" : "start", BPM);
+    {
+        int y = 68 + 4 * scr_row_h() + 10, lines = (bh - 2 - y) / ui_lh(th.hint);   /* only what fits above the hints */
+        if (lines >= 4)
+            ui_wrap(c, 9, y, 300, lines, th.hint, C_DIM, "The drums keep time with the pads and the band, and take over the band's own drums while they play. "
+                    "Recording a section (L2 on Pads) records them too, fills and all. The style and kit are the song's, and are saved with it.");
+        else if (lines >= 1)
+            ui_wrap(c, 9, y, 300, lines, th.hint, C_DIM, "Recording a section (L2 on Pads) records the drums too.");
+    }
+    snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM "A" UI_EN " verse A|" UI_EM "Y" UI_EN " verse B|" UI_EM "X" UI_EN " fill|" UI_EM "B" UI_EN " ending|" UI_EM UI_TRU UI_TRD UI_EN " row",
+             !d->on ? "start" : d->queued == MD_DMQ_STOP ? "stop now" : "stop");
     hints(c, bh, hb);
 }
 
@@ -862,26 +885,46 @@ static void press_band(int b, double t)
 
 static void press_drums(int b, double t)
 {
-    const char *part = b == B_A ? "Verse A" : b == B_Y ? "Verse B" : b == B_X ? "Fill" : b == B_B ? "Ending" : NULL;
+    MdDrumState d;
+    int style, kit;
+    char m[96];
+    if (!app.song || !app.player) return;
+    app_lock(); md_player_dm_state(app.player, &d); app_unlock();
+    md_song_drums(app.song, &style, &kit);
     if (b == B_START) {
-        if (!S.dm.on) { S.dm.on = 1; S.dm.part = S.dm.intro ? "Intro" : S.dm.verse; S.dm.next = S.dm.intro ? S.dm.verse : ""; scr_toast("Drums start", t); }
-        else S.dm.next = "Ending";
+        app_lock();
+        if (!d.on) md_player_dm_start(app.player, -1);
+        else md_player_dm_stop(app.player, d.queued == MD_DMQ_STOP);
+        app_unlock();
+        scr_toast(!d.on ? "Drums start" : d.queued == MD_DMQ_STOP ? "Drums stopped" : "Drums stop at the end of the bar", t);
         return;
     }
-    if (part) {
-        if (!S.dm.on) { scr_toast("Start begins the drums", t); return; }
-        if (!strncmp(part, "Verse", 5)) S.dm.verse = part;
-        S.dm.next = part;
+    if (b == B_A || b == B_Y) {
+        int v = b == B_A ? MD_DM_A : MD_DM_B;
+        app_lock(); md_player_dm_verse(app.player, v); app_unlock();
+        if (d.on && v != d.verse) { snprintf(m, sizeof m, d.autofill ? "Fill, then %s" : "%s from the next bar", v == MD_DM_B ? "Verse B" : "Verse A"); scr_toast(m, t); }
         return;
     }
-    if (b == B_UP) S.dm.row = (S.dm.row + 2) % 3;
-    else if (b == B_DOWN) S.dm.row = (S.dm.row + 1) % 3;
-    else if (b == B_LEFT || b == B_RIGHT) {
-        int d = b == B_RIGHT ? 1 : -1;
-        if (S.dm.row == 0) S.dm.style = (S.dm.style + d + 10) % 10;
-        else if (S.dm.row == 1) S.dm.kit = (S.dm.kit + d + 5) % 5;
-        else S.dm.intro = !S.dm.intro;
-    }
+    if (b == B_X) { if (!d.on) { scr_toast("Start the drums first", t); return; } app_lock(); md_player_dm_fill(app.player); app_unlock(); return; }
+    if (b == B_B) { if (!d.on) return; app_lock(); md_player_dm_end(app.player); app_unlock(); scr_toast("The ending, then the drums stop", t); return; }
+    if (b == B_UP) S.dm.row = (S.dm.row + 3) % 4;
+    else if (b == B_DOWN) S.dm.row = (S.dm.row + 1) % 4;
+    else if (b == B_LEFT || b == B_RIGHT || b == B_L2 || b == B_R2) {
+        int dd = b == B_RIGHT || b == B_R2 ? 1 : -1, n = md_drum_styles(), k, nk = (int)(sizeof DM_KITS / sizeof DM_KITS[0]), at = 0;
+        if (S.dm.row == 0) {
+            style = (style + dd + n) % n;
+            app_lock(); md_song_set_drums(app.song, style, kit); app_unlock();
+            snprintf(m, sizeof m, "%s (about %d bpm), from the next bar", md_drum_style_name(style), md_drum_style_bpm(style));
+            scr_toast(m, t);
+        } else if (S.dm.row == 1) {
+            for (k = 0; k < nk; k++) if (DM_KITS[k] == kit) at = k;
+            kit = DM_KITS[(at + dd + nk) % nk];
+            app_lock(); md_song_set_drums(app.song, style, kit); app_unlock();
+            if (kit >= MD_GMD) { g_want_code[3] = kit; g_want_t[3] = t; }
+        } else {
+            app_lock(); md_player_dm_options(app.player, S.dm.row == 2 ? !d.intro : d.intro, S.dm.row == 3 ? !d.autofill : d.autofill); app_unlock();
+        }
+    } else if (b == B_A && S.dm.row >= 2) { /* (A is Verse A) */ }
 }
 
 static void press_media(int b, double t)
@@ -994,10 +1037,16 @@ static void real_init(void)
 static void no_song(UiCanvas *c, int bh)
 {
     panel(c, 3, 3, 314, 80, C_PANEL);
-    dtx(c, 10, 7, F_B15B, 17, C_CREAM, "No song yet");
+    if (app.song) {   /* a song, but no sound to play it with */
+        dtx(c, 10, 7, F_B15B, 17, C_CREAM, "No sound");
+        ui_wrap(c, 10, 27, 300, 4, F_B10S, C_DIM, "The sound couldn't be started, so this screen can't play. md-app.log in the home folder says why.");
+        hints(c, bh, UI_EM "L1" UI_EN " screens");
+        return;
+    }
+    dtx(c, 10, 7, F_B15B, 17, C_CREAM, "No song");
     ui_wrap(c, 10, 27, 300, 4, F_B10S, C_DIM,
-            "Save a backup on your phone (Song tab, Save a backup file) and copy the .json file to the handheld's home folder. "
-            "The newest one there is loaded when the app starts.");
+            "A new song couldn't be started (see md-app.log). To bring a song in from another device, copy its Music Director "
+            "backup (.json) into the handheld's home folder: the newest one there loads when the app starts.");
     hints(c, bh, UI_EM "L1" UI_EN " screens");
 }
 
@@ -1603,7 +1652,7 @@ static void draw_bandfx(UiCanvas *c)
         "Reverb: the room the whole band plays in.", "Echo: a dotted-eighth echo on the band.", "Echo repeats: how many times the echo comes back.",
         "Guitar drive: how hard the rhythm guitar is distorted.", "Pumping: the bass and pad duck under each kick. A lot of it can sound thin.",
         "Stereo width: how wide the band is.", "Warmth: darkens the tops. Less is brighter.", "Gated reverb on the snare: the big 80s snare.",
-        "Phone's defaults: reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on.",
+        "Defaults: reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on.",
         "Put back: the effects as they were when the song was loaded.", "The sound of the part you came from." };
     int r[16][4], n = fx_rects(r), bh = body_h(), k, sel;
     MdSound o;
@@ -1616,7 +1665,7 @@ static void draw_bandfx(UiCanvas *c)
     sel = S.popsel;
     panel(c, 3, 3, 314, 66, C_PANEL);
     panel_label(c, 9, 6, "BAND EFFECTS");
-    dtx_r(c, 311, 6, F_B9S, 11, C_DIM, "saved for the phone");
+    dtx_r(c, 311, 6, F_B9S, 11, C_DIM, "saved with the song");
     ui_wrap(c, 9, 20, 302, 3, F_B11S, C_CREAM, SAY[sel]);
     for (k = 0; k < 7; k++) {
         float x = *fx_field(&o, k);
@@ -1631,7 +1680,7 @@ static void draw_bandfx(UiCanvas *c)
         int *q = r[FX_DEFAULTS + k], s1 = sel == FX_DEFAULTS + k;
         if (k == 2) snprintf(v, sizeof v, S.snd.from == 12 ? "%s sound" : "Back to Band", part_name(S.snd.part));
         panel(c, q[0], q[1], q[2], q[3], s1 ? C_ACTIVE : C_PANEL);
-        dtx_c(c, q[0] + 2, q[2] - 4, q[1] + 2, F_B10S, 12, C_CREAM, k == 0 ? "Phone's defaults" : k == 1 ? "Put back" : v);
+        dtx_c(c, q[0] + 2, q[2] - 4, q[1] + 2, F_B10S, 12, C_CREAM, k == 0 ? "Defaults" : k == 1 ? "Put back" : v);
         if (s1) chosen(c, q[0], q[1], q[2], q[3]);
     }
     if (sel >= FX_GATE) hints(c, bh, UI_EM "A" UI_EN " do it|" UI_EM UI_PAD UI_EN " pick|" UI_EM "Start" UI_EN " band|" UI_EM "B" UI_EN " back");
@@ -2321,7 +2370,7 @@ static void draw_catches(UiCanvas *c)
     if (!app.song) { no_song(c, bh); return; }
     if (!n) {
         panel(c, 3, 3, 314, 50, C_PANEL);
-        ui_wrap(c, 10, 8, 300, 3, F_B11S, C_DIM, "No catches in this backup yet. Catch some on the phone's Band tab, then save a backup.");
+        ui_wrap(c, 10, 8, 300, 3, F_B11S, C_DIM, "No catches yet. Start the band on the Band screen and press R2 to catch the last few bars, or write one in Compose.");
         hints(c, bh, UI_EM "L1" UI_EN " screens");
         return;
     }
@@ -2345,7 +2394,7 @@ static void draw_catches(UiCanvas *c)
     if (bh - 12 - used >= 2 * ui_lh(F_B10S) + 6) {
         panel(c, 3, 3, 314, used + 6, C_PANEL);
         scr_rows(c, r, n, S.cat.sel, 6, 6, 304, used);
-        ui_wrap(c, 8, used + 14, 304, 2, F_B10S, C_DIM, "Starred first. Stars are saved to your backup, so the phone gets them too.");
+        ui_wrap(c, 8, used + 14, 304, 2, F_B10S, C_DIM, "Starred first. Stars are saved with the song.");
     } else list_panel(c, r, n, S.cat.sel, 3, 3, 314, bh - 6);
     hints(c, bh, S.pop ? UI_EM "A" UI_EN " change|" UI_EM "Y" UI_EN " listen|" UI_EM "X" UI_EN " star|" UI_EM "B" UI_EN " close"
                        : S.have && S.ps.listening >= 0 ? UI_EM "A" UI_EN " open|" UI_EM "Y" UI_EN " stop listening|" UI_EM "X" UI_EN " star"
@@ -2649,7 +2698,7 @@ static void draw_swap_pop(UiCanvas *c)
 }
 
 static const char *BTNS[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select" };
-enum { SET_PADVOL, SET_TEXT, SET_SLIDES, SET_SAVE, SET_FILE, SET_SOUND, SET_BUFFER, SET_BATTERY, SET_CARD, SET_BUTTONS, SET_QUIT, SET_COUNT };
+enum { SET_PADVOL, SET_OUT, SET_TEXT, SET_SLIDES, SET_SAVE, SET_FILE, SET_SOUND, SET_BUFFER, SET_BATTERY, SET_CARD, SET_BUTTONS, SET_QUIT, SET_COUNT };
 
 static void draw_buttons(UiCanvas *c)
 {
@@ -2676,6 +2725,8 @@ static void draw_settings(UiCanvas *c, double t)
     if (S.pop == 3) { draw_buttons(c); return; }
     for (i = 0; i < SET_COUNT; i++) v[i][0] = 0;
     snprintf(v[SET_PADVOL], 100, "%d%% " UI_LEFT UI_RIGHT, (int)floorf(app.pad_vol * 100 + 0.5f));
+    if (app.out_mode == 0) snprintf(v[SET_OUT], 100, "Auto: %s " UI_LEFT UI_RIGHT, app.out_spk ? "speaker" : "headphones");
+    else snprintf(v[SET_OUT], 100, "%s " UI_LEFT UI_RIGHT, app.out_mode == 2 ? "Speaker" : "Headphones");
     snprintf(v[SET_TEXT], 100, "%s, %s " UI_LEFT UI_RIGHT, app.style ? "Smooth" : "Pixel", app.size == 0 ? "small" : app.size == 1 ? "medium" : "large");
     if (app_slide_ms(app.slide_i)) snprintf(v[SET_SLIDES], 100, "%.2g s " UI_LEFT UI_RIGHT, app_slide_ms(app.slide_i) / 1000.0);
     else snprintf(v[SET_SLIDES], 100, "off " UI_LEFT UI_RIGHT);
@@ -2689,7 +2740,7 @@ static void draw_settings(UiCanvas *c, double t)
     if (gb >= 0) snprintf(v[SET_CARD], 100, "%.1f GB free", gb); else snprintf(v[SET_CARD], 100, "unknown");
     snprintf(v[SET_BUTTONS], 100, UI_RIGHT);
     snprintf(v[SET_QUIT], 100, "%s", ch ? "saves first" : "");
-    r[SET_PADVOL] = row("Pads volume", v[SET_PADVOL]); r[SET_TEXT] = row("Text", v[SET_TEXT]); r[SET_SLIDES] = row("Slides", v[SET_SLIDES]);
+    r[SET_PADVOL] = row("Pads volume", v[SET_PADVOL]); r[SET_OUT] = row("Sound out", v[SET_OUT]); r[SET_TEXT] = row("Text", v[SET_TEXT]); r[SET_SLIDES] = row("Slides", v[SET_SLIDES]);
     r[SET_SAVE] = row("Save changes", v[SET_SAVE]); r[SET_FILE] = row("Backup", v[SET_FILE]);
     r[SET_SOUND] = row("Sound", v[SET_SOUND]); r[SET_BUFFER] = row("Sound buffer", v[SET_BUFFER]);
     r[SET_BATTERY] = row("Battery", v[SET_BATTERY]); r[SET_CARD] = row("Storage card", v[SET_CARD]);
@@ -3008,7 +3059,7 @@ static void press_bandfx(int b, double t)
     if (sel == FX_DEFAULTS) {   /* the phone's st.fx to start with (js/00-core.js) */
         o.reverb = 0.35f; o.delay = 0.25f; o.feedback = 0.35f; o.drive = 0.6f; o.sidechain = 0.6f; o.width = 0.6f; o.warmth = 0.5f; o.gate = 1;
         sound_put(&o);
-        scr_toast("The phone's default effects", t);
+        scr_toast("The default effects", t);
     } else if (sel == FX_PUTBACK) {
         o.reverb = S.snd.was.reverb; o.delay = S.snd.was.delay; o.feedback = S.snd.was.feedback; o.drive = S.snd.was.drive;
         o.sidechain = S.snd.was.sidechain; o.width = S.snd.was.width; o.warmth = S.snd.was.warmth; o.gate = S.snd.was.gate;
@@ -3419,6 +3470,14 @@ static void press_settings(int b, double t)
     case SET_PADVOL:
         if (d) { float v = (float)((floor(app.pad_vol * 20.0 + 0.5) + d) / 20.0); app_set_pad_volume(v < 0 ? 0 : v > 1.5f ? 1.5f : v); }
         break;
+    case SET_OUT:   /* found by itself (the headphone socket), headphones, speaker */
+        if (d) {
+            app_set_output(app.out_mode + d);
+            snprintf(m, sizeof m, "%s", app.out_mode == 2 ? "Sound shaped for the speaker: one channel, louder, no deep bass"
+                     : app.out_mode == 1 ? "Sound for headphones: full range, stereo" : "Speaker or headphones, found from the socket");
+            scr_toast(m, t);
+        }
+        break;
     case SET_TEXT:
         if (d) { int k = (app.style * 3 + app.size + d + 6) % 6; app_set_text(k / 3, k % 3); }
         break;
@@ -3464,7 +3523,6 @@ void scr_draw(UiCanvas *c, int s, double t)
 
 int scr_anim(int s, double t)
 {
-    int st = stepnow(t);
     tick(t);
     switch (s) {
     case S_PADS: return S.have && (S.ps.running || S.ps.pads_queued) ? S.mtick : -1;   /* waiting, playing, the meters (20 a second) */
@@ -3473,7 +3531,7 @@ int scr_anim(int s, double t)
     case S_SETTINGS: return S.pop == 3 ? -1 : (int)(t / 30);   /* the battery */
     case S_BAND: return S.have && S.ps.band_on ? S.mtick : -1;   /* the meters (20 a second) */
     case S_COMPOSE: return (S.have && S.ps.listening == MD_SCRATCH ? (int)floor(S.heard) + 1 : 0) * 2 + (S.comp.flash >= 0);
-    case S_DRUMS: return S.dm.on ? st : -1;
+    case S_DRUMS: return S.have && S.dm.st.on ? (int)floor(S.heard) * 8 + S.dm.st.queued + 1 : S.dm.st.on ? 1 : -1;
     case S_MEDIA: { MediaState ms; media_state(&ms); return ms.on ? (int)(ms.pos * 2) * 8 + ms.paused * 4 + ms.seeking * 2 + ms.error + ms.index * 7919 : ms.error; }
     default: return -1;
     }

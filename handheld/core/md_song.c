@@ -1049,7 +1049,7 @@ static void make_turn(Clip *c)
 typedef struct { int sec, bar, chip, dr, part, i, crash; } Item;   /* a bar of songList with its drum plan (drumPlan) */
 typedef struct { int playing, queued, at, start; } PadState;          /* queued: 0, 1 on, 2 off */
 /* a pad as it played in one recorded bar (songRecordStep's entry) */
-typedef struct { int pad, clip, lane, off, has_fx, has_snd; MdPadFx fx; const MdJson *fx_json, *snd_json; } RecEntry;
+typedef struct { int pad, clip, lane, off, has_fx, has_snd; MdPadFx fx; const MdJson *fx_json, *snd_json; int dm, dm_part, dm_i, dm_crash, dm_style, dm_kit; } RecEntry;   /* dm: the drum machine's bar */
 
 struct MdPlayer {
     MdEngine *e;
@@ -1066,6 +1066,7 @@ struct MdPlayer {
     RecEntry *rec_x; int rec_nx, rec_capx;
     int *rec_bar; int rec_nbars, rec_capb;   /* entries in each recorded bar */
     MdBand *band; int band_on, band_wanted;  /* the band (state.bandOn, bandWanted) */
+    struct { int on, start_bar, verse, intro, autofill, q, has_cur, bar, part, i, crash, rec; } dm;   /* the drum machine (DM) */
 };
 
 static float prand(MdPlayer *p)
@@ -1391,6 +1392,7 @@ static void record_step(MdPlayer *p)
     int abs = abs_step(p), i, n = 0;
     if (!p->rec_on || p->rec_done || abs % 16 || abs < p->rec_from) return;
     for (i = 0; i < NPAD; i++) if (p->pads[i].playing && S->pads[i].clip >= 0) n++;
+    if (p->dm.on && p->dm.has_cur && p->dm.bar == abs / 16) n++;   /* the drum machine, as played */
     if (!n && !p->rec_started) return;   /* the take begins at the first bar a pad plays */
     if (!p->rec_started) {
         int best = 0;   /* masterCycle(null, true): the longest loop playing */
@@ -1418,13 +1420,57 @@ static void record_step(MdPlayer *p)
         if (!p->pads[i].playing || d->clip < 0) continue;
         x = &p->rec_x[p->rec_nx++];
         len = S->clips[d->clip].len;
-        x->pad = i; x->clip = d->clip; x->lane = d->lane;
+        x->pad = i; x->clip = d->clip; x->lane = d->lane; x->dm = 0;
         x->off = ((abs - p->pads[i].start) % len + len) % len;
         x->has_fx = d->has_fx; x->fx = d->fx; x->fx_json = S->j_pad_fx[i];
         x->has_snd = d->has_snd; x->snd_json = S->j_pad_snd[i];
     }
+    if (p->dm.on && p->dm.has_cur && p->dm.bar == abs / 16) {
+        RecEntry *x = &p->rec_x[p->rec_nx];
+        memset(x, 0, sizeof *x);
+        x->pad = -1; x->clip = -1; x->lane = MD_LAY_DRUMS; x->dm = 1;
+        x->dm_part = p->dm.part; x->dm_i = p->dm.i; x->dm_crash = p->dm.crash; x->dm_style = S->dr_style; x->dm_kit = S->dr_kit;
+        p->dm.rec = p->rec_nx++;
+    }
     p->rec_bar[p->rec_nbars++] = n;
     if (p->rec_limit && p->rec_nbars >= p->rec_limit) p->rec_done = 1;   /* done: md_player_record_stop finishes it */
+}
+
+/* ---- the drum machine (js/25-drum-machine.js) */
+static int nothing_running(const MdPlayer *p);
+static int dm_bars(const MdPlayer *p, int part) { int n = p->s->parts[part].n; return n > 0 ? n : 1; }
+static int dm_fill_into(int verse) { return verse == P_B ? P_FB : P_FA; }
+static void dm_off(MdPlayer *p) { p->dm.on = 0; p->dm.q = MD_DMQ_NONE; p->dm.has_cur = 0; if (nothing_running(p)) p->running = 0; }
+/* dmDecide: what plays on a bar, once, at its first step */
+static void dm_decide(MdPlayer *p, int bar)
+{
+    int part, i = 0, crash = 0, prev = p->dm.has_cur && p->dm.bar == bar - 1;
+    if (!p->dm.on || bar < p->dm.start_bar) return;
+    if (bar == p->dm.start_bar || !prev) part = p->dm.intro && bar == p->dm.start_bar ? P_I : p->dm.verse;
+    else {
+        int pp = p->dm.part, len = dm_bars(p, pp);
+        if (p->dm.q == MD_DMQ_STOP) { dm_off(p); return; }
+        if (p->dm.q == MD_DMQ_END) { part = P_E; p->dm.q = MD_DMQ_NONE; }
+        else if (p->dm.q == MD_DMQ_FILL) { part = dm_fill_into(p->dm.verse); p->dm.q = MD_DMQ_NONE; }
+        else if (p->dm.q == MD_DMQ_SWITCH) { part = p->dm.verse; crash = 1; p->dm.q = MD_DMQ_NONE; }
+        else if (pp == P_E) { if (p->dm.i + 1 < len) { part = P_E; i = p->dm.i + 1; } else { dm_off(p); return; } }
+        else if (p->dm.i + 1 < len) { part = pp; i = p->dm.i + 1; }
+        else if (pp == P_I || pp == P_FA || pp == P_FB) { part = p->dm.verse; crash = 1; }
+        else { part = p->dm.verse; i = pp == p->dm.verse ? (p->dm.i + 1) % dm_bars(p, p->dm.verse) : 0; }
+    }
+    p->dm.has_cur = 1; p->dm.bar = bar; p->dm.part = part; p->dm.i = i; p->dm.crash = crash; p->dm.rec = -1;
+}
+static void dm_step(MdPlayer *p, double t)
+{
+    int abs = abs_step(p), bar = abs / 16, s = abs % 16;
+    Item it;
+    if (!p->dm.on) return;
+    if (s == 0) dm_decide(p, bar);
+    if (!p->dm.on || !p->dm.has_cur || p->dm.bar != bar) return;
+    memset(&it, 0, sizeof it);
+    it.sec = -1; it.dr = 1; it.part = p->dm.part; it.i = p->dm.i; it.crash = p->dm.crash;
+    md_route_band(p->e);
+    drum_step(p, &it, t, s);
 }
 
 /* one step of the clock (clipStep) */
@@ -1432,6 +1478,7 @@ static void clip_step(MdPlayer *p, double t)
 {
     play_live(p, t);
     play_pads(p, t);
+    dm_step(p, t);
     record_step(p);
     song_step(p, t);
 }
@@ -1440,6 +1487,7 @@ void md_player_run(MdPlayer *p, double until)
 {
     while (p->running && p->next_time < until) {
         md_route_band(p->e);
+        md_band_drum_machine(p->band, p->dm.on && p->dm.has_cur);
         md_band_step(p->band, p->e, p->next_time, p->step % 16, p->bar, p->band_on);   /* playStep */
         clip_step(p, p->next_time);
         p->next_time += step_len(p);
@@ -1462,7 +1510,7 @@ static void rephase(MdPlayer *p) { p->bar += 1; p->step = p->bar * 16; }
 static int nothing_running(const MdPlayer *p)
 {
     int i;
-    if (p->sp_on || p->live >= 0 || p->band_on) return 0;
+    if (p->sp_on || p->live >= 0 || p->band_on || p->dm.on) return 0;
     for (i = 0; i < NPAD; i++) if (p->pads[i].playing || p->pads[i].queued) return 0;
     return 1;
 }
@@ -1523,6 +1571,7 @@ static void play_list(MdPlayer *p, int loop, int what)
     if (!p->running) start_clock(p); else rephase(p);
     drum_plan(p, what == 0);
     p->sp_on = 1; p->sp_loop = loop; p->sp_what = what; p->sp_start = abs_step(p); p->sp_idx = -1;
+    p->dm.on = 0; p->dm.q = MD_DMQ_NONE; p->dm.has_cur = 0;   /* the song has its own drums */
 }
 
 void md_player_song(MdPlayer *p, int from_block)
@@ -1641,9 +1690,91 @@ void md_player_stop(MdPlayer *p)
     int i;
     p->sp_on = 0; p->sp_idx = -1; p->live = -1;
     p->band_on = p->band_wanted = 0;
+    p->dm.on = 0; p->dm.q = MD_DMQ_NONE; p->dm.has_cur = 0;
     if (p->rec_on) p->rec_done = 1;
     for (i = 0; i < NPAD; i++) { p->pads[i].playing = 0; p->pads[i].queued = 0; }
     p->running = 0;
+}
+
+/* the drum machine's buttons (dmStart, dmVerse, dmFill, dmEnd, dmStop) */
+void md_player_dm_start(MdPlayer *p, int verse)
+{
+    int bar;
+    if (verse == MD_DM_A || verse == MD_DM_B) p->dm.verse = verse == MD_DM_B ? P_B : P_A;
+    if (p->sp_on) { p->sp_on = 0; p->sp_idx = -1; }   /* stopSong */
+    if (!p->running) { start_clock(p); bar = 0; }
+    else if (nothing_running(p)) { rephase(p); bar = p->bar; }
+    else bar = (abs_step(p) + 16) / 16;   /* the next bar line */
+    p->dm.on = 1; p->dm.start_bar = bar; p->dm.q = MD_DMQ_NONE; p->dm.has_cur = 0;
+}
+void md_player_dm_verse(MdPlayer *p, int verse)
+{
+    int v = verse == MD_DM_B ? P_B : P_A;
+    if (!p->dm.on) { md_player_dm_start(p, verse); return; }
+    if (v == p->dm.verse && !p->dm.q) return;
+    p->dm.verse = v;
+    p->dm.q = p->dm.autofill ? MD_DMQ_FILL : MD_DMQ_SWITCH;
+}
+void md_player_dm_fill(MdPlayer *p)
+{
+    int abs = abs_step(p), bar = abs / 16;
+    if (!p->dm.on) return;
+    /* early in a verse bar: this bar becomes the fill (its first half is the same groove, so it carries on) */
+    if (p->dm.has_cur && p->dm.bar == bar && abs % 16 < 8 && (p->dm.part == P_A || p->dm.part == P_B)) {
+        p->dm.part = dm_fill_into(p->dm.verse); p->dm.i = 0;
+        if (p->rec_on && p->dm.rec >= 0 && p->dm.rec < p->rec_nx && p->rec_x[p->dm.rec].dm) p->rec_x[p->dm.rec].dm_part = p->dm.part;
+    } else p->dm.q = MD_DMQ_FILL;
+}
+void md_player_dm_end(MdPlayer *p) { if (p->dm.on) p->dm.q = MD_DMQ_END; }
+void md_player_dm_stop(MdPlayer *p, int now)
+{
+    if (!p->dm.on) return;
+    if (now || !p->dm.has_cur) dm_off(p); else p->dm.q = MD_DMQ_STOP;
+}
+void md_player_dm_options(MdPlayer *p, int intro, int autofill) { p->dm.intro = !!intro; p->dm.autofill = !!autofill; }
+void md_player_dm_state(const MdPlayer *p, MdDrumState *o)
+{
+    static const int map[NPART] = { MD_DM_INTRO, MD_DM_A, MD_DM_B, MD_DM_FILL_A, MD_DM_FILL_B, MD_DM_END };
+    int abs = abs_step(p);
+    memset(o, 0, sizeof *o);
+    o->on = p->dm.on; o->verse = p->dm.verse == P_B ? MD_DM_B : MD_DM_A; o->intro = p->dm.intro; o->autofill = p->dm.autofill;
+    o->queued = p->dm.on ? p->dm.q : MD_DMQ_NONE;
+    o->part = p->dm.on && p->dm.has_cur && p->dm.part >= 0 && p->dm.part < NPART ? map[p->dm.part] : -1;
+    o->bar = p->dm.i; o->bars = o->part >= 0 ? dm_bars(p, p->dm.part) : 0;
+    o->starts_in = p->dm.on && p->dm.start_bar * 16 > abs ? p->dm.start_bar * 16 - abs : 0;
+}
+
+/* the song's drum style and kit */
+int md_drum_styles(void) { return NSTYLE; }
+const char *md_drum_style_name(int i) { return i >= 0 && i < NSTYLE ? STYLES[i].name : ""; }
+int md_drum_style_bpm(int i) { return i >= 0 && i < NSTYLE ? STYLES[i].bpm : 0; }
+int md_drum_style_kit(int i) { return i >= 0 && i < NSTYLE ? STYLES[i].kit : MD_KIT_GATED; }
+void md_song_drums(const MdSong *s, int *style, int *kit) { if (style) *style = s->dr_style; if (kit) *kit = s->dr_kit; }
+static void kit_key(int k, char *o, size_t n)
+{
+    static const char *const names[5] = { "gated", "tight", "heavy", "brushes", "industrial" };
+    if (k >= MD_GMD && k < MD_GMD + 128) snprintf(o, n, "gmd:%d", k - MD_GMD);
+    else snprintf(o, n, "%s", k >= 0 && k < 5 ? names[k] : "gated");
+}
+static MdJson *song_json(MdSong *s);
+static MdJson *obj_item(MdJson *o, const char *key);
+static MdJson *obj_put(MdJson *o, const char *key, MdJsonType t);
+static int put_str(MdJson *o, const char *key, const char *v);
+int md_song_set_drums(MdSong *s, int style, int kit)
+{
+    MdJson *song, *dr;
+    char kn[16];
+    if (style < 0 || style >= NSTYLE) style = s->dr_style;
+    if (style == s->dr_style && kit == s->dr_kit) return 0;
+    if (!(song = song_json(s))) return -1;
+    if (!md_json_is(dr = obj_item(song, "drums"), MDJ_OBJ) && !(dr = obj_put(song, "drums", MDJ_OBJ))) return -1;
+    if (put_str(dr, "style", style_keys[style])) return -1;
+    if (kit < 0) { if (!obj_put(dr, "kit", MDJ_NULL)) return -1; }
+    else { kit_key(kit, kn, sizeof kn); if (put_str(dr, "kit", kn)) return -1; }
+    if (style != s->dr_style) { s->dr_style = style; if (build_parts(s)) return -1; }
+    s->dr_kit = kit;
+    s->song_changed = 1; s->changes++;
+    return 1;
 }
 
 /* the band's own switch (the top button in js/19-start.js): the clock starts if it isn't running; stopping the band
@@ -1792,6 +1923,7 @@ MdPlayer *md_player_new(MdEngine *e, const MdSong *s, uint32_t seed)
     int i;
     if (!p) return NULL;
     p->e = e; p->s = s; p->rng = seed ? seed : 1; p->live = -1;
+    p->dm.intro = 1; p->dm.autofill = 1; p->dm.verse = P_A; p->dm.part = -1; p->dm.rec = -1;
     for (i = 0; i < 8; i++) prand(p);
     if (player_fit(p) || !(p->band = md_band_new((seed ? seed : 1) * 2654435761u + 12345))) { free(p->list); free(p); return NULL; }
     md_band_set(p->band, &s->band);
@@ -2110,6 +2242,9 @@ static MdJson *save_pads(const MdSong *s, MdJson *old)
             if (!(x = y)) goto fail;
         }
         else if (i < NPAD && s->pad_turn_set[i] && x && x->type == MDJ_OBJ && put_turn(x, s->pads[i].turn)) { md_json_free(x); goto fail; }
+        if (x && x->type != MDJ_OBJ && i < NPAD && (s->pad_fit_set[i] || s->pad_fx_set[i] || s->pad_turn_set[i])) {
+            md_json_free(x); x = NULL;   /* a pad that was null (or not a pad at all) and is changed: written afresh */
+        }
         if (!x) {   /* an empty pad, as savePads writes one */
             x = md_json_new(MDJ_OBJ, NULL);
             if (!x || !obj_put(x, "clipId", MDJ_NULL) || !obj_put(x, "lane", MDJ_NULL) || !obj_put(x, "fx", MDJ_NULL) ||
@@ -2504,17 +2639,55 @@ static int kept_lanes(const Clip *c, const char *out[NLANE])
 
 static void cells_forget(MdSong *s, char name);
 
+/* SONG, as the web app starts it if the backup has none */
+static MdJson *song_json(MdSong *s)
+{
+    MdJson *secs, *sec;
+    if (s->j_song) return s->j_song;
+    if (!(s->j_song = md_json_new(MDJ_OBJ, NULL)) || !(secs = obj_put(s->j_song, "sections", MDJ_OBJ)) ||
+        !(sec = obj_put(secs, "A", MDJ_OBJ)) || !obj_put(sec, "bars", MDJ_ARR) || !obj_put(sec, "takes", MDJ_ARR) ||
+        !obj_put(s->j_song, "order", MDJ_ARR) || put_str(s->j_song, "cur", "A")) return NULL;
+    return s->j_song;
+}
+
+/* the drum machine's bar in a take: { dm: true, part, kit, style, ev } (songRecordStep in js/14-song.js) */
+static int put_dm_entry(const MdSong *s, MdJson *e, const RecEntry *x)
+{
+    static const char *const pn[NPART] = { "I", "A", "B", "FA", "FB", "E" };
+    const Part *P = x->dm_part >= 0 && x->dm_part < NPART ? &s->parts[x->dm_part] : NULL;
+    const EvList *bar = P && P->n ? &P->bars[x->dm_i % P->n] : NULL;
+    int kit = x->dm_kit >= 0 ? x->dm_kit : STYLES[x->dm_style].kit, j, crash = 0, kick = 0;
+    char kn[16];
+    MdJson *ev;
+    kit_key(kit, kn, sizeof kn);
+    if (!obj_put(e, "dm", MDJ_TRUE) || put_str(e, "part", pn[x->dm_part >= 0 && x->dm_part < NPART ? x->dm_part : 1]) || put_str(e, "kit", kn) ||
+        put_str(e, "style", style_keys[x->dm_style]) || !(ev = obj_put(e, "ev", MDJ_ARR))) return -1;
+    for (j = 0; bar && j < bar->n; j++) {
+        const Ev *h = &bar->ev[j];
+        MdJson *o = arr_add(ev, MDJ_OBJ);
+        char v[32];
+        if (!o || put_int(o, "s", h->s) || put_str(o, "kind", kind_names[h->kind])) return -1;
+        md_json_float_text(h->v, v);
+        if (put_num(o, "v", v)) return -1;
+        if ((h->flags & F_OPEN) && !obj_put(o, "open", MDJ_TRUE)) return -1;
+        if (h->kind == K_TOM && put_int(o, "m", h->m)) return -1;
+        if (h->s == 0) { crash |= h->kind == K_CRASH; kick |= h->kind == K_KICK; }
+    }
+    if (x->dm_crash) {   /* dmBarEvents: the landing crash and kick */
+        MdJson *o;
+        if (!crash && (!(o = arr_add(ev, MDJ_OBJ)) || put_int(o, "s", 0) || put_str(o, "kind", "crash") || put_num(o, "v", "0.9"))) return -1;
+        if (!kick && (!(o = arr_add(ev, MDJ_OBJ)) || put_int(o, "s", 0) || put_str(o, "kind", "kick") || put_num(o, "v", "0.95"))) return -1;
+    }
+    return 0;
+}
+
 static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const RecEntry *rx, MdJson **sec_out)
 {
     MdJson *secs, *sec, *bars, *takes, *clips, *order, *first = NULL;
     const MdJson *k;
     char key[2] = { name, 0 }, lanes[NLANE * 4][16];
     int b, i, xi = 0, take;
-    if (!s->j_song) {   /* SONG as the web app starts it */
-        if (!(s->j_song = md_json_new(MDJ_OBJ, NULL)) || !(secs = obj_put(s->j_song, "sections", MDJ_OBJ)) ||
-            !(sec = obj_put(secs, "A", MDJ_OBJ)) || !obj_put(sec, "bars", MDJ_ARR) || !obj_put(sec, "takes", MDJ_ARR) ||
-            !obj_put(s->j_song, "order", MDJ_ARR) || put_str(s->j_song, "cur", "A")) return -1;
-    }
+    if (!song_json(s)) return -1;
     if (!md_json_is(secs = obj_item(s->j_song, "sections"), MDJ_OBJ) && !(secs = obj_put(s->j_song, "sections", MDJ_OBJ))) return -1;
     if (!md_json_is(sec = obj_item(secs, key), MDJ_OBJ)) {   /* "+ New": { bars: [], takes: [] } */
         if (!(sec = obj_put(secs, key, MDJ_OBJ)) || !obj_put(sec, "bars", MDJ_ARR) || !obj_put(sec, "takes", MDJ_ARR)) return -1;
@@ -2537,9 +2710,12 @@ static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const Rec
         if (!first) first = bar;
         for (i = 0; i < bar_n[b]; i++, xi++) {
             const RecEntry *x = &rx[xi];
-            const MdJson *id = md_json_get(clip_json(s, x->clip), "id");
+            const MdJson *id;
             MdJson *e = arr_add(bar, MDJ_OBJ), *f;
-            if (!e || put_int(e, "pad", x->pad)) return -1;
+            if (!e) return -1;
+            if (x->dm) { if (put_dm_entry(s, e, x)) return -1; continue; }
+            id = md_json_get(clip_json(s, x->clip), "id");
+            if (put_int(e, "pad", x->pad)) return -1;
             if (x->has_fx) { if (!(f = fx_json(x, "fx"))) return -1; md_json_append(e, f); }
             else if (!obj_put(e, "fx", MDJ_NULL)) return -1;
             if (x->has_snd && x->snd_json) { if (put_copy(e, "snd", x->snd_json)) return -1; }
@@ -2557,9 +2733,11 @@ static int add_take(MdSong *s, char name, const int *bar_n, int nbars, const Rec
         for (b = 0; b < nbars; b++) total += bar_n[b];
         for (c0 = 0; c0 < total; c0++) {
             int clip = rx[c0].clip, nl = 0, y, seen = 0;
-            const MdJson *cj = clip_json(s, clip);
+            const MdJson *cj;
             char id[40];
             MdJson *copy, *bb, *e;
+            if (rx[c0].dm || clip < 0) continue;
+            cj = clip_json(s, clip);
             for (y = 0; y < ndone; y++) if (done[y] == clip) seen = 1;
             if (seen || ndone >= 256) continue;
             done[ndone++] = clip;

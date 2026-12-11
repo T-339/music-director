@@ -50,6 +50,7 @@ MdBand *md_band_new(uint32_t seed);
 void md_band_free(MdBand *b);
 void md_band_set(MdBand *b, const MdBandSet *set);
 void md_band_get(const MdBand *b, MdBandSet *out);
+void md_band_drum_machine(MdBand *b, int on);   /* the drum machine is playing: the band leaves the drums to it */
 
 /* For the player. reset: the clock starts (startMusic). step: one 16th note at time t (step 0..15 in the bar, bar the
  * bar count); on: the band is playing (state.bandOn); the energy moves towards its setting either way. bar: a new bar

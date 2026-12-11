@@ -278,6 +278,36 @@ typedef struct {
     int listen_from;           /* the catch playing alone: the clock step its loop counts from */
     int band_on;               /* the band is playing (md_player_band) */
 } MdPlayerState;
+
+/* The drum machine (js/25-drum-machine.js): the song's drum style played live, like a Boss drum machine. Start (with
+ * an intro if wanted), Verse A or B (switching plays a fill into the other, if wanted), Fill (this bar if pressed in
+ * its first half, else the next), Ending (then it stops) and Stop. It keeps time with the pads and the band, takes
+ * over the band's drums while it plays, and is recorded into a section with the pads. */
+enum { MD_DM_INTRO, MD_DM_A, MD_DM_B, MD_DM_FILL_A, MD_DM_FILL_B, MD_DM_END };
+enum { MD_DMQ_NONE, MD_DMQ_FILL, MD_DMQ_SWITCH, MD_DMQ_END, MD_DMQ_STOP };
+typedef struct {
+    int on;                    /* started (it may be waiting for its first bar) */
+    int verse;                 /* MD_DM_A or MD_DM_B: the verse it plays, or goes to */
+    int intro, autofill;       /* start with the intro; play a fill when the verse changes */
+    int part, bar, bars;       /* the part playing (MD_DM_, -1 none yet), its bar (0..) and how many bars it has */
+    int queued;                /* MD_DMQ_: what happens at the next bar */
+    int starts_in;             /* steps until it starts (0: playing) */
+} MdDrumState;
+void md_player_dm_start(MdPlayer *p, int verse);   /* verse: MD_DM_A, MD_DM_B, or -1 the last one */
+void md_player_dm_verse(MdPlayer *p, int verse);   /* starts it if it isn't playing */
+void md_player_dm_fill(MdPlayer *p);
+void md_player_dm_end(MdPlayer *p);
+void md_player_dm_stop(MdPlayer *p, int now);      /* now 0: at the end of the bar */
+void md_player_dm_options(MdPlayer *p, int intro, int autofill);
+void md_player_dm_state(const MdPlayer *p, MdDrumState *out);
+/* The song's drum style and kit (SONG.drums.style, .kit), shared by the drum machine and the song's drum arrangement.
+ * kit: an MdKit, MD_GMD + N for a sampled kit, or -1 for the style's own. Changing them is saved with the song. */
+int md_drum_styles(void);
+const char *md_drum_style_name(int style);
+int md_drum_style_bpm(int style);
+int md_drum_style_kit(int style);
+void md_song_drums(const MdSong *s, int *style, int *kit);
+int md_song_set_drums(MdSong *s, int style, int kit);   /* 1 if it changed, -1 out of memory */
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
 
 /* The band (md_band.h: the composer and band brain), on the player's clock, so it plays in time with the pads. Start or

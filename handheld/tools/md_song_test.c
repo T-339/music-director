@@ -207,6 +207,75 @@ out:
     md_song_free(S);
 }
 
+/* Build 5.5: the drum machine (start with the intro, verses, a fill, the ending), recorded into a section, and the
+   song's drum style saved */
+static void build55(const char *text, size_t len)
+{
+    char err[200], sec = 0, *t2;
+    MdSong *S = md_song_load(text, len, err, sizeof err), *S2;
+    MdDrumState d;
+    MdSongInfo inf;
+    double bar, loud;
+    size_t n2;
+    int k, saw_fill = 0, style, kit, rb;
+    if (!S) { CHECK(0, "Build 5.5: the backup loads (%s)", err); return; }
+    E = md_create(44100, 32, 7);
+    P = md_player_new(E, S, 7);
+    md_song_info(S, &inf);
+    bar = 16 * 60.0 / inf.bpm / 4;
+    md_player_dm_start(P, MD_DM_A);
+    play(0.05);
+    md_player_dm_state(P, &d);
+    CHECK(d.on && d.intro && (d.part == MD_DM_INTRO || d.starts_in > 0), "the drum machine starts, with its intro (part %d)", d.part);
+    loud = play(bar * 4);
+    md_player_dm_state(P, &d);
+    CHECK(loud > 0.003 && d.part == MD_DM_A, "and plays: Verse A after the intro (level %.3f)", loud);
+    md_player_dm_verse(P, MD_DM_B);
+    md_player_dm_state(P, &d);
+    CHECK(d.queued == MD_DMQ_FILL && d.verse == MD_DM_B, "Verse B: a fill first");
+    for (k = 0; k < 8; k++) { play(bar / 4); md_player_dm_state(P, &d); if (d.part == MD_DM_FILL_B) saw_fill = 1; }
+    md_player_dm_state(P, &d);
+    CHECK(saw_fill && d.part == MD_DM_B, "the fill, then Verse B");
+    md_player_dm_end(P);
+    play(bar * 6);
+    md_player_dm_state(P, &d);
+    CHECK(!d.on && !state().running, "Ending, then it stops (and the clock with it)");
+    /* recorded into a new section with a pad */
+    for (sec = 'A'; sec <= 'H' && strchr(inf.sections, sec); sec++) {}
+    if (sec > 'H') { CHECK(0, "a free section to record into"); goto out; }
+    md_song_set_rec_loops(S, 0);
+    md_player_dm_options(P, 0, 1);
+    md_player_record(P, sec);
+    md_player_dm_start(P, MD_DM_A);
+    play(bar * 3.2);
+    CHECK(state().recording == 2 && state().rec_bars >= 2, "recording takes the drum machine's bars (%d)", state().rec_bars);
+    rb = md_player_record_stop(P, S);
+    md_player_dm_stop(P, 1);
+    CHECK(rb >= 2, "and keeps them (%d bars into %c)", rb, sec);
+    md_player_stop(P);
+    md_player_section(P, sec, 0);
+    loud = play(bar * 2);
+    CHECK(loud > 0.003, "the section plays its drums (level %.3f)", loud);
+    md_player_stop(P);
+    /* the style, saved */
+    md_song_drums(S, &style, &kit);
+    CHECK(md_song_set_drums(S, (style + 3) % md_drum_styles(), 2) == 1, "the drum style changed to %s, heavy kit", md_drum_style_name((style + 3) % md_drum_styles()));
+    t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err);
+    CHECK(t2 != NULL, "and it saves (%s)", t2 ? "ok" : err);
+    if (t2 && (S2 = md_song_load(t2, n2, err, sizeof err))) {
+        int st2, k2;
+        MdSongInfo i2;
+        md_song_drums(S2, &st2, &k2);
+        md_song_info(S2, &i2);
+        CHECK(st2 == (style + 3) % md_drum_styles() && k2 == 2 && strchr(i2.sections, sec), "it loads back with the style, the kit and section %c", sec);
+        md_song_free(S2);
+    } else CHECK(0, "the save loads back (%s)", err);
+    free(t2);
+out:
+    md_player_free(P); md_destroy(E); P = NULL; E = NULL;
+    md_song_free(S);
+}
+
 static void build33(const char *text, size_t len)
 {
     char err[200], nm[64];
@@ -832,6 +901,7 @@ done:
     build33(text, len);
     build51(text, len);
     build54(text, len);
+    build55(text, len);
     free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);

@@ -115,7 +115,7 @@ typedef struct MdVoice {
     float last_env, last_trem;
     float sub;               /* start sample minus the exact start time, in samples (0 to 1) */
     /* a recording (SRC_SAMPLE, md_gm.c): an AudioBufferSourceNode with a playback rate and a loop */
-    const int16_t *smp; uint32_t smp_len, smp_ls, smp_le, smp_pos; int smp_loop, smp_done;
+    const int16_t *smp; uint32_t smp_len, smp_ls, smp_le, smp_pos; int smp_loop, smp_done, smp_hq;
     float smp_frac, smp_inc;
     int fdet_on; float fdet_base; MdParam fdet;   /* the first filter's frequency, and its detune in cents */
     double rel_t;            /* a recording's note: when it lets go (from then on it may end once it is silent) */
@@ -208,6 +208,26 @@ struct MdEngine {
         float gtab[1025], gx0, gstep_inv, gxmax;      /* target gain against level, lin_thr to gxmax */
     } comp, lim;
     float master;
+
+    /* The handheld's own sound (md_set_output): a diffused reverb in place of the web app's four-loop one, samples
+       read on a curve rather than straight lines, and the last stage before the speaker or headphones (md_output). */
+    int hh, spk;
+    struct MdRoom {
+        float *mem; int total;                        /* every line below, in one allocation */
+        float in_lp, in_a;                            /* the input's lowpass */
+        float *pre; int pre_len, pre_pos;             /* pre-delay */
+        float *ap[4]; int ap_len[4], ap_pos[4];       /* the diffusers */
+        float *ln[8]; int ln_len[8], ln_size[8], ln_pos[8];   /* the eight loops */
+        float g[8], lp[8], damp;                      /* each loop's decay, its damping filter's state, the damping */
+        float mod_ph, mod_inc, mod_depth;             /* two loops' lengths drift a little, so the tail doesn't ring */
+        float out;
+        int idle;
+    } room, gate_room;
+    struct MdOutStage {
+        MdFilter hp1, hp2;                            /* the speaker's low cut: two filters, 24 dB an octave */
+        struct MdComp comp;                           /* the speaker's levelling */
+        uint32_t rng;                                 /* dither */
+    } outst;
 };
 
 #define MD_G(e) (&(e)->g[(e)->cur])   /* the sound path new notes go into */
