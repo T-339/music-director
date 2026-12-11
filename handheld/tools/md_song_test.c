@@ -59,6 +59,80 @@ static const char TUNE[] = "{\"id\":\"\",\"name\":\"Test tune\",\"bars\":1,\"key
     "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":52,\"d\":4,\"v\":1,\"style\":\"grit\",\"rel\":8}],"
     "\"drums\":[{\"lane\":\"drums\",\"kind\":\"kick\",\"m\":0,\"d\":1,\"v\":0.9,\"kit\":\"tight\",\"rel\":0},"
     "{\"lane\":\"drums\",\"kind\":\"snare\",\"m\":0,\"d\":1,\"v\":0.85,\"kit\":\"tight\",\"rel\":4}]}}";
+/* Build 5.1: the Band screen's settings saved for the phone (st.inten, st.brain, st.feel, st.mix), nothing else changed */
+static const MdJson *st_of(const MdJson *root, MdJson **own)
+{
+    const char *t = md_json_str(md_json_get(md_json_get(root, "data"), "music-director"));
+    *own = t ? md_json_parse(t, strlen(t), NULL, 0) : NULL;
+    return *own;
+}
+static void build51(const char *text, size_t len)
+{
+    char err[200];
+    MdSong *S = md_song_load(text, len, err, sizeof err), *S2;
+    MdBandSet bs, b0;
+    MdJson *r0, *r1, *s0o, *s1o;
+    const MdJson *s0, *s1, *c, *f;
+    char *t2, *t3;
+    size_t n2, n3;
+    int same = 1, others = 1;
+    if (!S) { CHECK(0, "Build 5.1: the backup loads (%s)", err); return; }
+    E = md_create(44100, 32, 7);
+    P = md_player_new(E, S, 7);
+    md_band_get(md_player_band_get(P), &bs);
+    b0 = bs;
+    CHECK(md_song_set_band(S, &bs) == 0 && md_song_changes(S) == 0, "the band's settings untouched: nothing new to save");
+    bs.inten = 0.35f; bs.groove = 3; bs.swing = 0.5f; bs.human = 0.3f; bs.fills = 0.75f; bs.brain = !bs.brain; bs.mix[MD_LAY_GUITAR] = 0.25f;
+    CHECK(md_song_set_band(S, &bs) == 1 && md_song_changes(S) > 0, "changed on the Band screen: something to save");
+    t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err);
+    CHECK(t2 != NULL, "and it saves (%s)", t2 ? "ok" : err);
+    if (!t2) goto out;
+    r0 = md_json_parse(text, len, NULL, 0); r1 = md_json_parse(t2, n2, NULL, 0);
+    s0 = st_of(r0, &s0o); s1 = st_of(r1, &s1o);
+    f = md_json_get(s1, "feel");
+    CHECK(s1 && md_json_get(s1, "inten") && md_json_get(s1, "inten")->num == 0.35 && f && md_json_str(md_json_get(f, "groove")) &&
+          !strcmp(md_json_str(md_json_get(f, "groove")), "swung") && md_json_get(f, "swing")->num == 0.5 && md_json_get(f, "human")->num == 0.3 &&
+          md_json_get(f, "fills")->num == 0.75 && md_json_get(md_json_get(s1, "mix"), "guitar")->num == 0.25 &&
+          (md_json_get(s1, "brain") ? md_json_get(s1, "brain")->type == MDJ_TRUE : 1) == !!bs.brain,
+          "the phone's settings have them: energy 0.35, Swung, feel 0.3 and 0.75, guitar level 0.25, band brain %s", bs.brain ? "on" : "off");
+    {   /* every other setting as it was, in its place; the other parts of the backup as they were */
+        const MdJson *a, *b;
+        for (a = s0 ? s0->child : NULL, b = s1 ? s1->child : NULL; a && b; a = a->next, b = b->next) {
+            char *x, *y;
+            size_t nx, ny;
+            if (!a->key || !b->key || strcmp(a->key, b->key)) { same = 0; break; }
+            if (!strcmp(a->key, "inten") || !strcmp(a->key, "brain") || !strcmp(a->key, "feel") || !strcmp(a->key, "mix")) continue;
+            x = md_json_write(a, &nx); y = md_json_write(b, &ny);
+            if (!x || !y || nx != ny || memcmp(x, y, nx)) same = 0;
+            free(x); free(y);
+        }
+        if ((a == NULL) != (b == NULL) && !(a == NULL && b && !strcmp(b->key, "brain") && !b->next)) same = 0;
+        for (c = md_json_get(r0, "data") ? md_json_get(r0, "data")->child : NULL; c; c = c->next) {
+            const MdJson *d = md_json_get(md_json_get(r1, "data"), c->key);
+            if (!strcmp(c->key, "music-director")) continue;
+            if (!d || !md_json_str(c) || !md_json_str(d) || strcmp(md_json_str(c), md_json_str(d))) others = 0;
+        }
+    }
+    CHECK(same, "every other phone setting as it was, in the same order");
+    CHECK(others, "and the rest of the backup (pads, catches, song) untouched");
+    md_json_free(s0o); md_json_free(s1o); md_json_free(r0); md_json_free(r1);
+    S2 = md_song_load(t2, n2, err, sizeof err);
+    CHECK(S2 != NULL, "the save loads again");
+    if (S2) {
+        const MdBandSet *g = md_song_band(S2);
+        CHECK(g->inten == 0.35f && g->groove == 3 && g->swing == 0.5f && g->human == 0.3f && g->fills == 0.75f && g->brain == bs.brain &&
+              g->mix[MD_LAY_GUITAR] == 0.25f && g->mix[MD_LAY_DRUMS] == b0.mix[MD_LAY_DRUMS], "with the band's settings as they were left");
+        t3 = md_song_save(S2, t2, n2, 0, &n3, err, sizeof err);
+        CHECK(t3 && n3 == n2 && !memcmp(t3, t2, n2), "and saving it again changes nothing");
+        free(t3);
+        md_song_free(S2);
+    }
+    free(t2);
+out:
+    md_player_free(P); md_destroy(E); P = NULL; E = NULL;
+    md_song_free(S);
+}
+
 static void build33(const char *text, size_t len)
 {
     char err[200], nm[64];
@@ -682,6 +756,7 @@ int main(int argc, char **argv)
     }
 done:
     build33(text, len);
+    build51(text, len);
     free(text);
     md_song_free(S);
     printf("%d of %d checks passed\n", checks - fails, checks);

@@ -139,10 +139,15 @@ int md_fixed_filters_on(void);
 typedef int (*MdGmDecode)(const unsigned char *ogg, int bytes, int16_t **pcm);
 int md_gm_open(const char *pack_path, MdGmDecode decode);   /* 1 if the pack can be read (one pack for the program) */
 void md_gm_close(void);
+void md_gm_rate(int hz);                   /* the program's sound rate, below 48 kHz: recordings got ready after this are made at it */
 /* Decode an instrument's or kit's recordings so its notes can play. Not from the sound thread (it reads the pack
    and allocates); safe while the sound plays. Returns 1 when it's ready. */
 int md_gm_prepare(int code);
 int md_gm_ready(int code);
+/* md_gm_later(1): from then on md_gm_prepare (and so md_song_load) only notes which sounds are wanted, and returns
+   0; md_gm_prepare_wanted() gets them ready, from a thread of the program's own (one at a time), and returns how many. */
+void md_gm_later(int on);
+int md_gm_prepare_wanted(void);
 int md_gm_code(const char *name);          /* 'gm:N' -> MD_GM + N, 'gmd:N' -> MD_GMD + N, else -1 */
 const char *md_gm_key(int code);           /* MD_GM + N -> 'gm:N' (the web app's name for it), NULL if not one */
 const char *md_gm_name(int code);          /* 'Grand Piano', 'Standard kit' (GM_NAMES and GM_KITS), NULL if not one */

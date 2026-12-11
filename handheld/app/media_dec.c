@@ -42,6 +42,18 @@
 
 enum { K_MP3, K_FLAC, K_WAV, K_OGG, K_MPG };
 
+int md_dec_gm(const unsigned char *ogg, int bytes, int16_t **pcm)
+{
+    int ch = 0, rate = 0, n, i;
+    short *out = NULL;
+    n = stb_vorbis_decode_memory(ogg, bytes, &ch, &rate, &out);
+    if (n <= 0 || !out || ch < 1) { free(out); return -1; }
+    if (ch > 1)   /* the recordings are mono; mix down anything that isn't */
+        for (i = 0; i < n; i++) { int k, s = 0; for (k = 0; k < ch; k++) s += out[i * ch + k]; out[i] = (short)(s / ch); }
+    *pcm = (int16_t *)out;
+    return n;
+}
+
 typedef struct {
     int k, inited;
     drmp3 mp3;

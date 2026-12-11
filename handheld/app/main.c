@@ -39,6 +39,7 @@
 #include "md_song.h"
 #include "screens.h"
 #include "media.h"
+#include "media_dec.h"
 
 #define BUILD "5"
 #define W 320
@@ -166,6 +167,50 @@ static char *read_file(const char *path, size_t *len)
     return buf;
 }
 
+static int g_gm;            /* the pack is open */
+static pthread_t g_gm_th;   /* and its loader thread started */
+static int g_gm_th_on;
+
+/* The backup's sampled sounds are got ready here, after the app has started (they take a few seconds on the
+   RG280V): their synth stand-ins play until each is ready, as on the phone while one downloads. As nice as the
+   drawing thread, so the screen keeps going; the sound thread is well above both. */
+static void *gm_loader(void *arg)
+{
+    double t0 = now_s(), c0 = cpu_s();
+    int n;
+    (void)arg;
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19);
+    n = md_gm_prepare_wanted();
+    app_log("sampled sounds: %d ready, %.1f MB, in %.2f s (%.2f s of the chip)", n, md_gm_bytes() / 1048576.0, now_s() - t0, cpu_s() - c0);
+    return NULL;
+}
+
+#define APP_RATE 32000   /* the sound's rate: 32 kHz leaves the chip room (BRIEFING.md) */
+
+/* the phone's sampled instruments (md-gm.pack): where $MD_GM says, next to the program (in the OPK), in
+   /usr/share/music-director (the card system), or in the folder the app starts in. Without it, each sampled sound's
+   synth stand-in plays, as on the phone while one is loading. A backup's sampled sounds are got ready as it loads. */
+static void open_gm(void)
+{
+    char exe[1024], here[1100];
+    const char *env = getenv("MD_GM"), *tries[4];
+    int nt = 0, i;
+    ssize_t n;
+    if (env && !strcmp(env, "none")) { app_log("sampled sounds: off (MD_GM=none)"); return; }
+    md_gm_rate(APP_RATE);   /* the recordings are made at the sound's own rate as they're got ready */
+    if (env && *env) tries[nt++] = env;
+    n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) {
+        char *sl;
+        exe[n] = 0;
+        if ((sl = strrchr(exe, '/')) != NULL) { *sl = 0; snprintf(here, sizeof here, "%s/md-gm.pack", exe); tries[nt++] = here; }
+    }
+    tries[nt++] = "/usr/share/music-director/md-gm.pack";
+    tries[nt++] = "md-gm.pack";
+    for (i = 0; i < nt; i++) if (md_gm_open(tries[i], md_dec_gm)) { app_log("sampled sounds: %s", tries[i]); md_gm_later(1); g_gm = 1; return; }
+    app_log("sampled sounds: no md-gm.pack found, so their synth stand-ins play");
+}
+
 /* the newest backup in the home folder that loads */
 static void find_song(const char *dir)
 {
@@ -200,6 +245,15 @@ static void find_song(const char *dir)
     } else app_log("backup: none in %s (copy a Music Director backup .json there)", dir);
 }
 
+/* the Band screen's energy, feel and levels go into the next save too, for the phone */
+static void band_to_song(void)
+{
+    MdBandSet bs;
+    if (!app.player || !app.song) return;
+    app_lock(); md_band_get(md_player_band_get(app.player), &bs); app_unlock();
+    if (md_song_set_band(app.song, &bs)) app_log("save: the band's settings changed (energy %.2f, groove %d)", bs.inten, bs.groove);
+}
+
 int app_save(char *msg, size_t n)
 {
     char path[1024], tmp[1100], err[160];
@@ -210,6 +264,7 @@ int app_save(char *msg, size_t n)
     if (!app.song || !g_text) { snprintf(msg, n, "No song to save"); return 1; }
     scr_rec_finish(NULL, 0);   /* a recording going on is kept first */
     scr_fit_cancel();          /* and a fitting being listened to isn't (the pad gets its own catch back) */
+    band_to_song();
     ch = md_song_changes(app.song);
     if (!ch) { snprintf(msg, n, "Nothing new to save"); return 0; }
     text = md_song_save(app.song, g_text, g_text_len, now_s() - g_text_t, &len, err, sizeof err);
@@ -317,7 +372,7 @@ static void live_open(void)
 {
     SDL_AudioSpec want, have;
     SDL_zero(want);
-    want.freq = 32000; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 2048;
+    want.freq = APP_RATE; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 2048;
     want.callback = audio_cb; want.userdata = &g_live;
     g_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
     if (!g_dev) { app_log("sound: could not open: %s", SDL_GetError()); return; }
@@ -908,11 +963,13 @@ int main(int argc, char **argv)
     cfg_load();
     if (SDL_Init(SDL_INIT_TIMER) == 0) g_pf = (double)SDL_GetPerformanceFrequency(); else g_pf = 1e9;
     app_log("Music Director handheld, Build %s. Log: %s", BUILD, logpath);
+    open_gm();
     find_song(g_home);
     g_text_t = g_load_t = now_s();
     scr_theme(app.style, app.size);
     scr_init();
     if (shot_dir) { shots(shot_dir); return 0; }
+    if (g_gm) g_gm_th_on = pthread_create(&g_gm_th, NULL, gm_loader, NULL) == 0;
 
     if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) { app_log("SDL_Init failed: %s", SDL_GetError()); return 1; }
 #ifdef MD_HANDHELD
@@ -1012,6 +1069,7 @@ int main(int argc, char **argv)
             else if (!(ri.flags & SDL_RENDERER_PRESENTVSYNC)) SDL_Delay(vid ? 4 : 12);
         }
     }
+    band_to_song();
     if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
     app_log("quit: sound gaps %d in all", g_live.gaps);
     watch_start();   /* the rest should take well under a second */
@@ -1055,6 +1113,8 @@ int main(int argc, char **argv)
         quit_step("quit: freeing the song");
         if (app.song) md_song_free(app.song);
         free(g_text);
+        if (g_gm_th_on) pthread_join(g_gm_th, NULL);   /* a load still going on finishes first */
+        md_gm_close();
     }
     quit_step("quit: closing the screen");
     SDL_DestroyRenderer(g_ren);

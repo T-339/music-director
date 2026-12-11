@@ -52,9 +52,14 @@ md-app: $(SRC) $(HDR)
 
 opk: md-app.opk
 
-md-app.opk: md-app opk/default.gcw0.desktop opk/icon.png
+# the phone's sampled instruments go next to the program (main.c's open_gm finds them there)
+GMPACK = ../build/md-gm.pack
+$(GMPACK):
+	$(MAKE) -C .. build/md-gm.pack
+
+md-app.opk: md-app opk/default.gcw0.desktop opk/icon.png $(GMPACK)
 	rm -rf build-opk && mkdir build-opk
-	cp md-app opk/default.gcw0.desktop opk/icon.png build-opk/
+	cp md-app opk/default.gcw0.desktop opk/icon.png $(GMPACK) build-opk/
 	rm -f $@
 	mksquashfs build-opk $@ -all-root -noappend -no-exports -no-xattrs -comp gzip
 	rm -rf build-opk

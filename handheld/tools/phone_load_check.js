@@ -34,6 +34,7 @@ const server = http.createServer((q, r) => {
     pads: PADS.map((x) => ({ clipId: x.clipId || null, fx: x.fx || null, turn: x.turn, name: x.clipId && clipById(x.clipId) ? clipById(x.clipId).name : null })),
     clips: clips.map((c) => ({ id: c.id, stars: c.stars || 0, saved: !!c.saved, keep: c.keep })),
     song: JSON.stringify(SONG),
+    band: { inten: st.inten, brain: brainOn(), feel: feel(), mix: st.mix },   // what the Band screen saves (Build 5.1)
   }));
   // each section: chosen and drawn on the Song tab, then played for a moment
   const played = [];
@@ -65,6 +66,15 @@ const server = http.createServer((q, r) => {
     if (!okSong) bad++;
     console.log((okSong ? 'ok    ' : 'FAIL  ') + 'sections ' + Object.keys(have.sections).sort().map((k) => k + ' ' + have.sections[k].bars.length + ' bars').join(', ') + ', song line ' + have.order.join('') + (got.song === fs2 ? ' (exactly as in the file)' : ''));
     console.log('      ' + played.join(', '));
+  }
+  {   // the band's settings: energy, band brain, feel and levels, as the file has them
+    const fs = JSON.parse(bk.data['music-director'] || '{}'), g = got.band;
+    const ff = Object.assign({ groove: 'laid', swing: 0.12, human: 0.6, fills: 0.5 }, fs.feel || {});
+    const okBand = (fs.inten === undefined || g.inten === fs.inten) && g.brain === (fs.brain !== false) &&
+      ['groove', 'swing', 'human', 'fills'].every((k) => g.feel[k] === ff[k]) && Object.keys(fs.mix || {}).every((k) => g.mix[k] === fs.mix[k]);
+    if (!okBand) bad++;
+    console.log((okBand ? 'ok    ' : 'FAIL  ') + 'band: energy ' + g.inten + ', brain ' + (g.brain ? 'on' : 'off') + ', ' + g.feel.groove + ' (swing ' + g.feel.swing + '), feel ' + g.feel.human +
+      ', fills ' + g.feel.fills + ', levels ' + Object.keys(g.mix).map((k) => k + ' ' + g.mix[k]).join(' '));
   }
   console.log((errs.length ? 'note  ' : 'ok    ') + 'page errors: ' + (errs.length ? errs.join(' | ') : 'none'));
   process.exit(bad ? 1 : 0);

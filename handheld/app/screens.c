@@ -353,6 +353,13 @@ static void band_init(void)
 }
 static const char *energy_name(float e) { return e < 0.3f ? "Calm" : e < 0.55f ? "Build" : e < 0.8f ? "Battle" : "Full assault"; }
 
+
+/* a sound as Terry sees it on the phone: "gm:40" is "Violin", "gmd:0" "Standard kit" */
+static const char *snd_label(const char *k)
+{
+    const char *n = k && (!strncmp(k, "gm:", 3) || !strncmp(k, "gmd:", 4)) ? md_gm_name(md_gm_code(k)) : NULL;
+    return n ? n : k ? k : "";
+}
 static void draw_band(UiCanvas *c, double t)
 {
     static MdBandNote nt[600];
@@ -390,8 +397,8 @@ static void draw_band(UiCanvas *c, double t)
     }
     if (!on) ui_text(c, 4, rollh - ui_lh(th.hint) - 1, th.hint, C_DIM, "The band is stopped: Start plays it");
     /* what it is doing */
-    if (on) snprintf(info, sizeof info, "%s " UI_MID " %s " UI_MID " lead %s, rising %s %d%%", bi.chord, bi.section, bi.lead, bi.rise, (int)(bi.rise_level * 100 + 0.5f));
-    else snprintf(info, sizeof info, "Lead %s, rising %s " UI_MID " key from your song", bi.lead, bi.rise);
+    if (on) snprintf(info, sizeof info, "%s " UI_MID " %s " UI_MID " lead %s, rising %s %d%%", bi.chord, bi.section, snd_label(bi.lead), snd_label(bi.rise), (int)(bi.rise_level * 100 + 0.5f));
+    else snprintf(info, sizeof info, "Lead %s, rising %s " UI_MID " key from your song", snd_label(bi.lead), snd_label(bi.rise));
     ui_text_fit(c, 4, rollh + 1, 312, th.hint, C_HINT, info);
     snprintf(v[0], 48, "%s %d%% " UI_LEFT UI_RIGHT, energy_name(bs.inten), (int)(bs.inten * 100 + 0.5f));
     snprintf(v[1], 48, "%s " UI_LEFT UI_RIGHT, bs.groove >= 0 && bs.groove < MD_GROOVE_COUNT ? GROOVE_NAME[bs.groove] : "Straight");
@@ -754,7 +761,10 @@ static void real_init(void)
     if (!CP.with_set) {   /* Compose starts with the song's bass sound and drum kit */
         MdSettings set;
         md_song_settings(app.song, &set);
-        CP.snd[0] = (int)set.bass_inst % 5; CP.snd[2] = (int)set.kit % 5; CP.with_set = 1;
+        /* (a sampled bass or kit isn't on Compose's list yet: it keeps its first choice then) */
+        if ((int)set.bass_inst < MD_GM) CP.snd[0] = (int)set.bass_inst % 5;
+        if ((int)set.kit < MD_GM) CP.snd[2] = (int)set.kit % 5;
+        CP.with_set = 1;
     }
 }
 

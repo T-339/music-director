@@ -5,7 +5,8 @@
 // layers, turnarounds, and the song: sections recorded on the handheld (bars, takes and catch copies added on
 // the end), takes undone, bars repeated or deleted, single cells deleted, added, swapped or made turnarounds,
 // sections cleared or made empty, the song line and the chosen section), and new catches made on the handheld (Fit
-// and Compose: added to the front of the shelf, as the phone does) and the pads they go on. Catches are matched by id.
+// and Compose: added to the front of the shelf, as the phone does) and the pads they go on, and the band's energy,
+// band brain, feel and mixer levels in the phone's settings (Build 5.1). Catches are matched by id.
 const fs = require('fs');
 const [a, b] = process.argv.slice(2).map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
 const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
@@ -87,7 +88,29 @@ for (const k of keys) {
       say('section ' + s + ': ' + x.bars.length + ' -> ' + y.bars.length + ' bars (' + newBars.length + ' new or edited), takes ' + JSON.stringify(x.takes) + ' -> ' + JSON.stringify(y.takes) + ', ' + newClips.length + ' new catch copies');
       if (!okTakes || !keptClips || !okNew) { say('  but ' + [!okTakes && 'takes that are not bars', !keptClips && 'old catch copies changed', !okNew && 'new bars point at missing copies'].filter(Boolean).join(', ')); odd++; }
     }
+  } else if (k === 'music-director') {
+    // the phone's settings (st): the Band screen saves the energy, the band brain, the feel and the mixer levels
+    // (Build 5.1); everything else stays as it was, in its place
+    const sa = JSON.parse(a.data[k] || '{}'), sb = JSON.parse(b.data[k] || '{}');
+    const band = new Set(['inten', 'brain', 'feel', 'mix']), unit = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+    const ka = Object.keys(sa).filter((x) => !band.has(x)), kb = Object.keys(sb).filter((x) => !band.has(x));
+    if (ka.join() !== kb.join()) { say('settings: other keys added, gone or moved'); odd++; }
+    for (const f of ka) if (!same(sa[f], sb[f])) { say('settings: ' + f + ' changed'); odd++; }
+    if (sa.inten !== sb.inten) { say('band energy: ' + sa.inten + ' -> ' + sb.inten); if (!unit(sb.inten)) odd++; }
+    if (sa.brain !== sb.brain) { say('band brain: ' + sa.brain + ' -> ' + sb.brain); if (typeof sb.brain !== 'boolean') odd++; }
+    const fa = sa.feel || {}, fb = sb.feel || {};
+    for (const f of Object.keys({ ...fa, ...fb })) {
+      if (same(fa[f], fb[f])) continue;
+      say('band feel ' + f + ': ' + fa[f] + ' -> ' + fb[f]);
+      if (f === 'groove' ? !['straight', 'laid', 'push', 'swung', 'shuffle'].includes(fb[f]) : !['swing', 'human', 'fills'].includes(f) || !unit(fb[f])) odd++;
+    }
+    const ma = sa.mix || {}, mb = sb.mix || {};
+    for (const f of Object.keys({ ...ma, ...mb })) {
+      if (same(ma[f], mb[f])) continue;
+      say('band level ' + f + ': ' + ma[f] + ' -> ' + mb[f]);
+      if (!['drums', 'bass', 'pad', 'arp', 'guitar', 'lead', 'rise', 'acoustic'].includes(f) || !unit(mb[f])) odd++;
+    }
   } else { say(k + ' changed'); odd++; }
 }
-say(odd ? odd + ' change(s) the handheld should not make' : 'only pads, stars, saved marks, kept layers and the song changed');
+say(odd ? odd + ' change(s) the handheld should not make' : 'only pads, stars, saved marks, kept layers, the song and the band settings changed');
 process.exit(odd ? 1 : 0);

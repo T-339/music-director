@@ -291,6 +291,9 @@ int md_player_band_on(const MdPlayer *p);
 void md_player_band_levels(MdPlayer *p, const float *mix);
 MdBand *md_player_band_get(MdPlayer *p);
 const MdBandSet *md_song_band(const MdSong *s);
+/* The band's settings as the Band screen leaves them (md_band_get): its energy, band brain, feel and mixer levels go
+   into the next save, where the phone keeps them (st.inten, st.brain, st.feel, st.mix). 1 if anything changed. */
+int md_song_set_band(MdSong *s, const MdBandSet *b);
 /* "Catch the last n bars" of the band: a new catch on the shelf, and on the first empty pad (*pad, or -1), as composing
  * does. Returns its md_song_catch index, or -1 (err says why: nothing played, not a whole bar yet...). Allocates: hold
  * the lock, on the screen's thread. */

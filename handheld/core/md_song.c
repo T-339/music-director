@@ -100,6 +100,7 @@ struct MdSong {
     const MdJson *j_pad_fx[NPAD], *j_pad_snd[NPAD];
     int nclips_cap;            /* room in clips */
     int song_changed;          /* sections were recorded on the handheld */
+    int band_changed;          /* the band's energy, feel or levels were changed on the handheld (md_song_set_band) */
     int rec_loops;             /* st.recLoops: how many loops a recording takes (0: until stopped) */
     char cur;                  /* SONG.cur: the section chosen */
     /* the cell editor's "Undo the last change" (SONG_UNDO in js/31-song-edit.js): one section as it was */
@@ -1666,6 +1667,21 @@ void md_player_band_levels(MdPlayer *p, const float *mix)
 MdBand *md_player_band_get(MdPlayer *p) { return p->band; }
 const MdBandSet *md_song_band(const MdSong *s) { return &s->band; }
 
+/* The Band screen's settings that the phone keeps in st: the energy, the band brain, the feel and the mixer levels.
+   (Parts switched off or played alone aren't kept, as on the phone: LAYER_OFF is "for this visit only".) */
+int md_song_set_band(MdSong *s, const MdBandSet *b)
+{
+    MdBandSet *o = &s->band;
+    int i, diff = o->inten != b->inten || o->brain != b->brain || o->groove != b->groove || o->swing != b->swing ||
+                  o->human != b->human || o->fills != b->fills;
+    for (i = 0; i < 8; i++) if (o->mix[i] != b->mix[i]) diff = 1;
+    if (!diff) return 0;
+    o->inten = b->inten; o->brain = b->brain; o->groove = b->groove; o->swing = b->swing; o->human = b->human; o->fills = b->fills;
+    for (i = 0; i < 8; i++) o->mix[i] = b->mix[i];
+    s->band_changed = 1; s->changes++;
+    return 1;
+}
+
 int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int *pad, char *err, size_t errlen)
 {
     size_t n;
@@ -2142,6 +2158,38 @@ static int set_data(MdJson *data, const char *key, const MdJson *val)
     return r;
 }
 
+/* o[key] = a setting the handheld changed in steps, as the phone's slider has it (left as it was if it's that already) */
+static int put_set(MdJson *o, const char *key, float v)
+{
+    const MdJson *was = md_json_get(o, key);
+    char t[32];
+    if (was && was->type == MDJ_NUM && (float)was->num == v) return 0;
+    md_json_float_text(v, t);
+    return put_num(o, key, t);
+}
+static int save_band(const MdSong *s, MdJson *st)
+{
+    static const char *const mixk[8] = { "drums", "bass", "pad", "arp", "guitar", "lead", "rise", "acoustic" };
+    static const char *const grooves[] = { "straight", "laid", "push", "swung", "shuffle" };
+    const MdBandSet *b = &s->band;
+    MdJson *feel = obj_item(st, "feel"), *mix = obj_item(st, "mix"), *br;
+    int i;
+    if (put_set(st, "inten", b->inten)) return -1;
+    br = obj_item(st, "brain");
+    if (br ? (br->type != MDJ_FALSE) != !!b->brain : !b->brain) {   /* brainOn: st.brain !== false */
+        if (!obj_put(st, "brain", b->brain ? MDJ_TRUE : MDJ_FALSE)) return -1;
+    }
+    if (!feel || feel->type != MDJ_OBJ) { if (!(feel = obj_put(st, "feel", MDJ_OBJ))) return -1; }
+    if (b->groove >= 0 && b->groove < 5) {
+        const char *g = md_json_str(obj_item(feel, "groove"));
+        if ((!g || strcmp(g, grooves[b->groove])) && put_str(feel, "groove", grooves[b->groove])) return -1;
+    }
+    if (put_set(feel, "swing", b->swing) || put_set(feel, "human", b->human) || put_set(feel, "fills", b->fills)) return -1;
+    if (!mix || mix->type != MDJ_OBJ) { if (!(mix = obj_put(st, "mix", MDJ_OBJ))) return -1; }
+    for (i = 0; i < 8; i++) if (put_set(mix, mixk[i], b->mix[i])) return -1;
+    return 0;
+}
+
 char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds, size_t *outlen, char *err, size_t errlen)
 {
     MdJson *root, *data, *clips = NULL, *saved;
@@ -2174,6 +2222,13 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
         }
     }
     if (s->song_changed && s->j_song && set_data(data, "music-director-song2", s->j_song)) goto nomem;
+    if (s->band_changed) {   /* st (save() in js/00-core.js: JSON.stringify(st)): the band's settings in their places */
+        const char *t = md_json_str(obj_item(data, "music-director"));
+        MdJson *st = t ? md_json_parse_ex(t, strlen(t), 1, NULL, 0) : NULL;
+        int bad = !st || st->type != MDJ_OBJ || save_band(s, st) || set_data(data, "music-director", st);
+        md_json_free(st);
+        if (bad) goto nomem;
+    }
     /* saved: the backup's own time moved on by the time since it was loaded (the handheld's clock may be wrong) */
     saved = obj_item(root, "saved");
     if (md_json_str(saved) && seconds > 0) {
@@ -2197,7 +2252,7 @@ void md_song_saved(MdSong *s)
     int i;
     for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
     for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip(s, i)]; k->stars_set = k->saved_set = k->keep_set = 0; }
-    s->changes = 0; s->song_changed = 0;
+    s->changes = 0; s->song_changed = 0; s->band_changed = 0;
 }
 
 /* ================================================================ recording sections (startRecording, songRecordStep,

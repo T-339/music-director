@@ -168,45 +168,47 @@ static GPreset *preset_of(int code)
 
 /* decodeAudioData hands back the recording at the decoding context's rate (48 kHz on a phone), converted with a
    band-limited (sinc) resampler, so a recording kept at 22 kHz has nothing above 11 kHz. Reading it straight at
-   22 kHz with straight lines between samples would add mirror images up there: convert it the same way first. */
-#define RS_RATE 48000
-#define RS_HALF 8          /* taps each side */
+   22 kHz with straight lines between samples would add mirror images up there: convert it the same way first.
+   A program whose sound runs below 48 kHz (the handheld app: 32 kHz) says so with md_gm_rate: the recordings are
+   then made at that rate, with the cut under its Nyquist frequency, so nothing above it folds back down. */
+#define RS_HALF 8          /* taps each side (more when going down in rate: the cut moves down with it) */
 #define RS_PH 256          /* fractions of a sample */
-static int16_t *resample(const int16_t *x, int n, int rin, int *nout)
+static int g_rs_rate = 48000;
+
+void md_gm_rate(int hz) { g_rs_rate = hz >= 8000 && hz <= 48000 ? hz : 48000; }
+
+static int16_t *resample(const int16_t *x, int n, int rin, int rout, int *nout)
 {
-    static float tab[RS_PH + 1][2 * RS_HALF];
+    static float K[2 * RS_HALF * RS_PH + 1];   /* the kernel, a windowed sinc (Blackman) cut at 0.47 of a sample */
     static int made;
-    double step = (double)rin / RS_RATE;
+    double step = (double)rin / rout, scale = step > 1.0 ? step : 1.0, inv = 1.0 / scale;
     int m = (int)((double)n / step), j, k;
     int16_t *y;
-    if (!made) {   /* a windowed sinc (Blackman), cut a little under the input's Nyquist frequency */
+    if (!made) {
         const double fc = 0.47, pi = 3.14159265358979;
-        int p;
-        for (p = 0; p <= RS_PH; p++)
-            for (k = 0; k < 2 * RS_HALF; k++) {
-                double t = (k - RS_HALF + 1) - (double)p / RS_PH, a = 2 * fc * t, w;
-                double sn = fabs(t) < 1e-9 ? 2 * fc : sin(pi * a) / (pi * t);
-                double u = (t + RS_HALF) / (2.0 * RS_HALF);
-                w = u <= 0 || u >= 1 ? 0 : 0.42 - 0.5 * cos(2 * pi * u) + 0.08 * cos(4 * pi * u);
-                tab[p][k] = (float)(sn * w);
-            }
-        for (p = 0; p <= RS_PH; p++) {   /* each fraction's taps add up to 1 (no ripple in level) */
-            double sum = 0;
-            for (k = 0; k < 2 * RS_HALF; k++) sum += tab[p][k];
-            for (k = 0; k < 2 * RS_HALF; k++) tab[p][k] = (float)(tab[p][k] / sum);
+        for (k = 0; k <= 2 * RS_HALF * RS_PH; k++) {
+            double t = (double)k / RS_PH - RS_HALF, a = 2 * fc * t;
+            double sn = fabs(t) < 1e-9 ? 2 * fc : sin(pi * a) / (pi * t);
+            double u = (t + RS_HALF) / (2.0 * RS_HALF);
+            double w = u <= 0 || u >= 1 ? 0 : 0.42 - 0.5 * cos(2 * pi * u) + 0.08 * cos(4 * pi * u);
+            K[k] = (float)(sn * w);
         }
         made = 1;
     }
     if (m < 1 || !(y = malloc((size_t)m * sizeof *y))) return NULL;
     for (j = 0; j < m; j++) {
-        double pos = j * step;
-        int i0 = (int)pos, ph = (int)((pos - i0) * RS_PH + 0.5);
-        const float *h = tab[ph];
-        float acc = 0;
-        for (k = 0; k < 2 * RS_HALF; k++) {
-            int i = i0 + k - RS_HALF + 1;
-            if (i >= 0 && i < n) acc += h[k] * x[i];
+        double pos = j * step, reach = RS_HALF * scale;
+        int i0 = (int)ceil(pos - reach), i1 = (int)floor(pos + reach), i;
+        float acc = 0, wsum = 0, dq = (float)(inv * RS_PH), qf = (float)(((i0 - pos) * inv + RS_HALF) * RS_PH) + 0.5f;
+        for (i = i0; i <= i1; i++, qf += dq) {   /* the kernel's index steps evenly from tap to tap */
+            int q = (int)qf;
+            float w;
+            if (q < 0 || q > 2 * RS_HALF * RS_PH) continue;
+            w = K[q];
+            wsum += w;                                /* the whole kernel adds up to 1 (no ripple in level), */
+            if (i >= 0 && i < n) acc += w * x[i];     /* and past the ends there is silence */
         }
+        if (wsum != 0.0f) acc /= wsum;
         y[j] = (int16_t)(acc > 32767 ? 32767 : acc < -32768 ? -32768 : acc);
     }
     *nout = m;
@@ -225,16 +227,21 @@ static int load_sample(FILE *f, GSample *s)
         int16_t *p = malloc(n * sizeof *p);
         if (!p) { free(b); return 0; }
         for (i = 0; i < n; i++) p[i] = (int16_t)(b[2 * i] | b[2 * i + 1] << 8);
-        s->n = (int)n; s->pcm = p; s->hz = s->rate;   /* createBuffer(1, len, s.r): kept at its own rate */
+        s->n = (int)n; s->pcm = p; s->hz = s->rate;   /* createBuffer(1, len, s.r): kept at its own rate, */
+        if (s->rate > (uint32_t)g_rs_rate) {         /* unless that is above the sound's own */
+            int m;
+            int16_t *q = resample(p, (int)n, (int)s->rate, g_rs_rate, &m);
+            if (q) { free(p); s->pcm = q; s->n = m; s->hz = g_rs_rate; }
+        }
     } else {
         int16_t *p = NULL;
         int n = G.decode ? G.decode(b, (int)s->bytes, &p) : -1;
         if (n <= 0 || !p) { free(p); free(b); return 0; }
         s->n = n; s->pcm = p; s->hz = s->rate;
-        if (s->rate != RS_RATE) {
+        if (s->rate != (uint32_t)g_rs_rate) {
             int m;
-            int16_t *q = resample(p, n, (int)s->rate, &m);
-            if (q) { free(p); s->pcm = q; s->n = m; s->hz = RS_RATE; }
+            int16_t *q = resample(p, n, (int)s->rate, g_rs_rate, &m);
+            if (q) { free(p); s->pcm = q; s->n = m; s->hz = g_rs_rate; }
         }
     }
     G.bytes += (size_t)s->n * 2;
@@ -242,13 +249,39 @@ static int load_sample(FILE *f, GSample *s)
     return 1;
 }
 
+/* md_gm_later(1): md_gm_prepare only notes what is wanted, and md_gm_prepare_wanted gets it ready, from a thread
+   of the program's own, so a backup loads at once and its sampled sounds follow (stand-ins play until then) */
+static int g_later;
+static unsigned char g_want[256];   /* 0..127 instruments, 128..255 kits */
+
+void md_gm_later(int on) { g_later = on; }
+
+static int prepare_now(GPreset *p);
+
 int md_gm_prepare(int code)
 {
     GPreset *p = preset_of(code);
-    FILE *f;
-    int i, ok = 1;
     if (!p) return 0;
     if (p->ready) return 1;
+    if (g_later) { g_want[code >= MD_GMD ? 128 + code - MD_GMD : code - MD_GM] = 1; return 0; }
+    return prepare_now(p);
+}
+
+int md_gm_prepare_wanted(void)
+{
+    int i, n = 0;
+    for (i = 0; i < 256; i++) if (g_want[i]) {
+        GPreset *p = preset_of(i < 128 ? MD_GM + i : MD_GMD + i - 128);
+        g_want[i] = 0;
+        if (p && !p->ready && prepare_now(p)) n++;
+    }
+    return n;
+}
+
+static int prepare_now(GPreset *p)
+{
+    FILE *f;
+    int i, ok = 1;
     if (!(f = fopen(G.path, "rb"))) return 0;
     for (i = 0; i < p->nz && ok; i++) ok = load_sample(f, &G.smp[G.zone[p->z0 + i].s]);
     fclose(f);

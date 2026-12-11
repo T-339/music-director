@@ -3,6 +3,7 @@
 #ifndef MEDIA_DEC_H
 #define MEDIA_DEC_H
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
     const unsigned char *y, *cb, *cr;   /* the planes (Cb and Cr at half size) */
@@ -24,5 +25,9 @@ void md_dec_close(MdDec *d);
 int md_dec_seek(MdDec *d, double t);                        /* 0, or -1 */
 int md_dec_audio(MdDec *d, float *stereo, int max, double *t);   /* frames read (stereo), 0 at the end */
 int md_dec_video(MdDec *d, MdDecFrame *out);                /* 0, or -1 at the end */
+
+/* the sample pack's Ogg Vorbis recordings, whole, as mono 16-bit (md-core's MdGmDecode, for md_gm_open):
+   frames, or -1 */
+int md_dec_gm(const unsigned char *ogg, int bytes, int16_t **pcm);
 
 #endif
