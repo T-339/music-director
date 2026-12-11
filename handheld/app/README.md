@@ -34,8 +34,8 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Buttons
 
 Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goes back to the last screen.
-**Select** opens a small menu: save changes, quit. A tap of the **power button** on its own puts the handheld to sleep
-(saved first); another press wakes it where it was (Build 5.8).
+**Select** opens a small menu: save changes, sleep, quit. A tap of the **power button** on its own puts the handheld
+to sleep (saved first); another press wakes it where it was (Build 5.8.1).
 
 | Screen | Button | Does |
 |---|---|---|
@@ -199,6 +199,16 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.8.1: the power button, second try
+
+Terry: "power button isn't doing anything, neither is power+x". The log showed the app saw Power go down but never
+come up. OpenDingux's power daemon (pwswd) grabs the buttons while Power is held, so Power + Up is only the volume,
+and the app missed the let-go. Now, once Power is down, the app asks the buttons themselves whether it's still held
+and whether another button joined it. That works even while pwswd has them. The **Select** menu has **Sleep** too.
+It sleeps the same way, so we can tell a button problem from a sleep problem. Power + X not sleeping either suggests the system's sleep itself may be
+refusing, so the log now says what the system offers at start, whether pwswd is running, and, if a sleep is refused
+or ends at once, what the kernel says went wrong.
 
 ## Build 5.8: the first batch
 

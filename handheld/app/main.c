@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.8"
+#define BUILD "5.8.1"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -643,25 +643,26 @@ void app_set_output(int mode)
 
 /* ---- the Select menu ---- */
 
-enum { MENU_PART, MENU_SAVE, MENU_QUIT, MENU_CLOSE };
+enum { MENU_PART, MENU_SAVE, MENU_SLEEP, MENU_QUIT, MENU_CLOSE };
 static int menu_items(int *it)
 {
     int n = 0;
     if (A.cur == S_COMPOSE && !scr_comp_editing()) it[n++] = MENU_PART;
-    it[n++] = MENU_SAVE; it[n++] = MENU_QUIT; it[n++] = MENU_CLOSE;
+    it[n++] = MENU_SAVE; it[n++] = MENU_SLEEP; it[n++] = MENU_QUIT; it[n++] = MENU_CLOSE;
     return n;
 }
 static void draw_menu(UiCanvas *c)
 {
-    Row r[4];
-    char v[4][48];
-    int it[4], n = menu_items(it), i, w = 250 + 25 * app.size, h, x, y;
+    Row r[5];
+    char v[5][48];
+    int it[5], n = menu_items(it), i, w = 250 + 25 * app.size, h, x, y;
     unsigned ch = app.song ? md_song_changes(app.song) : 0;
     memset(r, 0, sizeof r);
     for (i = 0; i < n; i++) {
         r[i].lvl = -1; v[i][0] = 0;
         if (it[i] == MENU_PART) { snprintf(v[i], 48, "%s " UI_LEFT UI_RIGHT, scr_part_name(scr_comp_part())); r[i].l = "Part"; r[i].v = v[i]; }
         else if (it[i] == MENU_SAVE) { snprintf(v[i], 48, ch ? "%u new" : "nothing new", ch); r[i].l = "Save changes"; r[i].v = v[i]; }
+        else if (it[i] == MENU_SLEEP) { r[i].l = "Sleep"; r[i].v = "Power wakes it"; }
         else if (it[i] == MENU_QUIT) { r[i].l = "Quit"; r[i].v = ch ? "saves first" : NULL; }
         else r[i].l = "Close this menu";
     }
@@ -961,9 +962,10 @@ static int key_button(SDL_Keycode k)
     }
 }
 
+static void power_sleep(double t);
 static void menu_press(int b, double t)
 {
-    int it[4], n = menu_items(it), d = b == B_RIGHT ? 1 : -1;
+    int it[5], n = menu_items(it), d = b == B_RIGHT ? 1 : -1;
     char m[160];
     if (b == B_B || b == B_SELECT) { A.menu = 0; return; }
     if (b == B_UP) { A.menu_sel = (A.menu_sel + n - 1) % n; return; }
@@ -971,6 +973,7 @@ static void menu_press(int b, double t)
     if (it[A.menu_sel] == MENU_PART && (b == B_LEFT || b == B_RIGHT)) { scr_comp_set_part(scr_comp_part() + d); return; }
     if (b != B_A) return;
     if (it[A.menu_sel] == MENU_SAVE) { app_save(m, sizeof m); A.menu = 0; scr_toast(m, t); }
+    else if (it[A.menu_sel] == MENU_SLEEP) { A.menu = 0; power_sleep(t); }
     else if (it[A.menu_sel] == MENU_QUIT) A.quit = 1;
     else if (it[A.menu_sel] == MENU_CLOSE) A.menu = 0;
 }
@@ -1013,18 +1016,82 @@ static void release(int b, double t)
 /* ------------------------------------------------------------------ the power button: sleep (Build 5.8) */
 
 /* A tap of the power button on its own puts the handheld to sleep (suspend to memory: screen off, sound stopped, very
-   little power) and the next press wakes it where it was. OpenDingux's power daemon (pwswd) only watches the button:
-   it does Power + a button (Power + X is its own sleep, Power + Up/Down the volume...) and holding it for 3 s switches
-   off; the app sees the presses too, so a press with another button, or a long one, isn't a tap. The app can write to
-   /sys/power/state (the "pm" group). It saves first, in case the battery runs flat while asleep. The sound is paused,
-   so the music carries on from the same place when it wakes. */
+   little power) and the next press wakes it where it was. It saves first, in case the battery runs flat while asleep,
+   and pauses the sound, so the music carries on from the same place.
+   OpenDingux's power daemon (pwswd) grabs the buttons while Power is held (so Power + Up is the volume, not Up too):
+   the app sees Power go down but never come up (Build 5.8 on the RG280V). So once it's down the app asks the buttons
+   themselves (EVIOCGKEY answers even while pwswd has them): Power up again within 1.5 s, with no other button pressed
+   meanwhile, is a tap. Power with another button is pwswd's shortcut, and a long hold its switching off.
+   The app can write to /sys/power/state (the "pm" group); the Select menu's Sleep does the same, to check it. */
 static double app_t(void);
-static struct { int down, combo; double t, wake_t; } PW = { 0, 0, 0, -10 };
+static struct { int down, combo, fd; double t, wake_t; } PW = { 0, 0, -2, 0, -10 };
+#define PW_LONGS ((KEY_MAX + 8 * (int)sizeof(long)) / (8 * (int)sizeof(long)))
+static void power_dev(void)   /* the buttons' own device (gpio-keys), to ask which are down */
+{
+#if defined(__linux__) && defined(EVIOCGKEY)
+    int i, fd;
+    char name[96] = "";
+    if (PW.fd != -2) return;
+    PW.fd = -1;
+    fd = open("/dev/input/by-path/platform-gpio-keys-event", O_RDONLY | O_NONBLOCK);
+    for (i = 0; fd < 0 && i < 16; i++) {
+        char path[32];
+        unsigned long bits[PW_LONGS];
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        if ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0) continue;
+        memset(bits, 0, sizeof bits);
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0 || !(bits[KEY_POWER / (8 * sizeof(long))] >> (KEY_POWER % (8 * sizeof(long))) & 1)) { close(fd); fd = -1; }
+    }
+    if (fd >= 0) { ioctl(fd, EVIOCGNAME(sizeof name - 1), name); PW.fd = fd; app_log("power button: asked on %s", name); }
+    else app_log("power button: no buttons device to ask (a tap needs the button let go to be seen)");
+#endif
+}
+/* Power: 1 down, 0 up, -1 can't tell. *other: another button down too */
+static int power_held(int *other)
+{
+#if defined(__linux__) && defined(EVIOCGKEY)
+    unsigned long bits[PW_LONGS];
+    char junk[512];
+    int k;
+    *other = 0;
+    if (PW.fd < 0) return -1;
+    while (read(PW.fd, junk, sizeof junk) > 0) {}   /* nothing is read from it: keep it empty */
+    memset(bits, 0, sizeof bits);
+    if (ioctl(PW.fd, EVIOCGKEY(sizeof bits), bits) < 0) return -1;
+    for (k = 0; k < PW_LONGS; k++) {
+        unsigned long b = bits[k];
+        if (k == KEY_POWER / (int)(8 * sizeof(long))) b &= ~(1ul << (KEY_POWER % (8 * sizeof(long))));
+        if (b) *other = 1;
+    }
+    return bits[KEY_POWER / (8 * sizeof(long))] >> (KEY_POWER % (8 * sizeof(long))) & 1;
+#else
+    *other = 0;
+    return -1;
+#endif
+}
+static void sys_line(const char *path, char *out, size_t n)   /* the first line of a small system file, or "?" */
+{
+    FILE *f = fopen(path, "r");
+    snprintf(out, n, "?");
+    if (f) { if (fgets(out, (int)n, f)) out[strcspn(out, "\n")] = 0; fclose(f); }
+}
+static void sleep_report(const char *when)   /* what the kernel says about sleeping, for the log */
+{
+    char st[64], fl[32], dev[64], er[32], step[32];
+    sys_line("/sys/power/state", st, sizeof st);
+    sys_line("/sys/power/suspend_stats/fail", fl, sizeof fl);
+    sys_line("/sys/power/suspend_stats/last_failed_dev", dev, sizeof dev);
+    sys_line("/sys/power/suspend_stats/last_failed_errno", er, sizeof er);
+    sys_line("/sys/power/suspend_stats/last_failed_step", step, sizeof step);
+    app_log("sleep %s: the system offers \"%s\", may write %s; failed sleeps %s (last: device %s, error %s, step %s)", when, st,
+            access("/sys/power/state", W_OK) ? "no" : "yes", fl, dev[0] ? dev : "-", er, step[0] ? step : "-");
+}
 static void power_sleep(double t)
 {
     const char *path = getenv("MD_SLEEP_FILE") ? getenv("MD_SLEEP_FILE") : "/sys/power/state";
     char m[160] = "", e[96] = "";
     time_t w0 = time(NULL);
+    double c0 = now_s();
     int fd, ok;
     if (app.song) app_save(m, sizeof m);   /* the band's settings are only gathered there */
     app_log("sleep: %s", m[0] ? m : "no song");
@@ -1040,19 +1107,44 @@ static void power_sleep(double t)
     keys_reset();
     t = app_t();
     PW.down = 0; PW.wake_t = t;
-    if (ok) { app_log("sleep: woke after %ld s", (long)(time(NULL) - w0)); scr_toast(m[0] && strncmp(m, "Saved", 5) && strncmp(m, "Nothing", 7) ? m : "Awake", t); }
-    else { app_log("sleep: couldn't (%s: %s)", path, e); snprintf(m, sizeof m, "Couldn't sleep: %s", e); scr_toast(m, t); }
+    if (ok) {
+        app_log("sleep: back after %ld s (%.1f s of it awake)", (long)(time(NULL) - w0), now_s() - c0);
+        if (time(NULL) - w0 < 2) sleep_report("ended at once");
+        scr_toast(m[0] && strncmp(m, "Saved", 5) && strncmp(m, "Nothing", 7) ? m : "Awake", t);
+    } else {
+        app_log("sleep: couldn't (%s: %s)", path, e);
+        sleep_report("refused");
+        snprintf(m, sizeof m, "Couldn't sleep: %s", e); scr_toast(m, t);
+    }
 }
-static void power_key(int down, int repeat, double t)
+static void power_decide(double t, const char *how)
 {
-    if (repeat) return;
-    static int seen;
-    if (down && !seen++) app_log("power button: seen (a tap on its own sleeps)");
-    if (down) { PW.down = 1; PW.combo = 0; PW.t = t; return; }
-    if (!PW.down) return;
     PW.down = 0;
-    if (PW.combo || t - PW.t > 1.0 || t - PW.wake_t < 2.0) return;   /* with another button, held, or just woken */
+    if (PW.combo) { app_log("power button: with another button (%s): left to the system", how); return; }
+    if (t - PW.t > 1.5) { app_log("power button: held %.1f s (%s): left to the system", t - PW.t, how); return; }
+    app_log("power button: a tap, %.2f s (%s): sleeping", t - PW.t, how);
     power_sleep(t);
+}
+static void power_key(int down, double t)   /* SDL's power key events (a repeat too: after pwswd, SDL thinks it's still down) */
+{
+    if (down) {
+        if (PW.down) return;
+        power_dev();
+        if (t - PW.wake_t < 2.0) { app_log("power button: down just after waking: not a tap"); return; }
+        PW.down = 1; PW.combo = 0; PW.t = t;
+        app_log("power button: down");
+        return;
+    }
+    if (PW.down) power_decide(t, "let go");
+}
+static void power_watch(double t)   /* each time round while it's down: asks the buttons */
+{
+    int other, h;
+    if (!PW.down) return;
+    h = power_held(&other);
+    if (other) PW.combo = 1;
+    if (h == 0) power_decide(t, "asked");
+    else if (t - PW.t > 6) { PW.down = 0; app_log("power button: no let go seen in 6 s"); }
 }
 
 /* MD_PRESS: buttons pressed by the app itself, for checking on a PC: "song:Start,wait:3,pads:A,..." where a screen
@@ -1068,7 +1160,7 @@ static void auto_press(double t)
     tok[n] = 0;
     g_auto += n; if (*g_auto == ',') g_auto++;
     if (!strncmp(tok, "wait:", 5)) { g_auto_next = t + atof(tok + 5); return; }
-    if (!strcmp(tok, "Power")) { app_log("auto: Power"); power_key(1, 0, t); power_key(0, 0, t + 0.1); return; }
+    if (!strcmp(tok, "Power")) { app_log("auto: Power"); power_key(1, t); power_key(0, t + 0.1); return; }
     for (i = 0; i < S_COUNT; i++) if (!strcasecmp(tok, scr_title(i))) { go(i, t); A.slide_t0 = -1; app_log("auto: %s", tok); return; }
     for (i = 0; i < B_COUNT; i++) if (!strcmp(tok, names[i])) { press(i, t); release(i, t); app_log("auto: %s", tok); return; }
     app_log("auto: don't know %s", tok);
@@ -1263,6 +1355,21 @@ int main(int argc, char **argv)
                 sigismember(&m, SIGALRM) ? "yes" : "no", sigismember(&m, SIGTERM) ? "yes" : "no", blk, ign);
     }
 
+    {   /* for the power button's sleep: is OpenDingux's power daemon there, and what does the system offer */
+        DIR *d = opendir("/proc");
+        struct dirent *de;
+        int pw = 0;
+        while (d && (de = readdir(d)) && !pw) {
+            char p[64], c[32];
+            if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+            snprintf(p, sizeof p, "/proc/%.20s/comm", de->d_name);
+            sys_line(p, c, sizeof c);
+            if (!strcmp(c, "pwswd")) pw = 1;
+        }
+        if (d) closedir(d);
+        app_log("power daemon (pwswd): %s", pw ? "running" : "not running");
+        sleep_report("at start");
+    }
     g_t0 = now_s();
     measure_start();
     last_log = app_t();
@@ -1274,7 +1381,7 @@ int main(int argc, char **argv)
             if (ev.type == SDL_QUIT) A.quit = 1;
             if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) { fit_output(); keys_reset(); }
             if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) continue;
-            if (ev.key.keysym.sym == SDLK_POWER || ev.key.keysym.scancode == SDL_SCANCODE_POWER) { power_key(ev.type == SDL_KEYDOWN, ev.key.repeat, t); continue; }
+            if (ev.key.keysym.sym == SDLK_POWER || ev.key.keysym.scancode == SDL_SCANCODE_POWER) { power_key(ev.type == SDL_KEYDOWN, t); continue; }
             if (ev.type == SDL_KEYDOWN && PW.down) PW.combo = 1;   /* Power + a button: the system's shortcut, not a tap */
             if ((b = key_button(ev.key.keysym.sym)) < 0) continue;
             if (b <= B_RIGHT) A.held[b] = ev.type == SDL_KEYDOWN;
@@ -1282,6 +1389,7 @@ int main(int argc, char **argv)
             if (ev.key.repeat && (b > B_RIGHT || A.pick || scr_buttons_test())) continue;   /* only the D-pad repeats, not in the picker */
             press(b, t);
         }
+        power_watch(t);
         auto_press(t);
         if (test_secs && t > atof(test_secs)) A.quit = 1;
         if (t - A.load_t > 0.25) { A.load_shown = (int)(100 * g_live.load_avg + 0.5); A.load_t = t; }
