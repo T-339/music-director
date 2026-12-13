@@ -21,6 +21,16 @@ straight away instead.
    holding L2 or R2 keeps turning, after a short wait, and speeds up the longer it's held. Think about: the same on
    Part sound and Band effects (they turn knobs with L2/R2 too), and the Master; places where L2/R2 must not repeat
    (Pads' L2 record, Compose's L2 undo and R2 length, the turnaround and other choices).
+3. **Master: no way to apply it, as a baked-in copy** (Terry, 13 December, on Build 6.1). Known: the Master's
+   settings are heard at once and saved with the song (`st.master`), but the song itself is notes, so the master
+   can't be baked into it. The baked copy there is now is the last row, **Record to a file**: it plays the song from
+   the top in real time and writes a WAV to `Music/` with the master in it; the toast says "m:ss saved as
+   Music/<name>.wav" at the end. That row is at the bottom of the list, easy to miss, and its name doesn't say
+   "master". Needs: a clear "Save a mastered copy" (or "Apply") on the Master, saying where the copy goes and when
+   it's done. Think about: Terry's own words for it; whether the song should then play its mastered copy
+   (Media plays it now); naming each copy (song, style, time) so takes don't overwrite; finding them (a Mastered
+   list, or Media); faster than real time if the RG280V can render ahead; and whether "Record to a file" was tried
+   on the RG and failed (check md-app.log for `bounce:`).
 
 ## Done
 
