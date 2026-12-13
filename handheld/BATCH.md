@@ -36,6 +36,20 @@ straight away instead.
    at least a stronger "Sure?"); moving the file to a Deleted folder in Home instead of removing it, so a mistake can
    be undone from the PC; what happens to the numbering when Song 2 of 3 goes (keep the names, New song takes the next
    free number); the list's hints; the README.
+4. **Chords screen: play single notes, and a choice of sounds** (Terry, 13 December, on Build 6.3). Known: the eight
+   buttons (D-pad and Y, X, A, B) always play whole chords, I to vii° and I an octave up. The only single note is the
+   Bass sound, which plays each chord's root. There is already a choice of sounds, but it's tucked away: R2 tapped on
+   its own (or Select) opens Chord settings, where **Sound** picks one of six (Pad, Guitar, Acoustic, Lead, Bass, Arp)
+   and **Instrument** that sound's instrument (the synth ones, then the sampled ones, `ch_opts`). Terry may not have
+   found it, or it may be too few or too slow to reach while playing. Needs: a Notes mode where the eight buttons play
+   the key's scale notes one at a time (1 to 7 and the octave, as the chord buttons are laid out), with R2 + Up/Down
+   for the octave as now, recorded into a take as the chords are; and a quick way to change the sound while playing.
+   Think about: how to switch between Chords and Notes (a button, say L2 tapped, or a row in Chord settings), and the
+   screen saying which; what R1's ring and L2's inversions do in Notes mode (perhaps R1 + a direction for sharps and
+   flats, or a second octave); held notes ringing on while others are played, so a melody can overlap; the band
+   following (single notes aren't chords: leave its chord alone, or work one out from the notes as with the pads);
+   which sounds to offer (all 128 sampled instruments, as Compose's Sound does with X, and the band's synth leads);
+   showing the sound's name on the screen, and changing it there (say Select + Left/Right) without opening settings.
 
 ## Done
 
