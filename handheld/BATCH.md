@@ -6,7 +6,15 @@ straight away instead.
 
 ## Waiting
 
-(Nothing yet.)
+1. **Compose: delete a note that isn't the last one** (Terry, 13 December, on Build 6.1). Undo (L2) only takes back
+   the last change, and Terry wants to take out any note. Known: there's no delete button. In Compose, on Bass, Lead,
+   Arp and Guitar a step holds one note, so a press there puts in a new note in its place. A drum or a Pad note
+   pressed again at the same step comes out, and so does the same note again in Edit notes. Otherwise the only ways
+   to remove notes are Clear this bar and Clear this part (options, R1). A long note that started earlier and is
+   still sounding at the line can only be reached from its first step. Needs: a delete for the note at the line (or
+   the one sounding there) in Compose and Edit notes, on every part, with undo. Think about: which button (L2 is undo,
+   R2 the length, R1 the options; perhaps hold R2 and press the note's button, or Select); with several notes at a
+   step (Pad chords, drums), which one goes; and the screen marking the note that would go.
 
 ## Done
 
