@@ -23,6 +23,7 @@
 #define UI_TRD    "\x12"
 #define UI_TRL    "\x13"
 #define UI_TRR    "\x14"
+#define UI_DEG    "\x15"   /* the degree sign (vii°) */
 #define UI_EM     "\x0e"   /* the following text in the highlight colour (yellow, for buttons in the hints) */
 #define UI_EN     "\x0f"   /* back to the normal colour */
 

@@ -193,6 +193,10 @@ int md_song_add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int 
 int md_song_pad_chord(const MdSong *s, int pad, int bar, char *out, size_t n);
 /* One note now, on the band's path (a catch event object: {"lane":"bass","kind":"bass","m":40,"d":2,"v":1,...}). */
 void md_player_play_now(MdPlayer *p, const char *json, size_t len);
+/* The same at t, on the engine's clock (md_time; later notes start exactly on their sample): a strum's strings, an
+   arpeggio's notes. md_player_engine: the engine the player plays on (md_note_tag, md_release_tag, md_time). */
+void md_player_play_at(MdPlayer *p, const char *json, size_t len, double t);
+MdEngine *md_player_engine(MdPlayer *p);
 
 /* A player for one engine and one song. It sets the engine's settings from the song. seed: the band brain's
  * timing wobble. */

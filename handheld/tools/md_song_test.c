@@ -425,6 +425,39 @@ static void build33(const char *text, size_t len)
     }
     loud = play(0.3);
     CHECK(loud > 0.001, "a note played now sounds (level %.3f)", loud);
+    {   /* a held chord let go of (Chords, Build 5.9): tagged notes fade at once, others play on, later ones never start */
+        static const int M[3] = { 57, 60, 64 };
+        char ev[160];
+        double held, after, other;
+        int k, before, mid;
+        MdStats st;
+        play(1.5);
+        md_stats(E, &st); before = st.voices_active;
+        md_note_tag(E, 7);
+        for (k = 0; k < 3; k++) {
+            snprintf(ev, sizeof ev, "{\"lane\":\"pad\",\"kind\":\"pad\",\"m\":%d,\"d\":400,\"v\":0.85,\"inst\":\"organ\"}", M[k]);
+            md_player_play_at(P, ev, strlen(ev), md_time(E) + 0.005);
+        }
+        snprintf(ev, sizeof ev, "{\"lane\":\"pad\",\"kind\":\"pad\",\"m\":67,\"d\":400,\"v\":0.85,\"inst\":\"organ\"}");
+        md_player_play_at(P, ev, strlen(ev), md_time(E) + 5.0);   /* a later string of the same chord */
+        md_note_tag(E, 0);
+        held = play(0.5);
+        md_stats(E, &st); mid = st.voices_active;
+        md_release_tag(E, 7, 0.05f);
+        play(0.6);
+        after = play(0.3);
+        md_stats(E, &st);
+        CHECK(held > 0.002 && after < held * 0.05 && st.voices_active <= before, "a held chord let go of fades (%.4f to %.4f) and frees its voices (%d, then %d)", held, after, mid, st.voices_active);
+        md_note_tag(E, 8);
+        snprintf(ev, sizeof ev, "{\"lane\":\"pad\",\"kind\":\"pad\",\"m\":60,\"d\":400,\"v\":0.85,\"inst\":\"organ\"}");
+        md_player_play_at(P, ev, strlen(ev), md_time(E) + 0.005);
+        md_note_tag(E, 0);
+        md_release_tag(E, 9, 0.05f);   /* another chord's let go of: this one plays on */
+        other = play(0.5);
+        CHECK(other > 0.002, "letting go of another chord leaves this one sounding (%.4f)", other);
+        md_release_tag(E, 8, 0.05f);
+        play(1.0);
+    }
     ci2 = md_song_add_catch(S, P, TUNE, sizeof TUNE - 1, &pad);
     CHECK(ci2 >= 0 && md_song_catch(S, ci2, &ci) && !strcmp(ci.name, "Test tune") && ci.made_here && pad >= 0 &&
           md_song_pad(S, pad, &pi) && pi.catch_index == ci2 && !pi.has_fx, "saved to a free pad: pad %d", pad + 1);

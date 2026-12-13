@@ -133,6 +133,12 @@ void md_note_pan(MdEngine *e, int on, float pan);
 /* The level of the next notes' reverb, echo and gated-reverb sends (1 = as the sound makes them). On the band's path
    the app scales them by the layer's fader over its default level, at most 1.5 (28-sends.js, post-fader sends). */
 void md_note_sends(MdEngine *e, float gain);
+/* For the next notes, until called again (0: none): a number of the caller's that md_release_tag lets go of. The notes
+   are given their usual length (make it long for a held chord); md_release_tag ends them sooner: from the next sample,
+   each fades from its level now with time constant tc (seconds) and ends after about 7 of them. Notes of the tag
+   planned to start later are dropped. */
+void md_note_tag(MdEngine *e, int tag);
+void md_release_tag(MdEngine *e, int tag, float tc);
 /* A band layer's own channel strip (st.layFx in the web app: the Band tab's layer sheet): EQ, drive, tone, pan, reverb and
    echo, after the layer's level. fx NULL (or the defaults) for none. Its vol isn't used (that is the layer's level). */
 void md_set_layer_fx(MdEngine *e, MdLayer lay, const MdPadFx *fx);

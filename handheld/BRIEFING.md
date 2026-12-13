@@ -397,6 +397,22 @@ after the strip, before the sends (`md_set_lay_trim`); the app runs the phone's 
 drops it on save). Delete pad, X edit / Edit pad, Reset asks, L1 back to Edit pad. A tap of Power suspends
 (`/sys/power/state`), the sound paused around it. Checked: the guitar in Terry's song went from 3 to 5 dB over
 everything to under drums, bass and lead; deletion saved and loaded (24 catches to 23).*
+***MD Build 5.9 (13 December): Chords.** Terry's idea after the HiChord pocket synth: a new screen (`S_CHORDS`, X while
+L1 is held; it has no picker direction, and slides in from above) that plays whole chords of a key on eight buttons:
+the D-pad and Y, X, A, B are I, ii, iii, IV, V, vi, vii° and I an octave up of the key and scale chosen in its
+settings (the song's to start with; ten scales, the pentatonic ones and the blues using their parent's chords). R1
+held opens a ring of changes drawn as the picker (major/minor, dominant 7th, 7th, 9th, sus4, 6th or sus2, diminished,
+augmented): a direction then letting go of R1 locks one on, a tap clears it, and A/B/X/Y play with it at once. L2
+inverts, R2 + Up/Down moves the octave, a tap of R2 (or Select) opens the settings: key, scale, octave, sound (the
+band's pad, strummed guitar, acoustic, lead, bass or arp, any of their instruments), play mode (play, three strums,
+four arps, repeat at 1/8 or 1/16 of the BPM, drone) and voice leading (the inversion nearest the last chord). Start
+records each chord as a bar of Compose's own chords (`CP.chords` 99, `CP.own[]`), one undo. Sound first: a chord's
+notes go to the engine on the press (`md_player_play_at`), tagged, and letting go fades just them (`md_note_tag`,
+`md_release_tag`, new in md-core: from the level they're at, notes not started yet dropped); a tap sounds at least
+0.1 s. Checked: `make test` 75/75 and `make test-api` 160/160 (two new checks on letting go), the app's own sound
+recorded on a PC (chords, an arpeggio held 2 s, a drone), and the MIPS build's pictures under QEMU identical to the
+PC's. Built with the official OpenDingux toolchain (2022-09-22: gcc 11.1, uClibc-ng 1.0.38 and SDL 2.0.16, as the
+firmware). Still to try on the RG280V: how quickly a chord starts, and the load with arps and 9ths.*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

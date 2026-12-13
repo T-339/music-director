@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "5.8.1"
+#define BUILD "5.9"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -514,8 +514,8 @@ double app_free_gb(void)
 /* ------------------------------------------------------------------ the app's state */
 
 /* The screen picker (Terry's sketch, 10 December): where each screen sits, as a D-pad direction */
-static const int PICK_DX[S_COUNT] = { 0, -1, 0, 1, 1, -1, -1, 1 };   /* pads, band, catches, song, compose, drums, settings, media */
-static const int PICK_DY[S_COUNT] = { -1, 0, 1, -1, 0, -1, 1, 1 };
+static const int PICK_DX[S_COUNT] = { 0, -1, 0, 1, 1, -1, -1, 1, 0 };   /* pads, band, catches, song, compose, drums, settings, media; */
+static const int PICK_DY[S_COUNT] = { -1, 0, 1, -1, 0, -1, 1, 1, 0 };   /* Chords has no direction (X in the picker) */
 static int pick_at(int dx, int dy) { int i; for (i = 0; i < S_COUNT; i++) if (PICK_DX[i] == dx && PICK_DY[i] == dy) return i; return -1; }
 
 static struct {
@@ -643,11 +643,12 @@ void app_set_output(int mode)
 
 /* ---- the Select menu ---- */
 
-enum { MENU_PART, MENU_SAVE, MENU_SLEEP, MENU_QUIT, MENU_CLOSE };
+enum { MENU_PART, MENU_CHORDS, MENU_SAVE, MENU_SLEEP, MENU_QUIT, MENU_CLOSE };
 static int menu_items(int *it)
 {
     int n = 0;
     if (A.cur == S_COMPOSE && !scr_comp_editing()) it[n++] = MENU_PART;
+    if (A.cur == S_CHORDS) it[n++] = MENU_CHORDS;
     it[n++] = MENU_SAVE; it[n++] = MENU_SLEEP; it[n++] = MENU_QUIT; it[n++] = MENU_CLOSE;
     return n;
 }
@@ -661,6 +662,7 @@ static void draw_menu(UiCanvas *c)
     for (i = 0; i < n; i++) {
         r[i].lvl = -1; v[i][0] = 0;
         if (it[i] == MENU_PART) { snprintf(v[i], 48, "%s " UI_LEFT UI_RIGHT, scr_part_name(scr_comp_part())); r[i].l = "Part"; r[i].v = v[i]; }
+        else if (it[i] == MENU_CHORDS) { r[i].l = "Chord settings"; r[i].v = "key, sound, play mode"; }
         else if (it[i] == MENU_SAVE) { snprintf(v[i], 48, ch ? "%u new" : "nothing new", ch); r[i].l = "Save changes"; r[i].v = v[i]; }
         else if (it[i] == MENU_SLEEP) { r[i].l = "Sleep"; r[i].v = "Power wakes it"; }
         else if (it[i] == MENU_QUIT) { r[i].l = "Quit"; r[i].v = ch ? "saves first" : NULL; }
@@ -682,6 +684,8 @@ static void draw_picker(UiCanvas *c)
     if (3 * cw + 2 * gx > W - 8) cw = (W - 8 - 2 * gx) / 3;
     ui_fill(c, 0, 0, W, H, 0xD0140E0Cu);
     for (i = 0; i < S_COUNT; i++) {
+        if (i == S_CHORDS) continue;   /* (X, below) */
+        {
         int x = cx - cw / 2 + PICK_DX[i] * (cw + gx), y = cy - ch / 2 + PICK_DY[i] * (ch + gy), sel = i == A.pick_sel;
         int tw = ui_text_w(f, scr_title(i)), mock = scr_is_mockup(i);
         ui_round(c, x, y, cw, ch, 3, C_EDGE);
@@ -689,6 +693,17 @@ static void draw_picker(UiCanvas *c)
         ui_text_fit(c, x + (cw - (tw < cw - 8 ? tw : cw - 8)) / 2, y + (ch - ui_lh(f)) / 2, cw - 8, f, sel ? C_CREAM : mock ? C_FAINT : C_CREAM, scr_title(i));
         if (i == A.cur) ui_fill(c, x + cw / 2 - 8, y + ch - 5, 16, 2, C_AMBER);   /* where you are */
         if (sel) ui_rframe(c, x, y, cw, ch, 2, C_CREAM);
+        }
+    }
+    {   /* the hint line under the tiles: X jumps to Chords (Build 5.9) */
+        const char *w = "Chords";
+        int tw = 6 + 11 + 5 + ui_text_w(F_B10B, w) + 8, x = cx - tw / 2, y = cy + ch / 2 + ch + gy + 10, bh = 17;
+        ui_round(c, x, y, tw, bh, 3, C_EDGE);
+        ui_round(c, x + 1, y + 1, tw - 2, bh - 2, 2, A.cur == S_CHORDS ? C_ACTIVE : C_PANEL);
+        ui_round(c, x + 6, y + 3, 11, 11, 4, 0xFF0D0A09u);
+        ui_text(c, x + 6 + (11 - ui_text_w(F_B8B, "X") + 1) / 2, y + 3 + (11 - ui_lh(F_B8B)) / 2, F_B8B, C_GOLD, "X");
+        ui_text(c, x + 22, y + (bh - ui_lh(F_B10B)) / 2, F_B10B, C_CREAM, w);
+        if (A.cur == S_CHORDS) ui_fill(c, x + tw / 2 - 8, y + bh - 3, 16, 2, C_AMBER);   /* where you are */
     }
     {
         const char *l1 = A.pick_sel >= 0 ? "Let go of L1" : "Hold a direction", *l2 = A.pick_sel >= 0 ? "B: stay here" : "then let go of L1";
@@ -736,6 +751,7 @@ static void go(int to, double t)
     A.prev = A.cur;
     A.from = A.cur; A.cur = to;
     A.dx = PICK_DX[to]; A.dy = PICK_DY[to];
+    if (!A.dx && !A.dy) A.dy = -1;   /* Chords comes down from above, as X sits on top of the face buttons */
     A.slide_t0 = SLIDE_MS[app.slide_i] ? t : -1;
     scr_close_popup();
     scr_arrived(A.from, to);
@@ -972,7 +988,8 @@ static void menu_press(int b, double t)
     if (b == B_DOWN) { A.menu_sel = (A.menu_sel + 1) % n; return; }
     if (it[A.menu_sel] == MENU_PART && (b == B_LEFT || b == B_RIGHT)) { scr_comp_set_part(scr_comp_part() + d); return; }
     if (b != B_A) return;
-    if (it[A.menu_sel] == MENU_SAVE) { app_save(m, sizeof m); A.menu = 0; scr_toast(m, t); }
+    if (it[A.menu_sel] == MENU_CHORDS) { A.menu = 0; scr_chords_settings(); }
+    else if (it[A.menu_sel] == MENU_SAVE) { app_save(m, sizeof m); A.menu = 0; scr_toast(m, t); }
     else if (it[A.menu_sel] == MENU_SLEEP) { A.menu = 0; power_sleep(t); }
     else if (it[A.menu_sel] == MENU_QUIT) A.quit = 1;
     else if (it[A.menu_sel] == MENU_CLOSE) A.menu = 0;
@@ -992,6 +1009,7 @@ static void press(int b, double t)
     if (scr_buttons_test()) { scr_press(A.cur, b, t); return; }   /* the button test gets every button */
     if (A.pick) {
         if (b <= B_RIGHT) pick_dir();
+        else if (b == B_X) { A.pick = 0; go(S_CHORDS, t); }   /* X: straight to Chords */
         else if (b == B_B) A.pick = 0;
         return;
     }
@@ -999,7 +1017,7 @@ static void press(int b, double t)
     if (A.menu) { menu_press(b, t); return; }
     if (b == B_SELECT) { A.menu = 1; A.menu_sel = 0; return; }
     if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
-    if (b == B_R1 && A.cur != S_COMPOSE && A.cur != S_BAND) return;   /* Compose's options; Band's parts or its energy and strip */
+    if (b == B_R1 && A.cur != S_COMPOSE && A.cur != S_BAND && A.cur != S_CHORDS) return;   /* Compose's options; Band's parts or its energy and strip; Chords' radial */
     scr_press(A.cur, b, t);
     if (scr_goto >= 0) { int to = scr_goto; scr_goto = -1; go(to, t); }   /* Pad sound's "Edit notes", and back */
 }
@@ -1007,6 +1025,7 @@ static void press(int b, double t)
 static void release(int b, double t)
 {
     if (scr_buttons_test()) { scr_release(A.cur, b, t); return; }
+    if (A.cur == S_CHORDS && b != B_L1 && !scr_video_on()) scr_release(S_CHORDS, b, t);   /* a chord held stops when let go */
     if (b != B_L1 || !A.pick) return;
     A.pick = 0;
     if (A.pick_sel >= 0) go(A.pick_sel, t);
@@ -1148,7 +1167,7 @@ static void power_watch(double t)   /* each time round while it's down: asks the
 }
 
 /* MD_PRESS: buttons pressed by the app itself, for checking on a PC: "song:Start,wait:3,pads:A,..." where a screen
-   name goes to that screen, wait:s waits, and a button name presses it (and lets go) */
+   name goes to that screen, wait:s waits, and a button name presses it (and lets go); +Up holds it down, -Up lets go */
 static const char *g_auto; static double g_auto_next;
 static void auto_press(double t)
 {
@@ -1163,6 +1182,12 @@ static void auto_press(double t)
     if (!strcmp(tok, "Power")) { app_log("auto: Power"); power_key(1, t); power_key(0, t + 0.1); return; }
     for (i = 0; i < S_COUNT; i++) if (!strcasecmp(tok, scr_title(i))) { go(i, t); A.slide_t0 = -1; app_log("auto: %s", tok); return; }
     for (i = 0; i < B_COUNT; i++) if (!strcmp(tok, names[i])) { press(i, t); release(i, t); app_log("auto: %s", tok); return; }
+    for (i = 0; i < B_COUNT; i++) if ((tok[0] == '+' || tok[0] == '-') && !strcmp(tok + 1, names[i])) {   /* +Up held down, -Up let go of */
+        if (tok[0] == '+') press(i, t); else release(i, t);
+        if (i <= B_RIGHT) A.held[i] = tok[0] == '+';
+        app_log("auto: %s", tok);
+        return;
+    }
     app_log("auto: don't know %s", tok);
 }
 
@@ -1269,6 +1294,41 @@ static void shots(const char *dir)
                 if (scr_comp_editing()) scr_edit_end();
             }
             scr_close_popup();
+        }
+        /* Chords (Build 5.9): a chord held with 7th locked on and recording; the radial open; its settings; the picker's
+           X. Buttons as pressed and let go of: "+b" down, "-b" up, "." a little sound made */
+        {
+            static const struct { const char *keys, *name; int pick; } CHS[] = {
+                { "+1+r-1-r+S-S+u-u+l-l+X", "chords", 0 }, { "+1+r+d", "chords-radial", 0 }, { "+2-2", "chords-settings", 0 },
+                { "", "picker-chords", 1 }, { "+X", "chords-large", 0 },
+                { "+2-2+r-r+r-r+d-d+d-d+d-d+r-r+r-r+d-d+r-r+d-d+r-r+r-r+r-r+r-r+r-r+r-r+B-B+1+r+d-1-r-d+r", "chords-busy", 0 } };
+            for (s = 0; s < (int)(sizeof CHS / sizeof CHS[0]); s++) {
+                FILE *f;
+                const char *q;
+                int n;
+                if (s == 4) { app.style = 1; app.size = 2; scr_theme(1, 2); }
+                A.menu = 0; A.pick = 0; A.cur = S_CHORDS;
+                scr_close_popup();
+                scr_arrived(S_PADS, S_CHORDS);
+                for (q = CHS[s].keys; *q && q[1]; q += 2) {
+                    int b = q[1] == 'd' ? B_DOWN : q[1] == 'u' ? B_UP : q[1] == 'l' ? B_LEFT : q[1] == 'r' ? B_RIGHT : q[1] == 'A' ? B_A : q[1] == 'B' ? B_B
+                          : q[1] == 'X' ? B_X : q[1] == 'Y' ? B_Y : q[1] == '1' ? B_R1 : q[1] == '2' ? B_R2 : q[1] == 'L' ? B_L2 : B_START;
+                    if (q[0] == '+') scr_press(S_CHORDS, b, t); else scr_release(S_CHORDS, b, t + 0.1);
+                    for (n = 0; n < 8; n++) { md_player_run(app.player, md_time(g_live.e) + 1024.0 / APP_RATE + 0.25); md_render(g_live.e, buf, 1024); t += 1024.0 / APP_RATE; scr_poll(t); }
+                }
+                if (CHS[s].pick) { A.pick = 1; A.pick_sel = -1; }
+                draw_soft(g_fb, t + 5, 34);   /* (after the toasts) */
+                snprintf(path, sizeof path, "%s/%s.ppm", dir, CHS[s].name);
+                if ((f = fopen(path, "wb"))) {
+                    fprintf(f, "P6 %d %d 255\n", W, H);
+                    for (k = 0; k < W * H; k++) { unsigned char px[3] = { (unsigned char)(g_fb[k] >> 16), (unsigned char)(g_fb[k] >> 8), (unsigned char)g_fb[k] }; fwrite(px, 1, 3, f); }
+                    fclose(f);
+                }
+                for (k = 0; k < B_COUNT; k++) scr_release(S_CHORDS, k, t + 0.2);
+                scr_close_popup();
+                scr_arrived(S_CHORDS, S_PADS);
+            }
+            A.pick = 0;
         }
     }
 }
@@ -1386,7 +1446,7 @@ int main(int argc, char **argv)
             if ((b = key_button(ev.key.keysym.sym)) < 0) continue;
             if (b <= B_RIGHT) A.held[b] = ev.type == SDL_KEYDOWN;
             if (ev.type == SDL_KEYUP) { release(b, t); continue; }
-            if (ev.key.repeat && (b > B_RIGHT || A.pick || scr_buttons_test())) continue;   /* only the D-pad repeats, not in the picker */
+            if (ev.key.repeat && (b > B_RIGHT || A.pick || scr_buttons_test() || (scr_no_repeat(A.cur) && !A.menu))) continue;   /* only the D-pad repeats, not in the picker nor on Chords */
             press(b, t);
         }
         power_watch(t);

@@ -569,6 +569,7 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     v->graph = e->cur;
     v->dry_mul = e->ctx_dry;
     v->send_scale = e->ctx_send;
+    v->tag = e->ctx_tag;
     v->strip = e->ctx_strip_owner >= 0 ? strip_for(e, e->ctx_strip_owner, e->cur, dest) : -1;
     v->meter = e->cur == MD_GRAPH_PADS ? (e->ctx_meter >= 0 ? MD_METER_PAD + e->ctx_meter : -1)
              : dest >= 0 && dest < 8 ? MD_METER_LAY + dest
@@ -1474,6 +1475,32 @@ void md_set_pad_volume(MdEngine *e, float v)
 void md_note_dry(MdEngine *e, float gain, float lowpass_hz) { e->ctx_dry = gain; e->ctx_dry_lp = lowpass_hz; }
 void md_note_pan(MdEngine *e, int on, float pan) { e->ctx_pan_on = on; e->ctx_pan = pan; }
 void md_note_sends(MdEngine *e, float gain) { e->ctx_send = gain; }
+
+/* A note let go of (the handheld's Chords screen, Build 5.9): its notes carry a tag while they play, and letting go
+   fades them from the next sample on, from wherever their level is (an attack still rising stops rising), with time
+   constant tc. Notes of that tag that haven't started yet (a strum's later strings) never start. */
+void md_note_tag(MdEngine *e, int tag) { e->ctx_tag = tag; }
+void md_release_tag(MdEngine *e, int tag, float tc)
+{
+    double t = (double)e->now / e->sr;
+    int64_t stop = (int64_t)ceil((t + 7.0 * tc + 0.01) * e->sr);
+    int i;
+    if (!tag) return;
+    if (tc < 0.002f) tc = 0.002f;
+    for (i = 0; i < e->nvoices; i++) {
+        MdVoice *v = &e->voices[i];
+        float now_v;
+        if (!v->active || v->tag != tag) continue;
+        v->tag = 0;
+        if (v->start > e->now) { v->active = 0; continue; }
+        now_v = md_param_get(&v->env, t);
+        md_param_cancel(&v->env, t);
+        md_param_set(&v->env, t, now_v);
+        md_param_target(&v->env, t, 0.0f, tc);
+        if (v->stop > stop) v->stop = stop;
+        if (v->rel_t > t || v->rel_t == 0.0) v->rel_t = t;
+    }
+}
 
 /* st.layFx: a band layer's channel strip (applyLayFx). Its volume stays on the mixer. */
 void md_set_layer_fx(MdEngine *e, MdLayer lay, const MdPadFx *fx)

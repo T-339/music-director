@@ -4708,7 +4708,8 @@ int md_song_pad_chord(const MdSong *s, int pad, int bar, char *out, size_t n)
     return 1;
 }
 
-void md_player_play_now(MdPlayer *p, const char *json, size_t len)
+void md_player_play_now(MdPlayer *p, const char *json, size_t len) { md_player_play_at(p, json, len, md_time(p->e) + 0.005); }
+void md_player_play_at(MdPlayer *p, const char *json, size_t len, double t)
 {
     MdJson *j = md_json_parse(json, len, NULL, 0);
     Ev e;
@@ -4718,5 +4719,6 @@ void md_player_play_now(MdPlayer *p, const char *json, size_t len)
     load_event(j, lane < 0 ? MD_LAY_LEAD : lane, &e);
     md_json_free(j);
     md_route_band(p->e);
-    play_event(p, &e, md_time(p->e) + 0.005, 0, NULL, -1);
+    play_event(p, &e, t, 0, NULL, -1);
 }
+MdEngine *md_player_engine(MdPlayer *p) { return p->e; }
