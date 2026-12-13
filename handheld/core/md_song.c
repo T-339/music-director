@@ -41,6 +41,7 @@ typedef struct {
     int stars, stars_set;      /* c.stars (0..5), and whether the handheld changed them */
     int saved_set, keep_set;   /* the handheld put it on a pad (c.saved = true), or changed which layers it keeps */
     int gone, gone_set;        /* deleted on the handheld (md_song_delete_catch): off the shelf; not saved yet */
+    int off, off_set;          /* deleted while pads play it: off the shelf (c.shelf = false), kept for those pads */
     double made;               /* c.made (ms since 1970), 0 if the catch doesn't say */
     unsigned keep;             /* bit per lane */
     int has[NLANE];            /* the catch has this layer (c.layers[lane]) */
@@ -439,6 +440,7 @@ static int load_clip(const MdJson *j, Clip *c)
         strcpy(c->name, nm);
     }
     c->stars = (int)md_json_num(md_json_get(j, "stars"), 0);
+    { const MdJson *sh = md_json_get(j, "shelf"); c->off = sh && sh->type == MDJ_FALSE; }   /* off the shelf, kept for its pads */
     if (c->stars < 0) c->stars = 0;
     if (c->stars > 5) c->stars = 5;
     c->made = md_json_num(md_json_get(j, "made"), 0);
@@ -934,6 +936,14 @@ static int cat_clip(const MdSong *s, int i)   /* a catch's clip; -1 if it has be
     int c = cat_clip_any(s, i);
     return c >= 0 && s->clips[c].gone ? -1 : c;
 }
+static int clip_on_pad(const MdSong *s, int c)   /* a pad plays this clip */
+{
+    int k;
+    for (k = 0; k < NPAD; k++) if (s->pads[k].clip == c) return 1;
+    return 0;
+}
+/* not saved: deleted, or off the shelf with no pad playing it any more */
+static int clip_dropped(const MdSong *s, int c) { return s->clips[c].gone || (s->clips[c].off && !clip_on_pad(s, c)); }
 static int clip_cat(const MdSong *s, int c)
 {
     int k;
@@ -2083,7 +2093,7 @@ int md_song_catch(const MdSong *s, int i, MdCatchInfo *o)
     c = &s->clips[k];
     o->id = c->id; o->name = c->name;
     o->bars = c->bars; o->key = c->key; o->stars = c->stars; o->loop_len = c->len;
-    o->made = c->made;
+    o->made = c->made; o->off_shelf = c->off;
     for (k = 0; k < NLANE; k++) if (c->has[k]) o->layers |= 1u << k;
     o->keep = c->keep;
     /* its place on the shelf: the handheld's catches newest first, then the shelf as loaded; a pending one last */
@@ -2142,7 +2152,7 @@ int md_song_put_layer_on_pad(MdSong *s, int c, int lane)
 {
     int i;
     PadDef *d;
-    if ((c = cat_clip(s, c)) < 0 || lane < -1 || lane >= NLANE) return -1;
+    if ((c = cat_clip(s, c)) < 0 || s->clips[c].off || lane < -1 || lane >= NLANE) return -1;
     for (i = 0; i < NPAD && s->pads[i].clip >= 0; i++) {}
     if (i == NPAD) return -1;   /* "The pad grid is full: clear a pad first" */
     d = &s->pads[i];
@@ -2186,9 +2196,10 @@ int md_song_catch_needed(const MdSong *s, int ci)
 int md_song_delete_catch(MdSong *s, int ci)
 {
     int c = cat_clip(s, ci), k, mask = 0;
-    if (c < 0 || s->fit || (ci >= s->nglobal && ci - s->nglobal == s->xpend) || c == s->scratch) return -1;
-    for (k = 0; k < NPAD; k++) if (s->pads[k].clip == c) { md_song_empty_pad(s, k); mask |= 1 << k; }
-    s->clips[c].gone = s->clips[c].gone_set = 1;
+    if (c < 0 || s->clips[c].off || s->fit || (ci >= s->nglobal && ci - s->nglobal == s->xpend) || c == s->scratch) return -1;
+    for (k = 0; k < NPAD; k++) if (s->pads[k].clip == c) mask |= 1 << k;
+    if (mask) s->clips[c].off = s->clips[c].off_set = 1;   /* its pads keep it: off the shelf only */
+    else s->clips[c].gone = s->clips[c].gone_set = 1;
     s->changes++;
     return mask;
 }
@@ -2386,6 +2397,7 @@ fail:
    c.saved = true), put on a pad (kept too), and layers kept or dropped (c.keep[k], true or false) */
 static int patch_clip(const Clip *k, MdJson *c)
 {
+    if (k->off && !obj_put(c, "shelf", MDJ_FALSE)) return -1;
     if (k->stars_set) {
         const MdJson *o = md_json_get(c, "stars");
         if (!(o && o->type == MDJ_NUM && o->num == k->stars)) {
@@ -2434,7 +2446,7 @@ static int save_clips(const MdSong *s, MdJson *clips)
         char buf[32];
         int ci;
         if (c->type == MDJ_OBJ && (ci = catch_by_id(s, json_id(md_json_get(c, "id"), buf, sizeof buf))) >= 0) {
-            if (s->clips[ci].gone) {   /* deleted here: off the shelf (its copies in the song's sections stay) */
+            if (clip_dropped(s, ci)) {   /* deleted here: gone (its copies in the song's sections stay) */
                 *at = c->next; c->next = NULL; md_json_free(c); clips->len--;
                 continue;
             }
@@ -2446,7 +2458,7 @@ static int save_clips(const MdSong *s, MdJson *clips)
         const char *id = s->clips[s->xclip[k]].id;
         MdJson *x;
         int there = 0;
-        if (k == s->xpend || s->clips[s->xclip[k]].gone) continue;
+        if (k == s->xpend || clip_dropped(s, s->xclip[k])) continue;
         for (c = clips->child; c && !there; c = c->next) { char buf[32]; const char *t = json_id(md_json_get(c, "id"), buf, sizeof buf); there = t && !strcmp(t, id); }
         if (there) continue;
         if (!(x = clip_now(s, s->xclip[k]))) return -1;
@@ -2591,8 +2603,9 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     if (!root || !data || data->type != MDJ_OBJ) { if (err && errlen && !err[0]) snprintf(err, errlen, "That isn't a Music Director backup"); goto done; }
     for (i = 0; i < NPAD; i++) if (s->pad_src[i] != i || s->pad_fx_set[i] || s->pad_set[i] || s->pad_turn_set[i] || s->pad_fit_set[i]) pads_changed = 1;
     for (i = 0; i < md_song_catches(s); i++) {
-        const Clip *k = &s->clips[cat_clip_any(s, i)];
-        if (k->gone_set || k->stars_set || k->saved_set || k->keep_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
+        int kc = cat_clip_any(s, i);
+        const Clip *k = &s->clips[kc];
+        if (k->off_set || (k->off && !clip_on_pad(s, kc)) || k->gone_set || k->stars_set || k->saved_set || k->keep_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
     }
     if (pads_changed) {
         MdJson *old = NULL, *arr;
@@ -2642,7 +2655,7 @@ void md_song_saved(MdSong *s)
 {
     int i;
     for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
-    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = 0; }
+    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = k->off_set = 0; }
     s->changes = 0; s->song_changed = 0; s->band_changed = 0; s->sound_changed = 0; memset(s->lay_set, 0, sizeof s->lay_set);
 }
 

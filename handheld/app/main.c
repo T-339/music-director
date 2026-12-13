@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "6.0"
+#define BUILD "6.1"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"

@@ -17,8 +17,10 @@ function thumb(c, cvs) {
   const L = loopOf(c); if (L.len < total) { g.fillStyle = 'rgba(5,7,16,.6)'; g.fillRect(0, 0, L.st0 / total * W, H); g.fillRect((L.st0 + L.len) / total * W, 0, (total - L.st0 - L.len) / total * W, H); g.fillStyle = '#35e6ff'; g.fillRect(L.st0 / total * W, 0, L.len / total * W, 2 * dpr); }
 }
 function renderShelf() {
-  const box = $('#shelf'); box.textContent = ''; $('#shelfEmpty').hidden = clips.length > 0;
-  for (const c of clips) {
+  // shelf: false marks a catch deleted on the handheld while pads still play it: kept for them, not shown here
+  const shown = clips.filter((c) => c.shelf !== false);
+  const box = $('#shelf'); box.textContent = ''; $('#shelfEmpty').hidden = shown.length > 0;
+  for (const c of shown) {
     const el = document.createElement('article'); el.className = 'clip' + (live.clip === c ? ' playing' : '') + (c.saved ? ' saved' : '') + (ED.clip === c ? ' editing' : '');
     const name = document.createElement('input'); name.className = 'name'; name.value = c.name; name.setAttribute('aria-label', 'Clip name');
     name.addEventListener('change', () => { c.name = name.value.trim() || c.name; saveClips(); });

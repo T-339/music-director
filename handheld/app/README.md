@@ -1,4 +1,4 @@
-# MD Build 6.0: Music Director on the RG280V
+# MD Build 6.1: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -33,7 +33,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 6.0** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.1** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -78,7 +78,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | R2 on a layer | just that layer, on the first empty pad ("Just the lead on pad 9"): a part lifted out of a catch, to play on its own or edit (X on the pad, then Notes). The catch itself is unchanged |
 | | A on "Add to pads" | put it on the first empty pad, as the phone's "Add to pads": no settings of its own, a turnaround at the end (unless that's off on the phone). The row shows which pads it's on |
 | | A on "Listen to it alone", or Y | play it on its own; X adds a star |
-| | A on "Delete this catch", twice | it goes from the shelf, and any pad playing it is emptied (the "Sure?" says which). The song's sections keep their own copies and play on |
+| | A on "Delete this catch", twice | it goes from the Catches list. Pads playing it keep playing it (new in Build 6.1): it's kept for them, out of sight, and goes for good once no pad plays it. The song's sections keep their own copies and play on |
 | Song | Left/Right | pick a block of the song line |
 | | A | play the song from that block |
 | | Start | play the song from the top, or stop |
@@ -231,6 +231,14 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 6.1: deleting a catch leaves its pads alone
+
+Terry: once a part has been lifted out of a catch and put on pads, the catch should be able to go, to tidy the
+Catches list, without the pads losing it. Before, Delete emptied every pad playing the catch (as the phone does).
+Now a catch on pads goes off the list but stays in the song file for those pads (marked `"shelf": false`). It goes
+for good at the next save once no pad plays it (Delete pad, or another catch put there). A catch on no pad goes at
+once, as before. The phone app hides these catches from its shelf too, and its pads play them as usual.
 
 ## Build 6.0: the second batch, and the whole way through
 

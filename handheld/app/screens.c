@@ -1150,7 +1150,7 @@ static void sort_catches(void)
 {
     int i, j, keep = S.cat.sel < g_nc ? g_ord[S.cat.sel] : -1;
     MdCatchInfo a, b;
-    for (i = 0, j = 0; i < g_ncat && j < g_nc; i++) if (md_song_catch(app.song, i, &a)) g_ord[j++] = i;
+    for (i = 0, j = 0; i < g_ncat && j < g_nc; i++) if (md_song_catch(app.song, i, &a) && !a.off_shelf) g_ord[j++] = i;   /* off the shelf: only its pads have it */
     g_nc = j;
     for (i = 1; i < g_nc; i++) {   /* the shelf's order: catches made here first */
         int k = g_ord[i];
@@ -3493,7 +3493,7 @@ static void draw_catch_pop(UiCanvas *c)
     {
         static char sure[80];
         if (md_song_catch_needed(app.song, ci)) snprintf(sure, sizeof sure, "Sure? Your song plays it. A again");
-        else if (on) snprintf(sure, sizeof sure, "Sure? Pad%s %s empt%s. A again", on > 1 ? "s" : "", pads, on > 1 ? "y" : "ies");
+        else if (on) snprintf(sure, sizeof sure, "Sure? Pad%s %s keep%s it. A again", on > 1 ? "s" : "", pads, on > 1 ? "" : "s");
         else snprintf(sure, sizeof sure, "Sure? A again");
         r[n++] = row(S.sure != 33 ? "Delete this catch" : sure, NULL);
     }
@@ -4482,7 +4482,8 @@ static void layer_to_pad(double t)
     scr_toast(m, t);
     app_log("catches: just the %s of \"%s\" put on pad %d", LAYN[k], g_name[ci], pad + 1);
 }
-/* the shelf's Delete (js/17-shelf.js), after "Sure?": off the shelf, its pads emptied; the song's sections keep their copies */
+/* the shelf's Delete, after "Sure?": off the shelf. Unlike the phone, pads playing it keep it (it stays in the backup
+   for them until none does); the song's sections keep their copies */
 static void delete_catch(double t)
 {
     int ci = g_ord[S.cat.sel], mask, k, np = 0;
@@ -4492,20 +4493,19 @@ static void delete_catch(double t)
     app_lock();
     if (app.player && S.have && S.ps.listening == ci) md_player_listen(app.player, -1);
     mask = md_song_delete_catch(app.song, ci);
-    for (k = 0; mask > 0 && k < 16; k++) if (mask >> k & 1) { np++; if (app.player) md_player_pad_cleared(app.player, k); }
+    for (k = 0; mask > 0 && k < 16; k++) if (mask >> k & 1) np++;
     if (app.player) md_player_state(app.player, &S.ps);
     app_unlock();
     if (mask < 0) { scr_toast("Can't delete it while a pad is being fitted (finish on Pads)", t); return; }
-    if (ED.on && (mask >> ED.pad & 1)) ED.on = 0;   /* its notes were being edited: that ends */
     real_init();
     S.pop = 0; S.popsel = 0;
     if (S.cat.sel >= g_nc) S.cat.sel = g_nc ? g_nc - 1 : 0;
     for (k = 0; mask > 0 && k < 16 && !(mask >> k & 1); k++) {}
-    if (np == 1) snprintf(m, sizeof m, "Catch deleted, and pad %d emptied", k + 1);
-    else if (np) snprintf(m, sizeof m, "Catch deleted, and %d pads emptied", np);
+    if (np == 1) snprintf(m, sizeof m, "Catch deleted; pad %d keeps it", k + 1);
+    else if (np) snprintf(m, sizeof m, "Catch deleted; its %d pads keep it", np);
     else snprintf(m, sizeof m, "\"%.32s\" deleted", nm);
     scr_toast(m, t);
-    app_log("catches: deleted \"%s\" (%d pads emptied)", nm, np);
+    app_log("catches: deleted \"%s\" (%d pads keep it)", nm, np);
 }
 static void press_catches(int b, double t)
 {

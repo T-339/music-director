@@ -64,6 +64,7 @@ typedef struct {
     int order;                 /* its place on the shelf (0 = first): the catches made on the handheld come first, newest first */
     int made_here;             /* made on the handheld (a fitting or a composition) since loading */
     int pending;               /* a fitting being listened to: not on the shelf until it is kept */
+    int off_shelf;             /* deleted while pads play it: kept for them, not shown on the shelf (c.shelf = false) */
 } MdCatchInfo;
 int md_song_catches(const MdSong *s);
 int md_song_catch(const MdSong *s, int i, MdCatchInfo *out);
@@ -82,9 +83,11 @@ int md_song_put_on_pad(MdSong *s, int catch_index);
 int md_song_put_layer_on_pad(MdSong *s, int catch_index, int lane);
 /* "Empty this pad": the catch stays on the shelf. Call md_player_pad_cleared too. */
 void md_song_empty_pad(MdSong *s, int pad);
-/* The shelf's Delete: the catch goes from the shelf and the pads holding it are emptied (the song's sections keep their
- * own copies). Catch numbers don't move; md_song_catch says 0 for a deleted one. Returns the pads emptied, a bit each
- * (md_player_pad_cleared each), or -1 (no such catch, or a fitting is being listened to). */
+/* The shelf's Delete: the catch goes from the shelf. Pads playing it keep it (Build 6.1; the phone empties them): it
+ * stays in the backup off the shelf (c.shelf = false, MdCatchInfo.off_shelf) until no pad plays it, then it goes at
+ * the next save. With no pad playing it, it's gone (md_song_catch says 0). The song's sections keep their own copies.
+ * Catch numbers don't move. Returns the pads that keep it, a bit each (0: gone), or -1 (no such catch, off the shelf
+ * already, or a fitting is being listened to). */
 int md_song_delete_catch(MdSong *s, int catch_index);
 /* How many of the song's blocks play this catch from the shelf (old sections without their own copy): deleting it
  * silences them once saved. 0 for most catches. */

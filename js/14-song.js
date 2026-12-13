@@ -130,7 +130,7 @@ function drawSong() {
   if (REC.on && REC.sec === SONG.cur) { g.fillStyle = '#ff4d73'; g.fillRect(bars.length * CW + 2, 0, 4, H); }
   if (typeof songEditDraw === 'function') songEditDraw(g, rows, bars, CW, RH, TOP);
   const key = $('#songKey'); key.textContent = '';
-  rows.forEach(([k, r], i) => { if (r.dm) { const s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL.drums + '"></i>'; s.append((i + 1) + '. Drum machine · ' + ((DRUM_STYLES[r.style] || {}).name || 'drums')); key.appendChild(s); return; } const c = secClip(curSec(), r.clipId), s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL[padLane(c, r.lane)] + '"></i>'; s.append((i + 1) + '. ' + (c ? c.name : 'deleted catch') + ' · ' + (r.lane ? LAYER_NAMES[r.lane] : 'all kept layers')); key.appendChild(s); });
+  rows.forEach(([k, r], i) => { if (r.dm) { const s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL.drums + '"></i>'; s.append((i + 1) + '. Drum machine · ' + (((typeof DRUM_STYLES !== 'undefined' && DRUM_STYLES[r.style]) || {}).name || 'drums')); key.appendChild(s); return; } const c = secClip(curSec(), r.clipId), s = document.createElement('span'); s.innerHTML = '<i style="background:' + LCOL[padLane(c, r.lane)] + '"></i>'; s.append((i + 1) + '. ' + (c ? c.name : 'deleted catch') + ' · ' + (r.lane ? LAYER_NAMES[r.lane] : 'all kept layers')); key.appendChild(s); });
   if (typeof songEditKey === 'function') [...key.children].forEach((s, i) => songEditKey(s, rows[i][0]));
   renderSongCtl(); renderStruct();
 }

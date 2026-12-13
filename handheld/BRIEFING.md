@@ -432,6 +432,16 @@ a take into a section from a pad and from a catch), the phone's own code loading
 scripted session under ASan (band, catch, layer, pads, drums, record, Chords take into the section, Master, Songs,
 Compose), a 16 s bounce peaking at -0.08 dBFS, and the MIPS build's pictures under QEMU the same as the PC's (but for
 the backup's file name).*
+***MD Build 6.1 (13 December): deleting a catch keeps its pads.** Terry wants to clear catches once their parts are
+on pads. `md_song_delete_catch` no longer empties pads: a catch a pad plays goes off the shelf (`Clip.off`, saved as
+`c.shelf = false`, `MdCatchInfo.off_shelf`) and is dropped at save once no pad plays it (`clip_dropped`); a catch on
+no pad is gone as before. The Catches screen leaves off-shelf catches out; Add to pads and Delete refuse them. The phone
+app's `renderShelf` hides `shelf: false` catches (its own Delete still empties pads). Also in the phone app: drawing
+the Song tab at start-up no longer trips on `DRUM_STYLES` before 24-drums.js has run (a song with drum machine rows
+gave a page error). Checked: md_song_test 171/171 (on pads: off the shelf and still playing, saved and loaded; on no
+pad: gone; its pads emptied: gone at the next save), the phone's code loading such a backup (pads as in the file,
+no page errors), and Delete on the handheld under ASan with the save checked (24 catches kept, one marked off the
+shelf, all 16 pads still playing theirs).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
