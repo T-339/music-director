@@ -110,6 +110,7 @@ int main(int argc, char **argv)
             MdBandSet bs = *md_song_band(song);
             if (energy >= 0) bs.inten = (float)energy;
             if (brain >= 0) bs.brain = brain;
+            if (human >= 0) bs.human = (float)human;   /* the band's Feel too */
             md_band_set(md_player_band_get(p), &bs);
             md_player_band(p, 1);
             nb = bars > 0 ? bars : 16;

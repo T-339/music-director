@@ -1,4 +1,4 @@
-# MD Build 5.9: Music Director on the RG280V
+# MD Build 6.0: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -13,7 +13,8 @@ backup file (`.json`); that's the only link it needs.
   keeping time with the pads and the band. Recording a section records the drums too.
 - **Catches** shows your catches, starred first. Play one alone, keep or leave out its layers, put it on a pad.
 - **Song** plays the song from the top or from any block, or loops a section; edit the song line and a section's bars
-  (play from a bar, repeat, delete, swap single pads, turnarounds), with undo.
+  (play from a bar, repeat, delete, swap single pads, turnarounds), with undo. **Master** (L2, new in Build 6.0) shapes
+  the whole song's sound and records it to a WAV file; **Songs** (R2) opens another song or starts a new one.
 - **Compose** writes bass, lead, drums, pad, arp and guitar a step at a time on the face buttons, up to 16 bars, and
   saves the result as a new catch. Copy and paste bars, pick each bar's chord, or start from a catch (Build 5.7).
   **Edit notes** (new in Build 5.6, on a pad's sound screen) opens a pad's catch in Compose: set its loop, change
@@ -32,7 +33,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 5.9** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.0** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -74,17 +75,28 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | Y | play it on its own, or stop it (the phone's "Play alone") |
 | | A | its details (below) |
 | Catch details | A on a layer | keep it or leave it out (the phone's layer buttons). Pads and "play alone" play only the kept layers |
+| | R2 on a layer | just that layer, on the first empty pad ("Just the lead on pad 9"): a part lifted out of a catch, to play on its own or edit (X on the pad, then Notes). The catch itself is unchanged |
 | | A on "Add to pads" | put it on the first empty pad, as the phone's "Add to pads": no settings of its own, a turnaround at the end (unless that's off on the phone). The row shows which pads it's on |
 | | A on "Listen to it alone", or Y | play it on its own; X adds a star |
 | | A on "Delete this catch", twice | it goes from the shelf, and any pad playing it is emptied (the "Sure?" says which). The song's sections keep their own copies and play on |
 | Song | Left/Right | pick a block of the song line |
 | | A | play the song from that block |
 | | Start | play the song from the top, or stop |
+| | L2 | the Master (below): the whole song's sound, and recording it to a file |
+| | R2 | Songs (below): open another song, or start a new one |
 | | X | add a block after the picked one: pick the section and press A (the phone's "+ A"). Below the sections are the phone's ready-made lines ("Make it A B A B C B", "A A B A", "A B A B") and "Clear the line": A twice. A ready-made line makes any section it needs that isn't there yet, empty; empty sections are skipped when the song plays |
 | | Y | take the picked block out of the song line (the phone's "Remove the picked block") |
 | | Down, then A | loop a section |
 | | Down, then Y twice | undo that section's last take: its bars go back to before the take (the phone's "Undo last take"). Not while recording into it |
 | | Down, then X | the section's bars (below) |
+| Master | Up/Down | pick a row |
+| | Left/Right on "Style" | ready-made settings: Flat (none), Gentle, Punchy, Loud, Warm, Bright, Wide |
+| | Left/Right on the rest | **Low**, **Middle**, **High** (±12 dB at 120 Hz, 1 kHz and 6 kHz), **Glue** (a gentle compressor that holds the mix together), **Loudness** (louder into the limiter), **Width** (0% mono to 200%). Heard at once, saved with the song |
+| | A on "Play the song" | play the song from the top (or stop it), to hear the master |
+| | A on "Record to a file" | play the song from the top and record exactly what you hear to a WAV in **Music** on the card, named after the song and the time. It stops by itself after the song ends; A again stops it sooner |
+| | B | close |
+| Songs | Up/Down, A | open a song: the one open is saved first. Each song is a backup file in Home; a file not made on the handheld is never written over (its changes save as a copy, Song 1) |
+| | A on "New song" | a new, empty song line with the same pads and catches, saved as the next "Song N" |
 | Section's bars | Left/Right | pick a bar (L2/R2: 8 bars at a time). The row shows how many pads play in it |
 | | A on "Edit pads bar by bar" | the section's grid (below), at that bar |
 | | A on "Play from this bar" | play the section once from that bar |
@@ -101,6 +113,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | Start | play the section once from the picked bar, or stop. The bar playing is lit |
 | | B | back to the section's bars |
 | Compose | B, Y, X, A | put a note at the amber line (lowest B, then Y, X, A): the notes of the bar's chord (or four notes of the scale), or for drums B kick, Y snare, X hat, A open hat (Up: low, mid and high tom and crash). A drum pressed again comes out. The line moves on by the note's length; on the Pad part it stays, so notes stack into chords, and the same note again comes out |
+| | Hold B, Y, X or A | a longer note: it grows while you hold it, at the song's tempo, and the line moves on when you let go. A quick tap gives the length set with R2. A drum held repeats at that length |
 | | Left/Right | move the line a step |
 | | Up/Down | an octave up or down (with scale notes: along the scale); for drums, the toms and crash or the kit |
 | | R2 | the note's length (1/16 to a bar); for drums, how far the line moves |
@@ -145,7 +158,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | A on "Defaults" | the starting effects (reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on) |
 | | A on "Put back" | the effects as they were when the song loaded |
 | | A or R2 on "Auto mix" (L2 goes back) | its style: Balanced, Lead (out front), Heavy, Club, Wide, Warm, Game (under the game), Faders (just my faders), then Off. It's saved with the song |
-| Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
+| Settings | Up/Down, Left/Right, A | **Tempo** (Left/Right by 1, L2/R2 by 5; also on Drums), Pads volume, text, slides, save changes, button test, quit |
 | Chords | Up, Right, Down, Left | chords I, ii, iii, IV of the key and scale (the tiles show which, in this key). A press plays it at once; holding keeps it sounding, letting go lets it fade (or as the play mode says) |
 | | Y, X, A, B | chords V, vi, vii° and I an octave up |
 | | R1 held | the ring of changes, drawn as the screen picker: Up swap major/minor, Up-right dominant 7th, Right 7th (maj7 on a major chord, m7 on a minor one), Down-right 9th, Down sus4, Down-left 6th (sus2 on a minor chord), Left diminished, Up-left augmented. Only presses choose, so letting go of half a diagonal first doesn't change it |
@@ -155,7 +168,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | L2 | the inversion: root position, 1st, 2nd (when Voice leading is off; when it's on, it picks the inversion closest to the last chord) |
 | | R2 held + Up/Down | an octave up or down (-2 to +2) |
 | | R2 tapped on its own | the Chord settings (below); also Select → Chord settings |
-| | Start | record, or stop: each chord you press becomes a bar of Compose's own chords (up to 16 bars; the bars left over at 1, 2, 4, 8 or 16 go round again). The screen shows REC and the bars so far. Compose's L2 (undo) takes the whole take back |
+| | Start | record a take, or stop. Every note is kept as played (in time with the clock if the pads, band or drums are going). Stopping opens the take: **Play it round**, **Keep it** (a catch named "Chords N", on the first empty pad), **Its chords into Compose** (a bar each, as before; Compose's L2 undoes it), **Record another take**, **Throw it away**. Leaving the screen while recording keeps the take. While a section is being recorded (L2 on Pads), a take goes into that section where you played it |
 | Chord settings | Up/Down, Left/Right | **Key** (12), **Scale** (major, minor, harmonic minor, dorian, mixolydian, lydian, major and minor pentatonic, blues, phrygian; the pentatonic scales and the blues use their parent scale's chords), **Octave**, **Sound** (Pad, Guitar, Acoustic, Lead, Bass, Arp: the band's own voices), **Instrument** (that sound's synth ones, then the sampled ones), **Play mode** (Play, Strum slow, medium or fast, Arp up, down, up-down or random, Repeat, Drone), **Arp and repeat speed** (1/8 or 1/16, in time with the song's BPM), **Voice leading** (on or off) |
 | | A on "Back to the song's key" | key and scale as the song's (they start as the song's) |
 | | Y | hear chord I |
@@ -218,6 +231,37 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 6.0: the second batch, and the whole way through
+
+Terry's way of working: listen to the band, catch what it plays, pick out the parts he likes (the lead, say), edit
+them or put them straight on pads, play the pads into an arrangement with the drums going, play Chords over the top,
+record it all live into the song, then finish and master the song as a whole. Build 6.0 is the batch (1 to 4 in
+`BATCH.md`) and what going through that way of working found missing.
+
+From the batch:
+- **Chords records takes** (Start): every note as you played it, in time with the clock. Play it round, keep it as a
+  catch (and on a free pad), give its chords to Compose, record another, or throw it away.
+- **Tempo** on Drums and Settings: the song's tempo, heard by everything at once and saved with the song.
+- **Compose: hold a button for a longer note.** The note grows while it's held; a tap still gives the set length.
+- **Songs** (R2 on Song): open another song or start a new one. A new song keeps the pads and catches and starts an
+  empty song line, so recording offers a fresh section A.
+
+From going through the way of working:
+- **The band plays with more life.** Each melody's notes now have their own weight (some leaned on, some lighter),
+  and now and then the lead adds a grace note, a turn, a triplet, or a passing note into the next note. The bass
+  sometimes steps into the next chord, the hi-hats sometimes play a triplet into a new bar, and the snare sometimes
+  flams. How much is the band's **Feel** (at Terry's 76%, about one lead ornament every two bars; at 0%, none). A
+  catch keeps them on the nearest sixteenth, since catches (on the phone too) are in sixteenths. A grace note is too
+  quick to keep.
+- **One part of a catch on a pad**: R2 on a layer in Catch details ("Just the lead on pad 9").
+- **Chords played into a section recording**: with a section recording (L2 on Pads) and the pads and drums going,
+  go to Chords and play. Each take goes into the section at the bar you played it, beside the pads and drums. With
+  every pad full (as in Terry's song), it goes in straight from its catch, with no pad needed.
+- **Master** (L2 on Song), for the song as a whole, after the BR-80's mastering: three-band EQ, glue, loudness into
+  the limiter, and width, with ready-made styles. Saved with the song.
+- **Record the song to a file**: the whole song, mastered, to a WAV in Music on the card (16-bit stereo), with a soft
+  ceiling so it never clips. The Media screen plays it back.
 
 ## Build 5.9: Chords
 

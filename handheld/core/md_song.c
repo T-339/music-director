@@ -3673,7 +3673,9 @@ int md_song_cells_swap(MdSong *s, char name, const MdCell *c, int n, int pad)
 
 /* A pad put into a run of a section's bars, as if it had been playing from bar0 (the section keeps a copy of its catch,
    as the grid's swap does). For a take played live on Chords while the section was recorded. */
-int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
+/* a catch (ci0, lane0: one layer or -1 for its kept layers) into a section's bars, with pad's sound settings, or none
+   when pad is -1 (the entry then has no pad: the section's copy plays with a pad's plain sound) */
+static int sec_put(MdSong *s, char name, int bar0, int nbars, int pad, int ci0, int lane0)
 {
     MdJson *jbars, *sec = sec_json(s, name), *clips, *copy;
     Section *S;
@@ -3684,10 +3686,12 @@ int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
     int si = sec_index(s, name), i, k, nl, ci, len;
     Clip nc;
     RecEntry rx;
+    PadDef none;
     if (si < 0 || !sec || !(jbars = obj_item(sec, "bars")) || jbars->type != MDJ_ARR) return -1;
-    if (pad < 0 || pad >= NPAD || s->pads[pad].clip < 0) return -1;
+    if (ci0 < 0 || ci0 >= s->nglobal) return -1;
     S = &s->sec[si];
-    d = &s->pads[pad];
+    if (pad >= 0) d = &s->pads[pad];
+    else { memset(&none, 0, sizeof none); none.clip = ci0; none.lane = lane0; d = &none; }
     if (bar0 < 0) { nbars += bar0; bar0 = 0; }
     if (bar0 + nbars > S->nbars) nbars = S->nbars - bar0;
     if (nbars <= 0) return 0;
@@ -3709,8 +3713,8 @@ int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
     len = s->clips[d->clip].len > 0 ? s->clips[d->clip].len : 16;
     src = md_json_get(clip_json(s, d->clip), "id");
     memset(&rx, 0, sizeof rx);
-    rx.pad = pad; rx.clip = d->clip; rx.lane = d->lane; rx.has_fx = d->has_fx; rx.fx = d->fx; rx.fx_json = s->j_pad_fx[pad];
-    rx.has_snd = d->has_snd; rx.snd_json = s->j_pad_snd[pad];
+    rx.pad = pad; rx.clip = d->clip; rx.lane = d->lane; rx.has_fx = d->has_fx; rx.fx = d->fx; rx.fx_json = pad >= 0 ? s->j_pad_fx[pad] : NULL;
+    rx.has_snd = d->has_snd; rx.snd_json = pad >= 0 ? s->j_pad_snd[pad] : NULL;
     for (i = 0; i < nbars; i++) {
         Bar *bar = &S->bars[bar0 + i];
         MdJson *jb = arr_nth(jbars, bar0 + i), *o, *f;
@@ -3718,7 +3722,7 @@ int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
         int off = (i * 16) % len;
         if (!jb) return -1;
         /* { pad, fx, snd, clipId: the copy, src: c.id, lane, off } */
-        if (!(o = md_json_new(MDJ_OBJ, NULL)) || put_int(o, "pad", pad)) { md_json_free(o); return -1; }
+        if (!(o = md_json_new(MDJ_OBJ, NULL)) || (pad >= 0 && put_int(o, "pad", pad))) { md_json_free(o); return -1; }
         if (rx.has_fx) { if (!(f = fx_json(&rx, "fx"))) { md_json_free(o); return -1; } md_json_append(o, f); }
         else if (!obj_put(o, "fx", MDJ_NULL)) { md_json_free(o); return -1; }
         if ((rx.has_snd && rx.snd_json) ? put_copy(o, "snd", rx.snd_json) : !obj_put(o, "snd", MDJ_NULL)) { md_json_free(o); return -1; }
@@ -3737,6 +3741,16 @@ int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
     }
     s->song_changed = 1; s->changes++;
     return nbars;
+}
+int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
+{
+    if (pad < 0 || pad >= NPAD || s->pads[pad].clip < 0) return -1;
+    return sec_put(s, name, bar0, nbars, pad, s->pads[pad].clip, s->pads[pad].lane);
+}
+int md_song_section_put_catch(MdSong *s, char name, int bar0, int nbars, int ci)
+{
+    int c = cat_clip(s, ci);   /* the catch's number (md_song_catch) to its clip */
+    return c < 0 ? -1 : sec_put(s, name, bar0, nbars, -1, c, -1);
 }
 
 int md_song_cells_turn(MdSong *s, char name, const MdCell *c, int n)

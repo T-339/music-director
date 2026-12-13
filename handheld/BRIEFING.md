@@ -413,6 +413,25 @@ notes go to the engine on the press (`md_player_play_at`), tagged, and letting g
 recorded on a PC (chords, an arpeggio held 2 s, a drone), and the MIPS build's pictures under QEMU identical to the
 PC's. Built with the official OpenDingux toolchain (2022-09-22: gcc 11.1, uClibc-ng 1.0.38 and SDL 2.0.16, as the
 firmware). Still to try on the RG280V: how quickly a chord starts, and the load with arps and 9ths.*
+***MD Build 6.0 (13 December): the second batch, and Terry's way of working end to end.** Batch 1 to 4: Chords takes
+(`TK` in screens.c: every note's on and off times, bars from the clock, `tk_json` to a catch; Play it round, Keep it,
+Its chords into Compose, Record another take, Throw it away); tempo (`md_player_set_bpm`, Drums and Settings, saved as
+`st.bpm`); hold for a longer note in Compose and Edit notes (`HOLD`, `hold_tick`); songs (each a backup file in Home,
+the handheld's own named Song N; others never written over; `app_song_new`, `app_song_open`, the Songs pop-up). Then,
+from going through listen, catch, pick parts, pads, arrangement, record live, master: one layer of a catch on a pad
+(`md_song_put_layer_on_pad`); Chords takes played during a section recording go into the section where played
+(`TKSEC`, `md_song_section_put_pad`, and `md_song_section_put_catch` when every pad is full; `rec_from` is now the
+first recorded bar's step); a master stage in md-core (`MdMaster`, `md_set_master`: low shelf 120 Hz, peak 1 kHz, high
+shelf 6 kHz, glue compressor, loudness into the limiter, M/S width; off when flat; `st.master`), the Song screen's
+Master pop-up with styles, and recording the song to a WAV in Music (taken after md_render, before the media mix, with
+a tanh ceiling from -1 dB). The band's phrasing (md_band.c): each motif note has a weight; with the brain on and Feel
+up, the lead sometimes plays a grace note, a turn, a triplet or a passing note (at most one a bar), the bass an
+approach note into a chord change, the hats a triplet into a bar, the snare a flam. Catches keep ornaments on the
+nearest sixteenth (`rec_at`). Checked: `make test` 75/75, `make test-api` 168/168, md_song_test 169/169 (tempo, master,
+a take into a section from a pad and from a catch), the phone's own code loading a section entry with no pad, a whole
+scripted session under ASan (band, catch, layer, pads, drums, record, Chords take into the section, Master, Songs,
+Compose), a 16 s bounce peaking at -0.08 dBFS, and the MIPS build's pictures under QEMU the same as the PC's (but for
+the backup's file name).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

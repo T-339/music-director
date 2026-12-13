@@ -148,14 +148,14 @@ static struct {
 typedef struct { double on, off; float v, d; int m, tag, part; char inst[10]; } TkNote;   /* d: a set length in steps (arps), 0 held */
 typedef struct { double on; int root, minor; char name[16]; } TkChord;
 static struct {
-    int on, clock, have, kept, n, nc, zero, bars, looping, step0, played, pad;   /* step0: the clock's step at t0; played: bars played */
+    int on, clock, have, kept, n, nc, zero, bars, looping, step0, played, pad, ci;   /* step0: the clock's step at t0; played: bars played; ci: the catch kept */
     double t0, ss, t_end;        /* engine time of the clock's step 0 (or the first note), seconds a step, when it stopped */
     char kept_name[32];
     TkNote ev[TKMAX];
     TkChord ch[128];
 } TK;
 /* takes played on Chords while a section was being recorded: they go into it when the recording stops */
-static struct { int on, pad, step, bars; char sec; } TKSEC[4];
+static struct { int on, pad, ci, step, bars; char sec; } TKSEC[4];   /* pad -1: every pad was full, so it goes in from catch ci */
 static void ch_leave(void);
 static void tk_add(int m, double steps, float v, double at);
 static void tk_off(int tag, double now);
@@ -239,8 +239,9 @@ int scr_rec_finish(char *msg, size_t n)
         if (r > 0 && md_song_take_commit(app.song, app.player, k)) r = -1;
         for (j = 0; j < 4 && r > 0; j++) if (TKSEC[j].on && TKSEC[j].sec == sec) {   /* Chords' takes, where they were played */
             int b0 = before + (int)floor((TKSEC[j].step - from) / 16.0);
-            if (md_song_section_put_pad(app.song, sec, b0, TKSEC[j].bars, TKSEC[j].pad) > 0) put++;
-            app_log("record: Chords' take on pad %d into %c from bar %d (%d bars)", TKSEC[j].pad + 1, sec, b0 + 1, TKSEC[j].bars);
+            if ((TKSEC[j].pad >= 0 ? md_song_section_put_pad(app.song, sec, b0, TKSEC[j].bars, TKSEC[j].pad)
+                                   : md_song_section_put_catch(app.song, sec, b0, TKSEC[j].bars, TKSEC[j].ci)) > 0) put++;
+            app_log("record: Chords' take (%s %d) into %c from bar %d (%d bars)", TKSEC[j].pad >= 0 ? "pad" : "catch", TKSEC[j].pad >= 0 ? TKSEC[j].pad + 1 : TKSEC[j].ci + 1, sec, b0 + 1, TKSEC[j].bars);
         }
         md_song_info(app.song, &g_inf);
         md_player_state(app.player, &S.ps);
@@ -3575,7 +3576,7 @@ static int ms_style(const MdMaster *m)   /* the preset it matches, or -1 */
 }
 static void draw_master_pop(UiCanvas *c)
 {
-    static const char *const L[MS_COUNT] = { "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width", "Play the song", "Record the song to a file" };
+    static const char *const L[MS_COUNT] = { "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width", "Play the song", "Record to a file" };
     Row r[MS_COUNT];
     char v[MS_COUNT][48];
     MdMaster m;
@@ -3590,7 +3591,7 @@ static void draw_master_pop(UiCanvas *c)
     snprintf(v[MS_WIDTH], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.width * 100 + 0.5f));
     snprintf(v[MS_PLAY], 48, "%s", S.have && S.ps.song_on ? "playing" : "from the top");
     if (app_bouncing(&secs)) snprintf(v[MS_FILE], 48, "%d:%02d " UI_MID " A stops", (int)secs / 60, (int)secs % 60);
-    else snprintf(v[MS_FILE], 48, "to Music, as a WAV");
+    else snprintf(v[MS_FILE], 48, "a WAV in Music");
     for (k = 0; k < MS_COUNT; k++) r[k] = row(L[k], v[k]);
     r[MS_LOW].sub = "120 Hz"; r[MS_MID].sub = "1 kHz"; r[MS_HIGH].sub = "6 kHz"; r[MS_GLUE].sub = "holds it together";
     r[MS_LOUD].sub = "into the limiter"; r[MS_WIDTH].sub = "100% as it is";
@@ -3685,7 +3686,7 @@ static void draw_songs_pop(UiCanvas *c)
         int cur = !strcmp(g_songs[k].file, app.file);
         app_song_name(g_songs[k].file, lab[k], sizeof lab[k]);
         if (tm) strftime(when, sizeof when, "%d %b %H:%M", tm);
-        snprintf(sub[k], sizeof sub[k], "%s%s", cur ? "open now" : when, g_songs[k].own ? "" : cur ? ", from the phone" : ", the phone's");
+        snprintf(sub[k], sizeof sub[k], "%s%s", cur ? "open now" : when, g_songs[k].own ? "" : ", saves as a copy");   /* a file not made here is never written over */
         r[k] = row(lab[k], NULL); r[k].sub = sub[k];
         if (cur) { r[k].dot = 1; r[k].col = C_AMBER; }
     }
@@ -5221,11 +5222,12 @@ static void tk_keep(double t)   /* a catch on the shelf, and on the first free p
     free(j);
     if (ci < 0) { scr_toast("Couldn't keep it (out of memory?)", t); return; }
     real_init();
-    TK.kept = 1; TK.pad = pad; snprintf(TK.kept_name, sizeof TK.kept_name, "%s", name);
+    TK.kept = 1; TK.pad = pad; TK.ci = ci; snprintf(TK.kept_name, sizeof TK.kept_name, "%s", name);
     if (pad >= 0) snprintf(m, sizeof m, "Kept as \"%s\", on pad %d", name, pad + 1);
     else snprintf(m, sizeof m, "Kept as \"%s\" in Catches (no free pad)", name);
     scr_toast(m, t);
-    app_log("chords: kept a take as %s (%d notes, %d bars), pad %d", name, TK.n, TK.bars, pad + 1);
+    if (pad >= 0) app_log("chords: kept a take as %s (%d notes, %d bars), pad %d", name, TK.n, TK.bars, pad + 1);
+    else app_log("chords: kept a take as %s (%d notes, %d bars), catch %d, no free pad", name, TK.n, TK.bars, ci + 1);
 }
 static void tk_to_compose(double t)   /* the take's chords, a bar each, as Compose's own chords (L2 there undoes it) */
 {
@@ -5279,12 +5281,14 @@ static void tk_finish(double t, int quiet)   /* recording stops: the take's leng
             int j;
             tk_keep(t);
             for (j = 0; j < 4 && TKSEC[j].on; j++) {}
-            if (TK.pad >= 0 && j < 4) {
-                TKSEC[j].on = 1; TKSEC[j].pad = TK.pad; TKSEC[j].step = TK.step0 + TK.zero; TKSEC[j].bars = TK.played; TKSEC[j].sec = ps.rec_section;
-                snprintf(m, sizeof m, "Kept on pad %d, and it goes into section %c when the recording stops", TK.pad + 1, ps.rec_section);
-            } else snprintf(m, sizeof m, TK.pad < 0 ? "Kept in Catches, but no free pad, so it can't go into section %c" : "Kept on pad %d (too many takes for section %c)", TK.pad + 1, ps.rec_section);
+            if (TK.kept && j < 4) {   /* on a free pad if there is one; with every pad full, straight from its catch */
+                TKSEC[j].on = 1; TKSEC[j].pad = TK.pad; TKSEC[j].ci = TK.ci; TKSEC[j].step = TK.step0 + TK.zero; TKSEC[j].bars = TK.played; TKSEC[j].sec = ps.rec_section;
+                if (TK.pad >= 0) snprintf(m, sizeof m, "Kept on pad %d, and it goes into section %c when the recording stops", TK.pad + 1, ps.rec_section);
+                else snprintf(m, sizeof m, "Kept in Catches (no free pad); it goes into section %c when the recording stops", ps.rec_section);
+            } else if (TK.kept) snprintf(m, sizeof m, "Kept as \"%s\" (too many takes for section %c)", TK.kept_name, ps.rec_section);
+            else snprintf(m, sizeof m, "Couldn't keep the take");
             scr_toast(m, t);
-            app_log("chords: take for section %c, pad %d, from step %d, %d bars", ps.rec_section, TK.pad + 1, TK.step0 + TK.zero, TK.played);
+            app_log("chords: take for section %c, %s %d, from step %d, %d bars", ps.rec_section, TK.pad >= 0 ? "pad" : "catch", TK.pad >= 0 ? TK.pad + 1 : TK.ci + 1, TK.step0 + TK.zero, TK.played);
             return;
         }
     }

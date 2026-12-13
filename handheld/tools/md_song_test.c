@@ -1088,6 +1088,29 @@ done:
                 CHECK(T2 && m0.low == 3 && m0.high == -2 && m0.glue == 0.5f && m0.loud == 0.25f && m0.width == 1.25f, "the master stage saved and loaded");
                 md_song_free(T2); free(t6);
             }
+            {   /* a Chords take into a section where it was played: from a pad, or from its catch when every pad is full */
+                MdSongInfo si;
+                MdCellRow rows[64];
+                char sec = 0;
+                int r0, r1, r2 = -1, k, pad = -1, got1, got2;
+                MdPadInfo pp;
+                md_song_info(T, &si);
+                for (k = 0; si.sections[k]; k++) if (si.section_bars[k] >= 4) { sec = si.sections[k]; break; }
+                for (k = 0; k < 16 && pad < 0; k++) if (md_song_pad(T, k, &pp)) pad = k;
+                if (sec && pad >= 0) {
+                    r0 = md_song_cell_rows(T, sec, rows, 64);
+                    got1 = md_song_section_put_pad(T, sec, 1, 2, pad);
+                    got2 = md_song_section_put_catch(T, sec, 2, 2, 0);
+                    r1 = md_song_cell_rows(T, sec, rows, 64);
+                    CHECK(got1 == 2 && got2 == 2 && r1 == r0 + 2, "a take into section %c: from pad %d and from catch 1 (no pad), two new rows (%d to %d)", sec, pad + 1, r0, r1);
+                    CHECK(md_song_section_put_catch(T, sec, 0, 2, 9999) == -1 && md_song_section_put_catch(T, 'Z', 0, 2, 0) == -1, "no such catch or section: nothing put in");
+                    t6 = md_song_save(T, text, len, 10, &n6, err, sizeof err);
+                    T2 = t6 ? md_song_load(t6, n6, err, sizeof err) : NULL;
+                    if (T2) r2 = md_song_cell_rows(T2, sec, rows, 64);
+                    CHECK(T2 && r2 == r1, "saved and loaded: the same rows (%d)", r2);
+                    md_song_free(T2); free(t6);
+                } else CHECK(0, "a section of 4 bars or more, and a pad");
+            }
             md_song_free(T);
         }
     }

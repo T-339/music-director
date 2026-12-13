@@ -6,26 +6,42 @@ straight away instead.
 
 ## Waiting
 
+(Nothing yet.)
+
+## Done
+
+### Build 6.0 (13 December)
+
 1. **The Chords screen doesn't record anywhere** (Terry, 13 December, on Build 5.9): "I can't loop or save anything
    to catches or pads". Known: the Chords screen (hold L1, press X) is Build 5.9, made in another session as PR #5
    (branch `claude/handheld-build-5-9-chords`, based on this branch at 41a51d0, open, not merged yet; it merges
    cleanly). Its Start records each chord played as a bar of Compose's own chords, and nothing else: no loop, no
    catch, no pad. Needs: PR #5 merged into this branch first (with Terry's OK), then from Chords: loop what was played
    (play it back round), keep it as a catch, and put it on a pad, as Band's R2 and Compose's "Save to a free pad" do.
+   **Done in Build 6.0:** PR #5 merged. Start on Chords records a take: every note as played, in time with the clock
+   when anything is playing. Stopping opens the take: Play it round, Keep it (a catch, "Chords N", on a free pad), Its
+   chords into Compose, Record another take, Throw it away. Played while a section records, a take goes into that
+   section where it was played (from its catch when every pad is full).
 2. **The drum machine won't let you set the tempo** (Terry). Known: the handheld has no tempo control anywhere. The
    tempo is the song's (`st.bpm`, 142 in Terry's song), shown in the top bar. Each drum style's "about N bpm" is only
    a label. Needs: a tempo setting (Drums, and probably Band and Settings), saved as `st.bpm`, heard at once by the
    band, the pads and the drum machine.
+   **Done in Build 6.0:** **Tempo** on Drums (the top row) and Settings: Left/Right by 1, L2/R2 by 5, 40 to 240.
+   The band, the pads and the drum machine follow at once; saved as `st.bpm`.
 3. **Compose: hold a button for a longer note** (Terry's wish). The longer the button is held, the longer the note,
    instead of choosing the length with R2 first. Think about: steps counted at the song's tempo while held; what
    happens with the line moving on; a quick tap still giving the current length; chords (Pad part) and drums.
+   **Done in Build 6.0:** holding B, Y, X or A in Compose (and Edit notes) writes the note at once, sounds it, and
+   grows it a step at a time at the song's tempo while held; letting go moves the line on. A tap gives the R2 length.
+   A held drum repeats at that length.
 4. **Song: record into a new song** (Terry). Recording only offered A or B, and both already hold their own
    recordings. Known: the Record pop-up (L2 on Pads) lists the sections there are, then "New section C" (up to H),
    so a new section should have been offered below A and B. Check it shows and can be reached. A whole new song is
    bigger: the handheld, like the phone, has one song per backup. Needs: a way to start a new song (keeping the old
    one), perhaps a list of songs.
-
-## Done
+   **Done in Build 6.0:** "New section C" was there, below A and B. Now there are songs too: **Songs** (R2 on Song)
+   lists the song files in Home and opens one (saving the one open first); **New song** keeps the pads and catches
+   and starts an empty song line, saved as "Song N". A file not made on the handheld is never written over.
 
 ### Build 5.8 (11 December)
 

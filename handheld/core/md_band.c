@@ -37,7 +37,7 @@ static const int RHY[6][MAXM][2] = {
     { { 2, 2 }, { 4, 4 }, { 8, 4 }, { 12, 2 }, { 14, 2 }, { 16, 8 }, { 26, 6 }, { -1 } } };
 static const float MIX_DEFAULT[NLANE] = { 0.8f, 0.75f, 0.5f, 0.35f, 0.55f, 0.7f, 0.7f, 0.7f };
 
-typedef struct { int s, len, anchor, move; } MNote;
+typedef struct { int s, len, anchor, move; float w; } MNote;   /* w: the note's weight in the phrase (an accent above 1, a lighter note below) */
 typedef struct { MNote n[MAXM]; int nn; } Motif;
 typedef struct {
     Motif motif, var_b, var_c; int has_b, has_c;
@@ -65,6 +65,7 @@ struct MdBand {
     int lead_last_abs, has_lead_last, lead_notes_bar, lead_breath;
     int inst_turn;
     int dm_on;                                     /* the drum machine is playing: it takes over the drums */
+    int orn_bar, orn_n, hat_trip;                  /* the lead's ornaments this bar; the hats' triplet (the bar it falls in, +1) */
     Voice lead, rise, out; int has_out;
     char chord_name[8];
     const char *msg; unsigned msgs;
@@ -182,18 +183,23 @@ static void fade_layer(MdBand *b, int k, double t, double dur)
 }
 
 /* ---------------------------------------------------------------- notes: rec and the sound */
-static void rec(MdBand *b, int lane, int kind, int m, float d, float v, int flags, float lvl, const int *ivs, int nivs, int inst)
+static void rec_at(MdBand *b, int off, int lane, int kind, int m, float d, float v, int flags, float lvl, const int *ivs, int nivs, int inst)
 {
     Cap *c = &b->cap[b->cap_head];
     int i;
     b->cap_head = (b->cap_head + 1) % CAP_N;
     if (b->ncap < CAP_N) b->ncap++;
     memset(c, 0, sizeof *c);
-    c->abs = abs_step(b); c->lane = (unsigned char)lane; c->kind = (unsigned char)kind; c->m = (short)m; c->d = d; c->v = v;
+    c->abs = abs_step(b) + off; c->lane = (unsigned char)lane; c->kind = (unsigned char)kind; c->m = (short)m; c->d = d; c->v = v;
     c->flags = (unsigned char)flags; c->lvl = lvl; c->inst = (unsigned char)(inst >= 0 ? inst : 0);
     if (inst >= 0) c->flags |= CF_INST;
     for (i = 0; i < nivs && i < 5; i++) c->ivs[i] = (signed char)ivs[i];
     c->nivs = (unsigned char)(nivs < 5 ? nivs : 5);
+}
+/* a note on this step; rec_at puts one off steps later (an ornament, kept on the nearest sixteenth) */
+static void rec(MdBand *b, int lane, int kind, int m, float d, float v, int flags, float lvl, const int *ivs, int nivs, int inst)
+{
+    rec_at(b, 0, lane, kind, m, d, v, flags, lvl, ivs, nivs, inst);
 }
 /* every note goes through its layer's send (28-sends.js) and the layer's fade-in */
 static void note_ctx(MdBand *b, int lane, double t, float dry, float lp)
@@ -225,6 +231,7 @@ static void new_motif(MdBand *b, int busy, Motif *out)
         MNote *n = &out->n[out->nn++];
         n->s = RHY[r][i][0]; n->len = RHY[r][i][1]; n->anchor = n->s % 4 == 0;
         n->move = i == 0 ? 0 : (int)floorf(rndr(b, -2, 2.4f) + 0.5f) * (i % 3 == 0 ? up : 1);
+        n->w = n->s % 8 == 0 ? rndr(b, 1.04f, 1.2f) : n->len <= 2 ? rndr(b, 0.66f, 0.88f) : rndr(b, 0.86f, 1.06f);
     }
 }
 static void mutate(MdBand *b, const Motif *m, float amount, Motif *out)
@@ -236,6 +243,7 @@ static void mutate(MdBand *b, const Motif *m, float amount, Motif *out)
         MNote *c = &out->n[i];
         if (rnd01(b) < amount) c->move = clampi(c->move + steps[pick_n(b, 4)], -4, 4);
         if (rnd01(b) < amount * 0.4f && c->len >= 4) c->len = c->len / 2;
+        if (rnd01(b) < amount) c->w = clampf(c->w + rndr(b, -0.12f, 0.12f), 0.6f, 1.22f);
     }
 }
 static int busyness(const Motif *m) { return m->nn > 7 ? 2 : 1; }
@@ -269,6 +277,19 @@ static void swap_voices(MdBand *b)
     b->rise.level = 0.1f; b->rise.age = 0; b->rise.deg = 7; b->rise.oct = -12;
     flash(b, "A new melody has risen to the top");
 }
+/* how much the players dress up their parts: none without the band brain, more with more Feel */
+static float flourish(const MdBand *b) { return b->set.brain ? clampf(b->set.human * 1.25f, 0, 1) : 0; }
+/* a melody degree as a note (playVoice's sc and octave) */
+static int deg_note(const MdBand *b, const Voice *vc, const Chord *c, int deg)
+{
+    return 48 + b->set.key + c->sc[fmod7(deg)] + 12 * fdiv(deg, 7) + vc->oct + key_down(b);
+}
+static void voice_note(MdBand *b, int lane, int inst, double t, int m, double d, float v, float lp)
+{
+    note_ctx(b, lane, t, v, lp);
+    md_inst(b->e, inst == -2 ? MD_INST_PLUCK : lead_sound(lead_name(b, inst)), (MdLayer)lane, t, m, d, 0.9f);
+    note_done(b);
+}
 /* playVoice. lane: MD_LAY_LEAD or MD_LAY_RISE */
 static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const Chord *chord, float gain_mul, int lane)
 {
@@ -276,6 +297,7 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
     static const int seqs[5] = { 0, 0, 2, -2, 1 };
     double sixteenth = 60.0 / b->set.bpm / 4;
     int s32 = step_in_phrase % 32, half = (step_in_phrase / 32) % 4, B = b->set.brain, phrase_no, i, is_out = vc == &b->out;
+    float fl = flourish(b);
     const Motif *motif;
     if (half == 2) { if (!vc->has_b) { mutate(b, &vc->motif, 0.5f, &vc->var_b); vc->has_b = 1; } motif = &vc->var_b; }
     else if (half == 3) { if (!vc->has_c) { mutate(b, &vc->motif, 0.3f, &vc->var_c); vc->has_c = 1; } motif = &vc->var_c; }
@@ -288,8 +310,8 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
     phrase_no = fdiv(abs_step(b), 128);
     for (i = 0; i < motif->nn; i++) {
         const MNote *n = &motif->n[i];
-        int len, cadence = 0, anchor, target, o, semi, m, inst;
-        float shape, v;
+        int len, cadence = 0, anchor, target, o, semi, m, inst, flags, ri, orn;
+        float shape, v, lp;
         double d;
         if (n->s != s32) continue;
         len = n->len; anchor = n->anchor;
@@ -310,17 +332,73 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
         o = fdiv(target, 7); semi = chord->sc[fmod7(target)] + 12 * o;
         m = 48 + b->set.key + semi + vc->oct + key_down(b);
         shape = B ? (0.86f + 0.22f * sinf(3.14159265f * s32 / 32)) * (anchor ? 1.06f : len <= 2 ? 0.86f : 0.95f) * half_shape[half]
-                    * (1 + (rnd01(b) * 2 - 1) * 0.08f * b->set.human) : 1;
+                    * (1 + (rnd01(b) * 2 - 1) * 0.08f * b->set.human) * (1 + (n->w - 1) * fl) : 1;
         d = len * sixteenth * (B ? (cadence ? 1 : len <= 2 ? 0.62 : anchor ? 1 : 0.88) : 0.95);
         v = clampf(gain_mul * shape, 0, 1.2f);
         if (v < 0.02f) return;
         if (lane == MD_LAY_LEAD && vc == &b->lead) { b->lead_last_abs = abs_step(b); b->has_lead_last = 1; b->lead_notes_bar++; b->lead_breath = cadence; }
         if (B) t = human_t(b, t, lane == MD_LAY_LEAD ? FL_LEAD : FL_RISE, step_in_phrase % 16);
         inst = b->acoustic > 0 && lane == MD_LAY_LEAD ? -2 : vc->inst;   /* -2: the pluck */
-        note_ctx(b, lane, t, v, vc->oct < 0 ? 900.0f + 3000.0f * vc->level : 0);
-        md_inst(b->e, inst == -2 ? MD_INST_PLUCK : lead_sound(lead_name(b, inst)), (MdLayer)lane, t, m, d, 0.9f);
-        note_done(b);
-        rec(b, lane, K_MEL, m, (float)(d / sixteenth), v, (vc->oct < 0 ? CF_UNDER : 0) | (inst == -2 ? CF_PLUCK : 0), vc->level, NULL, 0, inst < 0 ? 0 : inst);
+        lp = vc->oct < 0 ? 900.0f + 3000.0f * vc->level : 0;
+        flags = (vc->oct < 0 ? CF_UNDER : 0) | (inst == -2 ? CF_PLUCK : 0);
+        ri = inst < 0 ? 0 : inst;
+        /* the lead's ornaments: a grace note, a turn, a triplet, or a passing note into the next one.
+           A capture keeps them on the nearest sixteenth (a grace note is too quick to keep). */
+        orn = 0;
+        if (fl > 0 && lane == MD_LAY_LEAD && vc == &b->lead) {
+            float r = rnd01(b);
+            if (b->orn_bar != b->bar) { b->orn_bar = b->bar; b->orn_n = 0; }
+            if (b->orn_n < 1) {   /* now and then: at most one a bar, about one every two bars at full Feel */
+                if (anchor && len >= 2 && r < 0.05f * fl) orn = 1;
+                else if (len >= 4 && r < 0.09f * fl) orn = 2;
+                else if (len >= 4 && !cadence && r < 0.13f * fl) orn = 3;
+                else if (r < 0.19f * fl) orn = 4;
+            }
+        }
+        if (orn == 1) {   /* a grace note just before, from a step above (or below) */
+            double gd = sixteenth * 0.4 < 0.07 ? sixteenth * 0.4 : 0.07;
+            voice_note(b, lane, inst, t, deg_note(b, vc, chord, target + (rnd01(b) < 0.7f ? 1 : -1)), gd * 1.2, v * 0.7f, lp);
+            voice_note(b, lane, inst, t + gd, m, d - gd, v * 1.04f, lp);
+            rec(b, lane, K_MEL, m, (float)(d / sixteenth), v, flags, vc->level, NULL, 0, ri);
+            b->orn_n++;
+        } else if (orn == 2) {   /* a turn: the note above, the note, the note below as a quick triplet, then the note */
+            double tri = sixteenth * 2 / 3;
+            int up = deg_note(b, vc, chord, target + 1), dn = deg_note(b, vc, chord, target - 1);
+            voice_note(b, lane, inst, t, up, tri * 0.9, v * 0.88f, lp);
+            voice_note(b, lane, inst, t + tri, m, tri * 0.9, v * 0.74f, lp);
+            voice_note(b, lane, inst, t + 2 * tri, dn, tri * 0.9, v * 0.78f, lp);
+            voice_note(b, lane, inst, t + 2 * sixteenth, m, d - 2 * sixteenth, v, lp);
+            rec(b, lane, K_MEL, up, 1, v * 0.88f, flags, vc->level, NULL, 0, ri);
+            rec_at(b, 1, lane, K_MEL, m, 1, v * 0.74f, flags, vc->level, NULL, 0, ri);
+            rec_at(b, 2, lane, K_MEL, m, (float)(d / sixteenth) - 2, v, flags, vc->level, NULL, 0, ri);
+            b->orn_n++;
+        } else if (orn == 3) {   /* three notes in the time of two eighths */
+            double tri = sixteenth * 4 / 3;
+            int dir = n->move < 0 ? -1 : 1, mid = deg_note(b, vc, chord, target + dir);
+            voice_note(b, lane, inst, t, m, tri * 0.85, v * 1.06f, lp);
+            voice_note(b, lane, inst, t + tri, mid, tri * 0.85, v * 0.8f, lp);
+            voice_note(b, lane, inst, t + 2 * tri, m, d - 2 * tri, v * 0.92f, lp);
+            rec(b, lane, K_MEL, m, 1, v * 1.06f, flags, vc->level, NULL, 0, ri);
+            rec_at(b, 1, lane, K_MEL, mid, 1, v * 0.8f, flags, vc->level, NULL, 0, ri);
+            rec_at(b, 3, lane, K_MEL, m, (float)(d / sixteenth) - 3, v * 0.92f, flags, vc->level, NULL, 0, ri);
+            b->orn_n++;
+        } else if (orn == 4) {   /* a light passing note on the step before the next note, if there's room */
+            const MNote *nx = i + 1 < motif->nn ? &motif->n[i + 1] : NULL;
+            int gap = nx ? nx->s - n->s : 32 - n->s;
+            if (gap >= 4 && !cadence) {
+                int pm = deg_note(b, vc, chord, target + ((nx ? nx->move : -n->move) < 0 ? -1 : 1));
+                double pd = d < (gap - 1) * sixteenth ? d : (gap - 1) * sixteenth * 0.9;
+                voice_note(b, lane, inst, t, m, pd, v, lp);
+                voice_note(b, lane, inst, t + (gap - 1) * sixteenth, pm, sixteenth * 0.7, v * 0.68f, lp);
+                rec(b, lane, K_MEL, m, (float)(pd / sixteenth), v, flags, vc->level, NULL, 0, ri);
+                rec_at(b, gap - 1, lane, K_MEL, pm, 0.7f, v * 0.68f, flags, vc->level, NULL, 0, ri);
+                b->orn_n++;
+            } else orn = 0;
+        }
+        if (!orn) {
+            voice_note(b, lane, inst, t, m, d, v, lp);
+            rec(b, lane, K_MEL, m, (float)(d / sixteenth), v, flags, vc->level, NULL, 0, ri);
+        }
     }
 }
 
@@ -400,6 +478,7 @@ static void play_step(MdBand *b, double t)
     MdEngine *E = b->e;
     const MdBandSet *S = &b->set;
     int step = b->step % 16, bar = b->bar, B = S->brain, ac0 = b->acoustic > 0, ht = 0, phrase_step, stop_now, i;
+    float fl = flourish(b);
     Chord chord = chord_at(b, bar);
     double sx = 60.0 / S->bpm / 4;
     float I = B && b->has_arr ? b->arr_i : b->intensity;
@@ -435,11 +514,22 @@ static void play_step(MdBand *b, double t)
         if (kit == MD_KIT_INDUSTRIAL) { if (I < 0.35f) SETL(kicks, nk, 0, 8); else if (heavy) SETL(kicks, nk, 0, 2, 3, 6, 8, 10, 11, 14); else SETL(kicks, nk, 0, 3, 8, 11); }
         if (kit == MD_KIT_BRUSHES) { if (I < 0.35f) SETL(kicks, nk, 0); else SETL(kicks, nk, 0, 6, 8, 14); if (I < 0.35f) ns = 0; else SETL(snares, ns, 3, 6, 10, 13); }
         if (in_list(kicks, nk, step)) { float v = VV(FL_KICK, 0.9f); kick(b, TT(FL_KICK), v); rec_drum(b, K_KICK, 0, v, 0); b->kick_now = 1; }
-        if (in_list(snares, ns, step)) { float v = VV(FL_SNARE, 0.85f); snare(b, TT(FL_SNARE), v); rec_drum(b, K_SNARE, 0, v, 0); }
+        if (in_list(snares, ns, step)) {
+            float v = VV(FL_SNARE, 0.85f); double st = TT(FL_SNARE);
+            if (fl > 0 && step == 12 && kit != MD_KIT_BRUSHES && rnd01(b) < 0.12f * fl) { snare(b, st, v * 0.35f); st += 0.024; }   /* a flam */
+            snare(b, st, v); rec_drum(b, K_SNARE, 0, v, 0);
+        }
         if (B && ns && I > 0.45f && !ht && (step == 7 || step == 10 || step == 15) && !in_list(snares, ns, step) && rnd01(b) < S->human * 0.3f) {
             snare(b, TT(FL_SNARE), 0.16f + rnd01(b) * 0.08f); rec_drum(b, K_SNARE, 0, 0.2f, 0);
         }
-        if (I > 0.4f && !ht) {
+        if (fl > 0 && I > 0.4f && !ht && step == 14 && bar % 4 == 3 && rnd01(b) < 0.4f * fl) b->hat_trip = bar + 1;
+        if (b->hat_trip == bar + 1 && step >= 14) {   /* three hats in the time of two, into the next bar */
+            if (step == 14) {
+                double tri = sx * 2 / 3, h0 = TT(FL_HAT);
+                hat(b, h0, 0.72f * b->dyn, 0); hat(b, h0 + tri, 0.5f * b->dyn, 0); hat(b, h0 + 2 * tri, 0.62f * b->dyn, 0);
+                rec_drum(b, K_HAT, 0, 0.72f, CF_HASOPEN); rec_at(b, 1, MD_LAY_DRUMS, K_HAT, 0, 1, 0.6f, CF_HASOPEN, 0, NULL, 0, -1);
+            }
+        } else if (I > 0.4f && !ht) {
             if (I > 0.85f) { float v = VV(FL_HAT, step % 2 ? 0.6f : 1); hat(b, TT(FL_HAT), v, 0); rec_drum(b, K_HAT, 0, v, 0); }
             else if (step % 2 == 0) { int op = step == 14 && bar % 2; float v = VV(FL_HAT, step % 4 == 2 ? 1 : 0.6f); hat(b, TT(FL_HAT), v, op); rec_drum(b, K_HAT, 0, v, CF_HASOPEN | (op ? CF_OPEN : 0)); }
         }
@@ -468,6 +558,20 @@ static void play_step(MdBand *b, double t)
             note_done(b);
             E->st.bass_inst = keep;
             rec(b, MD_LAY_BASS, K_BASS, m, k == MD_BSTY_SUB ? 7.5f : 1.8f, 1, 0, 0, NULL, 0, -1);
+        }
+    }
+    /* a step into the next chord, when it changes */
+    if (fl > 0 && step == 15 && I > 0.3f && !ac0 && !ht && S->mix[MD_LAY_BASS] > 0 && S->bass != MD_BSTY_SUB && !held(b, P_BASS) && !stop_now) {
+        Chord nc = chord_at(b, bar + 1);
+        if (nc.tones[0] != chord.tones[0] && rnd01(b) < 0.45f * fl) {
+            int nr = 36 + S->key + nc.tones[0] + key_down(b), am = nr + (nr > root ? -1 : 2);
+            static const MdBassInst snd[MD_BSTY_COUNT] = { MD_BASS_PULSE, MD_BASS_PULSE, MD_BASS_SUB, MD_BASS_PICK, MD_BASS_UPRIGHT, MD_BASS_GRIT };
+            MdBassInst keep = E->st.bass_inst;
+            double bt = TT(FL_BASS); float bv = 0.72f * b->dyn;
+            if ((int)keep < MD_GM) E->st.bass_inst = snd[S->bass];
+            note_ctx(b, MD_LAY_BASS, bt, 1, 0); md_bass_note(E, bt, am, sx * 0.9, bv); note_done(b);
+            E->st.bass_inst = keep;
+            rec(b, MD_LAY_BASS, K_BASS, am, 0.9f, bv, 0, 0, NULL, 0, -1);
         }
     }
     /* arp */
@@ -580,6 +684,7 @@ void md_band_reset(MdBand *b)
     b->fill = FILL_NONE; memset(b->hold, 0, sizeof b->hold); b->nfades = 0; b->acoustic_next = 0;
     memset(b->lay_fade_d, 0, sizeof b->lay_fade_d);
     b->ncap = 0; b->cap_head = 0;
+    b->orn_bar = -1; b->orn_n = 0; b->hat_trip = 0;
     start_voices(b);
 }
 

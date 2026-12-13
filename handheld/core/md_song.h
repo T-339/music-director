@@ -305,6 +305,9 @@ int md_song_cells_turn(MdSong *s, char name, const MdCell *cells, int n);
  * a take played live on Chords while the section was recorded. Hold the lock; not while recording into it. Returns
  * the bars it went into, or -1 (no such section or pad, or out of memory). */
 int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad);
+/* The same for catch ci (an md_song_catch number; its kept layers) with no pad, for when every pad is full. The
+ * entries have no pad, so the section's copy plays with a pad's plain sound. */
+int md_song_section_put_catch(MdSong *s, char name, int bar0, int nbars, int ci);
 int md_song_cells_can_undo(const MdSong *s, char name);
 int md_song_cells_undo(MdSong *s, char name);
 
