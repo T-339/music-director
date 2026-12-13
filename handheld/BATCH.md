@@ -6,7 +6,16 @@ straight away instead.
 
 ## Waiting
 
-(none)
+1. **Band catches shouldn't go on a pad** (Terry, 13 December, on Build 6.3). A catch from the Band screen should go
+   to Catches only, to be worked on there first (picking out a part, keeping or leaving out layers, Edit notes), not
+   straight onto a pad. Known: R2 on Band calls `md_player_band_catch`, which passes `pad` to `md_song_add_catch`.
+   That puts the catch on the first empty pad, as the phone's Catch button does, and the toast says "Caught the last
+   N bars, on pad N" (or "in Catches (no free pad)"). Catches already has Add to pads, and R2 on a layer puts one part
+   on a pad. Needs: a band catch goes to Catches only (the toast says so), with no pad filled. Think about: whether
+   the Chords take's "Keep it" and Compose's "Save to a free pad" should stay as they are (both are chosen on purpose,
+   and Compose's says pad in its name); the Chords take kept while a section records (it goes into the section from a
+   pad, or from its catch when every pad is full, so it can go from the catch); opening Catches on the new catch, or
+   a quick way there; the README, BRIEFING and the test that checks a band catch lands on a pad.
 
 ## Done
 
