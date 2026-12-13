@@ -1,4 +1,4 @@
-# MD Build 6.1: Music Director on the RG280V
+# MD Build 6.2: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -14,7 +14,7 @@ backup file (`.json`); that's the only link it needs.
 - **Catches** shows your catches, starred first. Play one alone, keep or leave out its layers, put it on a pad.
 - **Song** plays the song from the top or from any block, or loops a section; edit the song line and a section's bars
   (play from a bar, repeat, delete, swap single pads, turnarounds), with undo. **Master** (L2, new in Build 6.0) shapes
-  the whole song's sound and records it to a WAV file; **Songs** (R2) opens another song or starts a new one.
+  the whole song's sound and saves a mastered copy as a WAV file; **Songs** (R2) opens another song or starts a new one.
 - **Compose** writes bass, lead, drums, pad, arp and guitar a step at a time on the face buttons, up to 16 bars, and
   saves the result as a new catch. Copy and paste bars, pick each bar's chord, or start from a catch (Build 5.7).
   **Edit notes** (new in Build 5.6, on a pad's sound screen) opens a pad's catch in Compose: set its loop, change
@@ -33,7 +33,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 6.1** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.2** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -53,7 +53,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | Start | stop all pads at the next bar (or stop the song if it's playing) |
 | | L2 | record into a section (below); while recording, L2 stops |
 | Edit pad | D-pad | pick a knob, the turnaround, the volume fader or a button, in the direction pressed |
-| | L2 / R2 | turn the picked knob or the volume down or up, in the phone's steps (bass, middle, treble, tone, reverb, echo, pan; volume up to 150%). The knob's name shows its value. Changes are heard from the pad's next notes |
+| | L2 / R2 | turn the picked knob or the volume down or up, in the phone's steps (bass, middle, treble, tone, reverb, echo, pan; volume up to 150%). **Hold it to keep turning** (new in Build 6.2): a short wait, then about 11 steps a second, faster after a second, so no reverb to full takes under 2 seconds. The knob's name shows its value. Changes are heard from the pad's next notes |
 | | L2 / R2 or A on "Turnaround" | off, at the end, or every loop (only for pads 32 steps long or more), as the phone's turnaround button |
 | | A on "Move pad" | move it, as with R2 on Pads |
 | | A on "Fit to a pad" | the Fit sheet (below). Not while recording |
@@ -82,18 +82,18 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | Song | Left/Right | pick a block of the song line |
 | | A | play the song from that block |
 | | Start | play the song from the top, or stop |
-| | L2 | the Master (below): the whole song's sound, and recording it to a file |
+| | L2 | the Master (below): the whole song's sound, and saving a mastered copy |
 | | R2 | Songs (below): open another song, or start a new one |
 | | X | add a block after the picked one: pick the section and press A (the phone's "+ A"). Below the sections are the phone's ready-made lines ("Make it A B A B C B", "A A B A", "A B A B") and "Clear the line": A twice. A ready-made line makes any section it needs that isn't there yet, empty; empty sections are skipped when the song plays |
 | | Y | take the picked block out of the song line (the phone's "Remove the picked block") |
 | | Down, then A | loop a section |
 | | Down, then Y twice | undo that section's last take: its bars go back to before the take (the phone's "Undo last take"). Not while recording into it |
 | | Down, then X | the section's bars (below) |
-| Master | Up/Down | pick a row |
+| Master | Up/Down | pick a row. The two things to do come first, then the settings |
+| | A on "Play the song" | play the song from the top (or stop it), to hear the master |
+| | A on "Save a mastered copy" | the song with the master baked in, as a WAV in **Music** on the card ("Song 1 mastered Loud 2026-12-13 17.04.46.wav": the song, the style, the date and time, so no copy is written over). The song plays through once from the top while it saves (it can't go faster than playing yet); the row counts the time ("0:05 of 0:13") and it stops by itself at the end, reverb tail included. A again stops it sooner. The row then says when the last copy was saved. Media plays it back |
 | | Left/Right on "Style" | ready-made settings: Flat (none), Gentle, Punchy, Loud, Warm, Bright, Wide |
 | | Left/Right on the rest | **Low**, **Middle**, **High** (±12 dB at 120 Hz, 1 kHz and 6 kHz), **Glue** (a gentle compressor that holds the mix together), **Loudness** (louder into the limiter), **Width** (0% mono to 200%). Heard at once, saved with the song |
-| | A on "Play the song" | play the song from the top (or stop it), to hear the master |
-| | A on "Record to a file" | play the song from the top and record exactly what you hear to a WAV in **Music** on the card, named after the song and the time. It stops by itself after the song ends; A again stops it sooner |
 | | B | close |
 | Songs | Up/Down, A | open a song: the one open is saved first. Each song is a backup file in Home; a file not made on the handheld is never written over (its changes save as a copy, Song 1) |
 | | A on "New song" | a new, empty song line with the same pads and catches, saved as the next "Song N" |
@@ -116,7 +116,8 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | Hold B, Y, X or A | a longer note: it grows while you hold it, at the song's tempo, and the line moves on when you let go. A quick tap gives the length set with R2. A drum held repeats at that length |
 | | Left/Right | move the line a step |
 | | Up/Down | an octave up or down (with scale notes: along the scale); for drums, the toms and crash or the kit |
-| | R2 | the note's length (1/16 to a bar); for drums, how far the line moves |
+| | R2 (tap) | the note's length (1/16 to a bar); for drums, how far the line moves. It changes when you let go |
+| | Hold R2, then B, Y, X or A | **delete a note** (new in Build 6.2): the note of that button that starts at the line or sounds over it, anywhere in the piece, not just the last one. If only one note is there, any button deletes it. For drums, that drum on this step. L2 brings it back. While R2 is held the bottom bar says so. Edit notes works the same way |
 | | L2 | undo |
 | | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
 | | R1 | the options (below) |
@@ -125,7 +126,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | A | play it; on the one playing, pause or carry on. A track that ends goes on to the next music file |
 | | Y | stop |
 | | Left/Right | back or forward 10 seconds |
-| | L2/R2 | quieter or louder (0 to 150%) |
+| | L2/R2 | quieter or louder (0 to 150%; hold to keep going) |
 | | X | **under the band** on (it plays on under the pads and the song wherever you go) or off (it waits when you leave this screen) |
 | | R1 | look on the card again (after copying files over USB) |
 | Video (full screen) | A or Start | pause or carry on |
@@ -146,19 +147,19 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | L2 / R2 on the instrument | the next or last sound: the part's synth sounds, then the phone's sampled ones for it ("Real instruments", or "Real drum kits" for the drums) |
 | | A on the instrument | the whole list, with all 128 sampled instruments after those (not for drums). A chooses one, B goes back. For Lead and Rising it's the voices that take turns (shared by both, as on the phone): A turns each on or off, and one has to stay on |
 | | (Guitar) | two tiles: how it plays (chugs, gallop, power chords, bossa, boom-chick, off) and what it's played on (the synth guitar or a sampled guitar) |
-| | L2 / R2 on a knob | Bass, Middle, Treble (±12 dB in half steps), Tone, Res (filter resonance), Drive (distortion), Reverb and Echo (extra, for this part), Pan. The knob's name shows its value |
-| | L2 / R2 on the level | the part's level, as Up/Down on Band |
+| | L2 / R2 on a knob | Bass, Middle, Treble (±12 dB in half steps), Tone, Res (filter resonance), Drive (distortion), Reverb and Echo (extra, for this part), Pan. Hold to keep turning. The knob's name shows its value |
+| | L2 / R2 on the level | the part's level, as Up/Down on Band (hold to keep turning) |
 | | A on Part | turn it off or on |
 | | Y, or A on "Alone" | hear it alone; again for everything |
 | | A on "Reset shaping" | the nine knobs back to the start (the instrument and level stay) |
 | | A on "Band effects" | the Band effects screen; B comes back here |
 | | Start | start or stop the band, to hear what you change |
-| Band effects | D-pad, L2 / R2 | pick and turn Reverb, Echo, Repeats (echo repeats), Drive (the rhythm guitar's), Pumping (the bass and pad ducking under the kick), Width and Warmth (darker tops), in 5% steps; the top says what each does |
+| Band effects | D-pad, L2 / R2 | pick and turn Reverb, Echo, Repeats (echo repeats), Drive (the rhythm guitar's), Pumping (the bass and pad ducking under the kick), Width and Warmth (darker tops), in 5% steps (hold L2 or R2 to keep turning); the top says what each does |
 | | A on "Gated reverb" | the 80s gated reverb on the snare, on or off |
 | | A on "Defaults" | the starting effects (reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on) |
 | | A on "Put back" | the effects as they were when the song loaded |
 | | A or R2 on "Auto mix" (L2 goes back) | its style: Balanced, Lead (out front), Heavy, Club, Wide, Warm, Game (under the game), Faders (just my faders), then Off. It's saved with the song |
-| Settings | Up/Down, Left/Right, A | **Tempo** (Left/Right by 1, L2/R2 by 5; also on Drums), Pads volume, text, slides, save changes, button test, quit |
+| Settings | Up/Down, Left/Right, A | **Tempo** (Left/Right by 1, L2/R2 by 5, held to keep going; also on Drums), Pads volume, text, slides, save changes, button test, quit |
 | Chords | Up, Right, Down, Left | chords I, ii, iii, IV of the key and scale (the tiles show which, in this key). A press plays it at once; holding keeps it sounding, letting go lets it fade (or as the play mode says) |
 | | Y, X, A, B | chords V, vi, vii° and I an octave up |
 | | R1 held | the ring of changes, drawn as the screen picker: Up swap major/minor, Up-right dominant 7th, Right 7th (maj7 on a major chord, m7 on a minor one), Down-right 9th, Down sus4, Down-left 6th (sus2 on a minor chord), Left diminished, Up-left augmented. Only presses choose, so letting go of half a diagonal first doesn't change it |
@@ -231,6 +232,21 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 6.2: delete any note, hold to turn, a mastered copy
+
+Terry's three batch items:
+
+- **Delete a note that isn't the last one** (Compose and Edit notes). L2 only took back the last note put in. Now
+  hold R2 and press B, Y, X or A: the note of that button at the amber line goes (it can start there or be sounding
+  over it). With one note at the line any button deletes it; with several and none of them that button's, it says
+  so. Drums delete that drum on this step. L2 brings a deleted note back. R2's tap for the note length now acts when
+  R2 is let go, so holding it doesn't change the length.
+- **Hold L2 or R2 to turn a knob** on Edit pad, Part sound and Band effects, and the tempo on Settings and Drums.
+  It waits 0.35 s (a tap is still one step), then steps about 11 times a second, then 25 a second after 1.2 s.
+- **Save a mastered copy** on Master (it was "Record to a file", lower down). It's now the second row, after "Play
+  the song", and names the file after the song, the style and the time. The song still plays through once in real
+  time while it saves: writing it faster than it plays is for later.
 
 ## Build 6.1: deleting a catch leaves its pads alone
 

@@ -104,6 +104,8 @@ const char *scr_part_name(int p);
    left out (each press plays a chord); R1's radial is open */
 void scr_chords_settings(void);
 int scr_no_repeat(int s);
+/* L2/R2 held go on turning the picked knob, fader, tempo or volume (Build 6.2) */
+int scr_repeat_ok(int s, int b);
 int scr_chords_radial(void);
 
 #endif

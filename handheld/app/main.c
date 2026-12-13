@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "6.1"
+#define BUILD "6.2"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -578,7 +578,7 @@ int app_bounce_start(const char *name, char *msg, size_t n)
     if (!g_dev || !g_live.e) { snprintf(msg, n, "No sound"); return 1; }
     snprintf(dir, sizeof dir, "%s/Music", g_home);
     mkdir(dir, 0755);
-    if (tm) strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M", tm); else snprintf(stamp, sizeof stamp, "now");
+    if (tm) strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M.%S", tm);   /* (seconds too: no copy written over) */ else snprintf(stamp, sizeof stamp, "now");
     snprintf(BO.path, sizeof BO.path, "%s/%s %s.wav", dir, name, stamp);
     if (!(BO.f = fopen(BO.path, "wb"))) { snprintf(msg, n, "Couldn't make the file (card full?)"); app_log("bounce: couldn't open %s: %s", BO.path, strerror(errno)); return 1; }
     wav_header(BO.f, 0, g_live.freq);
@@ -1203,8 +1203,22 @@ static void pick_dir(void)
     if (s >= 0) A.pick_sel = s;
 }
 
+/* L2/R2 held on a knob turn it on and on (the app's own repeat: the system only repeats the D-pad here) */
+static struct { int down; double t0, next; } RP[2];
+static void repeat_tick(double t)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        int b = k ? B_R2 : B_L2;
+        if (!RP[k].down || t < RP[k].next) continue;
+        if (A.menu || A.pick || scr_video_on() || scr_buttons_test() || !scr_repeat_ok(A.cur, b)) { RP[k].down = 0; continue; }
+        scr_press(A.cur, b, t);
+        RP[k].next = t + (t - RP[k].t0 < 1.2 ? 0.09 : 0.04);   /* quicker the longer it's held */
+    }
+}
 static void press(int b, double t)
 {
+    if (b == B_L2 || b == B_R2) { int k = b == B_R2; RP[k].down = 1; RP[k].t0 = t; RP[k].next = t + 0.35; }
     if (scr_buttons_test()) { scr_press(A.cur, b, t); return; }   /* the button test gets every button */
     if (A.pick) {
         if (b <= B_RIGHT) pick_dir();
@@ -1223,9 +1237,10 @@ static void press(int b, double t)
 
 static void release(int b, double t)
 {
+    if (b == B_L2 || b == B_R2) RP[b == B_R2].down = 0;
     if (scr_buttons_test()) { scr_release(A.cur, b, t); return; }
     if (A.cur == S_CHORDS && b != B_L1 && !scr_video_on()) scr_release(S_CHORDS, b, t);   /* a chord held stops when let go */
-    if (A.cur == S_COMPOSE && b != B_L1 && !A.menu && !A.pick) scr_release(S_COMPOSE, b, t);   /* a note held: its length */
+    if (A.cur == S_COMPOSE && b != B_L1 && (b == B_R2 || (!A.menu && !A.pick))) scr_release(S_COMPOSE, b, t);   /* a note held: its length; R2 always (delete) */
     if (b != B_L1 || !A.pick) return;
     A.pick = 0;
     if (A.pick_sel >= 0) go(A.pick_sel, t);
@@ -1654,6 +1669,7 @@ int main(int argc, char **argv)
         power_watch(t);
         app_bounce_poll();
         auto_press(t);
+        repeat_tick(t);
         if (test_secs && t > atof(test_secs)) A.quit = 1;
         if (t - A.load_t > 0.25) { A.load_shown = (int)(100 * g_live.load_avg + 0.5); A.load_t = t; }
         if (t - last_log >= 30) {

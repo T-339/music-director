@@ -83,14 +83,14 @@ static struct {
     MdCell pick[512]; int npick; /* the picked cells, in the order picked (CELLSEL) */
     struct { int pad, ref, len_i; } fit;   /* the fitting sheet (popup 10): the pad, the pad it fits to (-1: not picked) */
     int move, move_from;         /* moving a pad (Terry, 10 December): picked up from move_from, now over sel */
-    char toast[160]; double toast_t;
+    char toast[160]; double toast_t, toast_len;   /* toast_len: how long it shows (1.6 s, longer for a mastered copy saved) */
     struct { int inited, row, catch_len, off[8], solo, focus, cell; float mix[8]; unsigned msgs; } band;
     struct { int part, which, lsel, from, have0; MdSound was; } snd;   /* Part sound (pop 12) and its list (14), Band effects (13):
                                     the part (MdLayer), which list (1: the guitar's "played on"), where effects was opened from,
                                     the sound as it was loaded (Put back) */   /* Band: mix, off and solo by MdLayer; row: the column picked, focus 1: the energy and strip (cell) */
     struct { int sel; } cat;
     struct { int area, sel, ssel; char loop; } song;   /* loop: the section looping, 0 for the song */
-    struct { int part, cur, oct, len, flash; double ft; } comp;   /* Compose: the part, the cursor (a step), octave, note length */
+    struct { int part, cur, oct, len, flash, r2, r2_used; double ft; } comp;   /* Compose: the part, the cursor (a step), octave, note length; R2 held (delete) */
     struct { int row; MdDrumState st; } dm;   /* Drums: the row picked, and the drum machine as it is (scr_poll) */
     struct { int sel, under, scanned, video_was; double osd_t, ended_t; } media;   /* Media: the picked file, under the band */
     int setup_row;
@@ -170,7 +170,8 @@ static void ch_tick(void);
 static void ch_context(char *o, size_t n);
 static void ch_stop(float tc);
 
-void scr_toast(const char *msg, double t) { snprintf(S.toast, sizeof S.toast, "%s", msg); S.toast_t = t; scr_ver++; }
+void scr_toast(const char *msg, double t) { snprintf(S.toast, sizeof S.toast, "%s", msg); S.toast_t = t; S.toast_len = 1.6; scr_ver++; }
+static void scr_toast_long(const char *msg, double t) { scr_toast(msg, t); S.toast_len = 6; }
 /* things that throw work away need a second press within 2.5 s (the phone's "Sure? Tap again") */
 static int confirmed(int code, double t)
 {
@@ -178,7 +179,7 @@ static int confirmed(int code, double t)
     S.sure = code; S.sure_t = t;
     return 0;
 }
-int scr_toast_on(double t) { return S.toast[0] && t - S.toast_t < 1.6; }
+int scr_toast_on(double t) { return S.toast[0] && t - S.toast_t < (S.toast_len > 0 ? S.toast_len : 1.6); }
 int scr_popup_open(void) { return S.pop != 0 || CH.r1; }
 int scr_buttons_test(void) { return S.pop == 3; }
 void scr_fit_cancel(void)   /* a fitting being listened to ends without keeping it (the pad gets its own back) */
@@ -2588,6 +2589,7 @@ void scr_arrived(int from, int to)
 {
     if (from == S_CHORDS && to != S_CHORDS) ch_leave();
     if (from == S_COMPOSE) hold_end(g_tnow);
+    if (from == S_COMPOSE || to == S_COMPOSE) S.comp.r2 = 0;   /* (R2 let go of elsewhere: no delete left waiting) */
     if (to == S_CHORDS) { int code; ch_init(); code = md_gm_code(CH.inst[CH.part]); if (code >= MD_GM) app_gm_want(code); }
     {
     int pad = g_ps_back >= 0 ? g_ps_back : ED.on ? ED.pad : -1;
@@ -2911,8 +2913,11 @@ static void draw_edit(UiCanvas *c, double t)
              drums ? (ED.dset ? "Toms and crash (" UI_UP UI_DOWN " for the kit)." : "The kit (" UI_UP UI_DOWN " for toms and crash).")
                    : cnt ? "" : "Nothing in this layer yet.", drums || !cnt ? " " : "", drums ? "drum" : "note",
              comp_listening() ? "Start stops." : "Start hears the loop as the pad plays it.");
+    strncat(tx, " Hold R2 and press a button to delete one.", sizeof tx - strlen(tx) - 1);
     ui_wrap(c, 4 + dw + 10, Y0 + H + 8, 320 - (4 + dw + 10) - 4, dh / ui_lh(F_B10S), F_B10S, C_DIM, tx);
-    hints(c, bh, drums ? UI_EM "ABXY" UI_EN " drum|" UI_EM UI_TRU UI_TRD UI_EN " toms|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo|" UI_EM "L1" UI_EN " back"
+    if (S.comp.r2) hints(c, bh, drums ? UI_EM "R2" UI_EN " held:|" UI_EM "ABXY" UI_EN " delete that drum here|" UI_EM "L2" UI_EN " undo"
+                                      : UI_EM "R2" UI_EN " held:|" UI_EM "ABXY" UI_EN " delete that note at the line|" UI_EM "L2" UI_EN " undo");
+    else hints(c, bh, drums ? UI_EM "ABXY" UI_EN " drum|" UI_EM UI_TRU UI_TRD UI_EN " toms|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo|" UI_EM "L1" UI_EN " back"
                        : UI_EM "ABXY" UI_EN " note|" UI_EM UI_TRU UI_TRD UI_EN " octave|" UI_EM "R2" UI_EN " length|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo|" UI_EM "L1" UI_EN " back");
 }
 
@@ -3093,12 +3098,81 @@ static void hold_end(double t)
     if (HOLD.ed) ed_update(); else comp_update();
     scr_ver++;
 }
+/* deleting a note at the line (Build 6.2): R2 held and a note's button. A drum: that button's drum on this step. A
+   note: that button's note starting here or still sounding here; failing that, the only note there (one a step on
+   Bass, Lead, Arp and Guitar). Undo (L2) brings it back */
+static const char *const DEL_DRUM[2][4] = { { "the kick", "the snare", "the hat", "the open hat" }, { "the low tom", "the mid tom", "the high tom", "the crash" } };
+static void del_name(int m, char *out, size_t n) { snprintf(out, n, "%s%d", SHARPS[((m % 12) + 12) % 12], m / 12 - 1); }
+static int over(int s0, int len, int cur, int total) { return ((cur - s0) % total + total) % total < (len < 1 ? 1 : len); }   /* sounding at cur (round the loop too) */
+static void comp_delete(int i, double t)
+{
+    int part = S.comp.part % NPART, cur = S.comp.cur, total = CP.bars * 16, k, hit = -1, n = 0, any = -1, tones[4];
+    char m[96], nm[16];
+    if (part == 2) {
+        int dm = EDRUM[CP.dset][i], dx = dm == MD_DRUM_TOM ? ETOM[i] : 0;
+        for (k = 0; k < CP.n; k++) if (CP.ev[k].part == 2 && CP.ev[k].s == cur && CP.ev[k].m == dm && (dm != MD_DRUM_TOM || CP.ev[k].x == dx)) hit = k;
+        if (hit < 0) { snprintf(m, sizeof m, "No %s on this step", DEL_DRUM[CP.dset][i] + 4); scr_toast(m, t); return; }
+        snprintf(m, sizeof m, "Deleted %s (L2 brings it back)", DEL_DRUM[CP.dset][i]);
+    } else {
+        comp_tones(tones);
+        for (k = 0; k < CP.n; k++) {
+            const CNote *x = &CP.ev[k];
+            if (x->part != part || !over(x->s, x->len, cur, total)) continue;
+            if (x->m == tones[i] && (hit < 0 || x->s == cur)) hit = k;
+            if (any < 0 || x->s == cur) any = k;
+            n++;
+        }
+        if (hit < 0 && n == 1) hit = any;
+        if (hit < 0) { scr_toast(n ? "Several notes here: hold R2 and press the one to delete" : "No note at the line", t); return; }
+        del_name(CP.ev[hit].m, nm, sizeof nm);
+        snprintf(m, sizeof m, "Deleted %s (L2 brings it back)", nm);
+    }
+    app_log("compose: %s", m);
+    comp_keep();
+    CP.ev[hit] = CP.ev[--CP.n];
+    comp_update();
+    S.comp.flash = i; S.comp.ft = t;
+    scr_toast(m, t);
+    scr_ver++;
+}
+static void ed_delete(int i, double t)
+{
+    int cur = S.comp.cur, total = ED.sh.bars * 16, k, hit = -1, n = 0, any = -1, tn[4];
+    char m[96], nm[16];
+    if (ED.lane == MD_LAY_DRUMS) {
+        int dr = EDRUM[ED.dset][i], dm = dr == MD_DRUM_TOM ? ETOM[i] : 0;
+        for (k = 0; k < ED.n; k++) if (ED.ev[k].lane == ED.lane && ED.ev[k].rel == cur && ED.ev[k].drum == dr && (dr != MD_DRUM_TOM || ED.ev[k].m == dm)) hit = k;
+        if (hit < 0) { snprintf(m, sizeof m, "No %s on this step", DEL_DRUM[ED.dset][i] + 4); scr_toast(m, t); return; }
+        snprintf(m, sizeof m, "Deleted %s (L2 brings it back)", DEL_DRUM[ED.dset][i]);
+    } else {
+        ed_tones(tn);
+        for (k = 0; k < ED.n; k++) {
+            const MdNote *x = &ED.ev[k];
+            if (x->lane != ED.lane || !over(x->rel, (int)(x->d + 0.5f), cur, total)) continue;
+            if (x->m == tn[i] - ED.shift && (hit < 0 || x->rel == cur)) hit = k;
+            if (any < 0 || x->rel == cur) any = k;
+            n++;
+        }
+        if (hit < 0 && n == 1) hit = any;
+        if (hit < 0) { scr_toast(n ? "Several notes here: hold R2 and press the one to delete" : "No note at the line", t); return; }
+        del_name(ED.ev[hit].m + ED.shift, nm, sizeof nm);
+        snprintf(m, sizeof m, "Deleted %s (L2 brings it back)", nm);
+    }
+    app_log("edit notes: %s", m);
+    ed_keep();
+    ED.ev[hit] = ED.ev[--ED.n];
+    ed_update();
+    S.comp.flash = i; S.comp.ft = t;
+    scr_toast(m, t);
+    scr_ver++;
+}
 static void press_edit(int b, double t)
 {
     int i = b == B_B ? 0 : b == B_Y ? 1 : b == B_X ? 2 : b == B_A ? 3 : -1, k, total = ED.sh.bars * 16;
     if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (!ed_valid(t)) return;
     if (S.pop == 15) { press_ed_pop(b, t); return; }
+    if (i >= 0 && S.comp.r2) { S.comp.r2_used = 1; ed_delete(i, t); return; }
     if (i >= 0) {
         MdNote e;
         int had = -1;
@@ -3133,7 +3207,7 @@ static void press_edit(int b, double t)
         else if (CP.mode) { int *w = &CP.win[ED.lane == MD_LAY_BASS ? 0 : 1]; *w = clamp(*w + 2 * d, -7, 10); }
         else S.comp.oct = clamp(S.comp.oct + d, -2, 2);
     }
-    else if (b == B_R2) S.comp.len = S.comp.len >= 16 ? 1 : S.comp.len * 2;
+    else if (b == B_R2) { S.comp.r2 = 1; S.comp.r2_used = 0; }   /* the length changes when it's let go of, unless a note was deleted */
     else if (b == B_L2) {
         if (!ED.nu) { scr_toast("Nothing to undo", t); return; }
         ED.nu--;
@@ -3229,8 +3303,11 @@ static void draw_compose(UiCanvas *c, double t)
     else if (CP.mode) snprintf(tx, sizeof tx, "The buttons play notes of the scale (" UI_UP UI_DOWN " move along it). %s", go);
     else { char ch[16]; int r, m; if (!comp_chord(S.comp.cur / 16, &r, &m, ch, sizeof ch)) snprintf(ch, sizeof ch, "?");
            snprintf(tx, sizeof tx, "The buttons play the notes of %s, this bar's chord. %s", ch, go); }
+    strncat(tx, " Hold R2 and press a button to delete one.", sizeof tx - strlen(tx) - 1);
     ui_wrap(c, 4 + dw + 10, Y0 + H + 8, 320 - (4 + dw + 10) - 4, dh / ui_lh(F_B10S), F_B10S, C_DIM, tx);
-    hints(c, bh, drums ? UI_EM "ABXY" UI_EN " drum|" UI_EM UI_TRU UI_TRD UI_EN " toms|" UI_EM "R2" UI_EN " step|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo"
+    if (S.comp.r2) hints(c, bh, drums ? UI_EM "R2" UI_EN " held:|" UI_EM "ABXY" UI_EN " delete that drum here|" UI_EM "L2" UI_EN " undo"
+                                      : UI_EM "R2" UI_EN " held:|" UI_EM "ABXY" UI_EN " delete that note at the line|" UI_EM "L2" UI_EN " undo");
+    else hints(c, bh, drums ? UI_EM "ABXY" UI_EN " drum|" UI_EM UI_TRU UI_TRD UI_EN " toms|" UI_EM "R2" UI_EN " step|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo"
                        : CP.mode ? UI_EM "ABXY" UI_EN " note|" UI_EM UI_TRU UI_TRD UI_EN " scale|" UI_EM "R2" UI_EN " length|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo"
                                  : UI_EM "ABXY" UI_EN " note|" UI_EM UI_TRU UI_TRD UI_EN " octave|" UI_EM "R2" UI_EN " length|" UI_EM "R1" UI_EN " options|" UI_EM "L2" UI_EN " undo");
 }
@@ -3389,6 +3466,7 @@ static void press_compose(int b, double t)
     if (ED.on) { press_edit(b, t); return; }
     if (S.pop == 11) { press_comp_pop(b, t); return; }
     if (S.comp.cur >= total) S.comp.cur = 0;
+    if (i >= 0 && S.comp.r2) { S.comp.r2_used = 1; comp_delete(i, t); return; }
     if (i >= 0) {
         CNote e;
         int part = S.comp.part % NPART, had = -1, each = part == 2 || part == 3;   /* drums and the pad: each note on its own */
@@ -3423,7 +3501,7 @@ static void press_compose(int b, double t)
         else if (CP.mode) CP.win[p] = clamp(CP.win[p] + 2 * d, -7, 10);
         else S.comp.oct = clamp(S.comp.oct + d, -2, 2);
     }
-    else if (b == B_R2) S.comp.len = S.comp.len >= 16 ? 1 : S.comp.len * 2;
+    else if (b == B_R2) { S.comp.r2 = 1; S.comp.r2_used = 0; }   /* the length changes when it's let go of, unless a note was deleted */
     else if (b == B_L2) comp_undo(t);
     else if (b == B_R1) { S.pop = 11; S.popsel = 0; S.sure = 0; }
     else if (b == B_START) comp_play(t);
@@ -3562,7 +3640,8 @@ static void draw_song(UiCanvas *c)
 }
 
 /* Master (L2 on Song, pop 3): the whole song's sound, as a BR-80's mastering, and the song recorded to a file */
-enum { MS_STYLE, MS_LOW, MS_MID, MS_HIGH, MS_GLUE, MS_LOUD, MS_WIDTH, MS_PLAY, MS_FILE, MS_COUNT };
+enum { MS_PLAY, MS_FILE, MS_STYLE, MS_LOW, MS_MID, MS_HIGH, MS_GLUE, MS_LOUD, MS_WIDTH, MS_COUNT };   /* (Build 6.2: the two actions first) */
+static char g_master_last[96];   /* the last mastered copy saved, for its row */
 static const char *const MS_NAME[7] = { "Flat", "Gentle", "Punchy", "Loud", "Warm", "Bright", "Wide" };
 static const MdMaster MS_PRESET[7] = {   /* low mid high (dB), glue, loudness, width */
     { 0, 0, 0, 0, 0, 1 }, { 1, 0, 1, 0.3f, 0.3f, 1.05f }, { 2, -1, 1.5f, 0.6f, 0.5f, 1.1f }, { 2, 0, 2, 0.8f, 0.85f, 1.15f },
@@ -3576,7 +3655,7 @@ static int ms_style(const MdMaster *m)   /* the preset it matches, or -1 */
 }
 static void draw_master_pop(UiCanvas *c)
 {
-    static const char *const L[MS_COUNT] = { "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width", "Play the song", "Record to a file" };
+    static const char *const L[MS_COUNT] = { "Play the song", "Save a mastered copy", "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width" };
     Row r[MS_COUNT];
     char v[MS_COUNT][48];
     MdMaster m;
@@ -3590,11 +3669,16 @@ static void draw_master_pop(UiCanvas *c)
     snprintf(v[MS_GLUE], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.glue * 100 + 0.5f)); snprintf(v[MS_LOUD], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.loud * 100 + 0.5f));
     snprintf(v[MS_WIDTH], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.width * 100 + 0.5f));
     snprintf(v[MS_PLAY], 48, "%s", S.have && S.ps.song_on ? "playing" : "from the top");
-    if (app_bouncing(&secs)) snprintf(v[MS_FILE], 48, "%d:%02d " UI_MID " A stops", (int)secs / 60, (int)secs % 60);
-    else snprintf(v[MS_FILE], 48, "a WAV in Music");
+    if (app_bouncing(&secs)) {
+        double all = app.bpm > 0 ? g_inf.song_bars * 4 * 60.0 / app.bpm : 0;   /* the song's length */
+        if (all > 0) snprintf(v[MS_FILE], 48, "%d:%02d of %d:%02d " UI_MID " A stops", (int)secs / 60, (int)secs % 60, (int)all / 60, (int)all % 60);
+        else snprintf(v[MS_FILE], 48, "%d:%02d " UI_MID " A stops", (int)secs / 60, (int)secs % 60);
+    } else snprintf(v[MS_FILE], 48, "to Music");
     for (k = 0; k < MS_COUNT; k++) r[k] = row(L[k], v[k]);
     r[MS_LOW].sub = "120 Hz"; r[MS_MID].sub = "1 kHz"; r[MS_HIGH].sub = "6 kHz"; r[MS_GLUE].sub = "holds it together";
     r[MS_LOUD].sub = "into the limiter"; r[MS_WIDTH].sub = "100% as it is";
+    r[MS_STYLE].sub = "heard now, kept with the song";
+    r[MS_FILE].sub = app_bouncing(NULL) ? "playing it through" : g_master_last[0] ? g_master_last : "a WAV file";
     if (app_bouncing(NULL)) { r[MS_FILE].dot = 1; r[MS_FILE].col = C_RED; }
     h = scr_box_title_h() + MS_COUNT * scr_row_h() + 8;
     if (h > bh - 8) h = bh - 8;
@@ -3616,9 +3700,24 @@ static void master_play(double t)
 static void bounce_end(double t)
 {
     char m[160];
+    const char *p;
     app_bounce_stop(m, sizeof m);
     g_bounce_seen = g_bounce_tail = 0;
-    scr_toast(m, t);
+    if ((p = strstr(m, " saved as Music/")) && !strstr(m, "(a gap")) {
+        /* "0:16 saved as Music/Song 1 mastered Loud 2026-12-13 17.04.46.wav" is too long for one line: the toast says
+           the name without its date, and the Master row says the time it was saved */
+        char nm[96], say[160];
+        size_t k;
+        snprintf(nm, sizeof nm, "%s", p + 16);
+        k = strlen(nm);
+        if (k > 4 && !strcmp(nm + k - 4, ".wav")) nm[k -= 4] = 0;
+        if (k > 20 && nm[k - 20] == ' ' && nm[k - 3] == '.') {
+            snprintf(g_master_last, sizeof g_master_last, "saved at %.5s", nm + k - 8);
+            nm[k - 20] = 0;
+        } else snprintf(g_master_last, sizeof g_master_last, "saved");
+        snprintf(say, sizeof say, "Saved to Music (%.*s): %s", (int)(p - m), m, nm);
+        scr_toast_long(say, t);
+    } else scr_toast_long(m, t);   /* (long enough to read) */
     media_rescan();
 }
 static void press_master_pop(int b, double t)
@@ -3652,10 +3751,12 @@ static void press_master_pop(int b, double t)
         if (!g_inf.order[0]) { scr_toast("The song line is empty", t); return; }
         app_song_name(app.file, nm, sizeof nm);
         if (strchr(nm, '.')) *strchr(nm, '.') = 0;   /* (a phone backup's file name, without .json) */
-        if (app_bounce_start(nm, m2, sizeof m2)) { scr_toast(m2, t); return; }
+        st = ms_style(&m);
+        {   char fn[96]; snprintf(fn, sizeof fn, "%.48s mastered %s", nm, st >= 0 ? MS_NAME[st] : "own");   /* "Song 1 mastered Punchy <date time>.wav" */
+            if (app_bounce_start(fn, m2, sizeof m2)) { scr_toast(m2, t); return; } }
         app_lock(); md_player_song(app.player, 0); md_player_state(app.player, &S.ps); app_unlock();
         S.song.loop = 0; g_bounce_seen = 0; g_bounce_tail = 0; g_bounce_t = t;
-        scr_toast("Recording the song to a file, from the top. It stops at the end", t);
+        scr_toast_long("Saving: the song plays through once, from the top", t);
         return;
     default: return;
     }
@@ -5647,6 +5748,20 @@ static void release_chords(int b, double t)
     if (b == CH.btn && CH.mode != PM_DRONE) ch_let_go(CPART_REL[CH.part]);
 }
 int scr_no_repeat(int s) { return s == S_CHORDS && S.pop != 16 && S.pop != 17; }
+/* L2/R2 held go on turning (Build 6.2): only where they turn a knob, a fader, the tempo or the volume */
+int scr_repeat_ok(int s, int b)
+{
+    if (b != B_L2 && b != B_R2) return 0;
+    switch (s) {
+    case S_PADS: return S.pop == 1 && (S.popsel < 7 || S.popsel == PS_VOL);   /* Edit pad: its knobs and volume */
+    case S_BAND: return (S.pop == 12 && ((S.popsel >= PI_KNOB && S.popsel < PI_KNOB + PK_COUNT) || S.popsel == PI_VOL))
+                     || (S.pop == 13 && S.popsel < FX_GATE);   /* Part sound's knobs and level; Band effects */
+    case S_SETTINGS: return S.pop == 0 && S.setup_row == SET_TEMPO;
+    case S_DRUMS: return S.pop == 0 && S.dm.row == 0;   /* the tempo */
+    case S_MEDIA: return 1;   /* the volume */
+    default: return 0;
+    }
+}
 int scr_chords_radial(void) { return CH.r1; }
 
 
@@ -5734,6 +5849,12 @@ void scr_press(int s, int b, double t)
 void scr_release(int s, int b, double t)
 {
     if (s == S_CHORDS) { release_chords(b, t); return; }
+    if (s == S_COMPOSE && b == B_R2 && S.comp.r2) {   /* R2 let go of: the next length, if it didn't delete */
+        S.comp.r2 = 0;
+        if (!S.comp.r2_used) S.comp.len = S.comp.len >= 16 ? 1 : S.comp.len * 2;
+        scr_ver++;
+        return;
+    }
     if (s == S_COMPOSE && HOLD.on && b == HOLD.btn) { hold_end(t); return; }
     if (s == S_SETTINGS && S.pop == 3 && b >= 0 && b < B_COUNT) { S.btn_held[b] = 0; scr_ver++; }
 }

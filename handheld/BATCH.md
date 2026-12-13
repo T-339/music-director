@@ -6,6 +6,12 @@ straight away instead.
 
 ## Waiting
 
+(none)
+
+## Done
+
+### Build 6.2 (13 December)
+
 1. **Compose: delete a note that isn't the last one** (Terry, 13 December, on Build 6.1). Undo (L2) only takes back
    the last change, and Terry wants to take out any note. Known: there's no delete button. In Compose, on Bass, Lead,
    Arp and Guitar a step holds one note, so a press there puts in a new note in its place. A drum or a Pad note
@@ -15,12 +21,19 @@ straight away instead.
    the one sounding there) in Compose and Edit notes, on every part, with undo. Think about: which button (L2 is undo,
    R2 the length, R1 the options; perhaps hold R2 and press the note's button, or Select); with several notes at a
    step (Pad chords, drums), which one goes; and the screen marking the note that would go.
+   **Done in Build 6.2:** hold R2 and press B, Y, X or A in Compose or Edit notes: that button's note at the line
+   goes (starting there or sounding over it); with one note there, any button. Drums: that drum on this step. L2
+   brings it back. The bottom bar says "R2 held" while it's down, and R2's length change moved to its release.
+   No marking of the note yet.
 2. **Edit pad: hold L2/R2 to turn a knob** (Terry, 13 December, on Build 6.1). Each press moves the picked knob one
    step, so going from no reverb to lots takes many presses. Known: only the D-pad repeats when held (main.c skips
    the system's key repeats for every other button), and L2/R2 turn the knobs and the volume on Edit pad. Needs:
    holding L2 or R2 keeps turning, after a short wait, and speeds up the longer it's held. Think about: the same on
    Part sound and Band effects (they turn knobs with L2/R2 too), and the Master; places where L2/R2 must not repeat
    (Pads' L2 record, Compose's L2 undo and R2 length, the turnaround and other choices).
+   **Done in Build 6.2:** holding L2 or R2 repeats after 0.35 s, about 11 steps a second, 25 after 1.2 s, on Edit
+   pad's knobs and volume, Part sound's knobs and level, Band effects, the tempo (Settings and Drums) and Media's
+   volume. Nowhere else, so record, undo, length and the choices still take one press each.
 3. **Master: no way to apply it, as a baked-in copy** (Terry, 13 December, on Build 6.1). Known: the Master's
    settings are heard at once and saved with the song (`st.master`), but the song itself is notes, so the master
    can't be baked into it. The baked copy there is now is the last row, **Record to a file**: it plays the song from
@@ -31,8 +44,9 @@ straight away instead.
    (Media plays it now); naming each copy (song, style, time) so takes don't overwrite; finding them (a Mastered
    list, or Media); faster than real time if the RG280V can render ahead; and whether "Record to a file" was tried
    on the RG and failed (check md-app.log for `bounce:`).
-
-## Done
+   **Done in Build 6.2:** **Save a mastered copy** is the second row, after Play the song. The file is "<song>
+   mastered <style> <date time>.wav" in Music; the row counts the time while it plays through, then says when the
+   last copy was saved, and the message names it. Still real time; Media plays the copies.
 
 ### Build 6.0 (13 December)
 

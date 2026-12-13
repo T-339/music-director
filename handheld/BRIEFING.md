@@ -442,6 +442,18 @@ gave a page error). Checked: md_song_test 171/171 (on pads: off the shelf and st
 pad: gone; its pads emptied: gone at the next save), the phone's code loading such a backup (pads as in the file,
 no page errors), and Delete on the handheld under ASan with the save checked (24 catches kept, one marked off the
 shelf, all 16 pads still playing theirs).*
+***MD Build 6.2 (13 December): delete any note, hold to turn, a mastered copy.** Terry's three batch items. In
+Compose and Edit notes, holding R2 and pressing a face button deletes that button's note at the line (`comp_delete`,
+`ed_delete`: one starting there or sounding over it, with wrap; the only note there for any button; drums by the
+button's drum on that step), with undo; R2's length step moved to its release (`S.comp.r2`, `r2_used`). main.c repeats
+a held L2 or R2 (`RP`, `repeat_tick`: 0.35 s, then 0.09 s, 0.04 s after 1.2 s) where `scr_repeat_ok` allows it: Edit
+pad's knobs and volume, Part sound, Band effects, the tempo and Media's volume. The Master's rows now start with Play
+the song and **Save a mastered copy** (the old Record to a file), named "<song> mastered <style> <date time>.wav",
+counting "m:ss of M:SS" while it plays through, with a 6 s message (`scr_toast_long`). Checked: `make test` 75/75,
+`make test-api` 170/170, md_song_test 171/171, under ASan: deleting in Compose (deleted, undone, deleted again) and
+Edit notes, a held R2 taking a pad's volume 100% to 150% in 1.5 s and a tap still one step, a mastered copy of an
+8-bar song (16.4 s, the master heard in it), and the MIPS build's pictures under QEMU the same as the PC's (but for
+the backup's file name and Home).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds
