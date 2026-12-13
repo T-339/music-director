@@ -25,6 +25,17 @@ straight away instead.
    (it takes over from the band's drums while it plays); whether Auto mix should leave it alone; its level when
    recorded into a section (the section's `dm: true` bars play through the same path, so the same level should hold
    there); where to save it (with `st.drums` beside the style and kit); and the hints and README.
+3. **Delete songs from the Songs list** (Terry, 13 December, on Build 6.3). Songs (R2 on Song) lists every song, and
+   offers open and New song, but nothing removes one. Known: the list is every `.json` backup in Home (`app_songs`):
+   the handheld's own (`music-director-backup-handheld.json` is Song 1, `music-director-song-N.json` the rest) and any
+   backup copied over from the phone, shown with "saves as a copy" and never written over. A song is its whole file
+   (pads, catches and song line), so deleting one deletes all of that. At start the app opens the newest backup.
+   Needs: a delete on the Songs list (say X on a song, then A to be sure, as the other deletes ask), with a toast
+   saying what went. Think about: not deleting the song you're in (open another first, or say so); whether a phone
+   backup can be deleted too, or only the handheld's own (a phone backup may be the only copy of the phone's work, so
+   at least a stronger "Sure?"); moving the file to a Deleted folder in Home instead of removing it, so a mistake can
+   be undone from the PC; what happens to the numbering when Song 2 of 3 goes (keep the names, New song takes the next
+   free number); the list's hints; the README.
 
 ## Done
 
