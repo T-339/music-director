@@ -103,6 +103,7 @@ struct MdSong {
     int nclips_cap;            /* room in clips */
     int song_changed;          /* sections were recorded on the handheld */
     int band_changed;          /* the band's energy, feel or levels were changed on the handheld (md_song_set_band) */
+    int bstyle_set;                    /* st.bandStyle (the handheld's, Build 6.3): written once changed */
     MdMaster master; int master_set;   /* st.master: the handheld's mastering (md_player_set_master); written once changed */
     int sound_changed;         /* the band's sounds or effects were changed (md_song_set_sound) */
     unsigned char lay_set[8];  /* which parts' shaping changed */
@@ -555,6 +556,12 @@ static void load_band(MdSong *s, const MdJson *st)
         if ((i = find_name(md_automix_keys, MD_AUTOMIX_COUNT, md_json_str(md_json_get(x, "preset")))) >= 0) b->am_preset = i;
     }
     if (md_json_is(feel, MDJ_OBJ)) b->fills = fnum(feel, "fills", b->fills);
+    if (md_json_is(x = md_json_get(st, "bandStyle"), MDJ_OBJ)) {   /* the handheld's: the style blend, follow, surprise, memory */
+        b->blend = fnum(x, "blend", b->blend); b->surprise = fnum(x, "surprise", b->surprise); b->memory = fnum(x, "memory", b->memory);
+        if ((i = find_name(md_band_style_keys, MD_BSTYLE_COUNT, md_json_str(md_json_get(x, "style")))) >= 0) b->style = i;
+        if ((i = find_name(md_band_follow_keys, MD_FOLLOW_COUNT, md_json_str(md_json_get(x, "follow")))) >= 0) b->follow = i;
+        s->bstyle_set = 1;
+    }
     x = md_json_get(st, "leads");   /* Object.assign onto the defaults; leadRotation keeps the ones that are on */
     b->nleads = 0;
     for (i = 0; i < 12; i++) {
@@ -1521,6 +1528,47 @@ static void dm_step(MdPlayer *p, double t)
     drum_step(p, &it, t, s);
 }
 
+/* Follow the pads (Build 6.3): the notes the pads will play in the bar about to start (from abs), by pitch class, for
+   the band to find their chord. Bass counts more (it says the root), the lead less; drums not at all. */
+static void pads_pcs(const MdPlayer *p, int abs, float *w)
+{
+    const MdSong *S = p->s;
+    int i, k, x;
+    memset(w, 0, 12 * sizeof *w);
+    for (i = 0; i < NPAD; i++) {
+        const PadState *ps = &p->pads[i];
+        const PadDef *pd = &S->pads[i];
+        const Clip *c;
+        int start, shift;
+        if (pd->clip < 0) continue;
+        if (ps->playing && !(ps->queued == 2 && ps->at <= abs)) start = ps->start;
+        else if (ps->queued == 1 && ps->at < abs + 16) start = ps->at;
+        else continue;
+        c = &S->clips[pd->clip];
+        if (c->len <= 0) continue;
+        shift = S->key - c->key;
+        for (k = 0; k < c->norder; k++) {
+            int lane = c->order[k];
+            const EvList *L = &c->lane[lane];
+            float lw = lane == MD_LAY_BASS ? 1.5f : lane == MD_LAY_LEAD || lane == MD_LAY_RISE ? 0.6f : 1;
+            if (lane == MD_LAY_DRUMS || (pd->lane >= 0 ? pd->lane != lane : !(c->keep & (1u << lane)))) continue;
+            for (x = abs; x < abs + 16; x++) {
+                int rel, j;
+                if (x < start) continue;
+                rel = c->st0 + (x - start) % c->len;
+                for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
+                    const Ev *e = &L->ev[j];
+                    int q, m;
+                    if (IS_DRUM(e->kind)) continue;
+                    m = e->m + shift;
+                    w[((m % 12) + 12) % 12] += lw * (e->d < 16 ? e->d : 16) * e->v;
+                    for (q = 0; q < e->nivs && q < MAXIVS; q++) w[(((m + e->ivs[q]) % 12) + 12) % 12] += lw * 0.7f * (e->d < 16 ? e->d : 16) * e->v;
+                }
+            }
+        }
+    }
+}
+
 /* one step of the clock (clipStep) */
 static void clip_step(MdPlayer *p, double t)
 {
@@ -1540,7 +1588,11 @@ void md_player_run(MdPlayer *p, double until)
         clip_step(p, p->next_time);
         p->next_time += step_len(p);
         p->step++;
-        if (p->step % 16 == 0) { p->bar++; md_band_bar(p->band, p->bar); }   /* barTick */
+        if (p->step % 16 == 0) {
+            p->bar++;
+            if (p->band_on && md_band_wants_pads(p->band)) { float w[12]; pads_pcs(p, abs_step(p), w); md_band_follow_pads(p->band, w); }
+            md_band_bar(p->band, p->bar);   /* barTick */
+        }
     }
 }
 
@@ -1892,11 +1944,14 @@ int md_song_set_band(MdSong *s, const MdBandSet *b)
     MdBandSet *o = &s->band;
     int i, diff = o->inten != b->inten || o->brain != b->brain || o->groove != b->groove || o->swing != b->swing ||
                   o->human != b->human || o->fills != b->fills || o->ac_freq != b->ac_freq || o->am_on != b->am_on ||
-                  o->am_preset != b->am_preset;
+                  o->am_preset != b->am_preset, sty = o->style != b->style || o->blend != b->blend || o->follow != b->follow ||
+                  o->surprise != b->surprise || o->memory != b->memory;
     for (i = 0; i < 8; i++) if (o->mix[i] != b->mix[i]) diff = 1;
-    if (!diff) return 0;
+    if (!diff && !sty) return 0;
     o->inten = b->inten; o->brain = b->brain; o->groove = b->groove; o->swing = b->swing; o->human = b->human; o->fills = b->fills;
     o->ac_freq = b->ac_freq; o->am_on = b->am_on; o->am_preset = b->am_preset;
+    o->style = b->style; o->blend = b->blend; o->follow = b->follow; o->surprise = b->surprise; o->memory = b->memory;
+    if (sty) s->bstyle_set = 1;
     for (i = 0; i < 8; i++) o->mix[i] = b->mix[i];
     s->band_changed = 1; s->changes++;
     return 1;
@@ -2576,6 +2631,16 @@ static int save_band(const MdSong *s, MdJson *st)
         pr = md_json_str(md_json_get(am, "preset"));
         if (b->am_preset >= 0 && b->am_preset < MD_AUTOMIX_COUNT && (!pr || strcmp(pr, md_automix_keys[b->am_preset])) &&
             put_str(am, "preset", md_automix_keys[b->am_preset])) return -1;
+    }
+    if (s->bstyle_set) {   /* st.bandStyle (the handheld's; the phone keeps it as it is) */
+        MdJson *m = obj_item(st, "bandStyle");
+        const char *k;
+        if (!m || m->type != MDJ_OBJ) { if (!(m = obj_put(st, "bandStyle", MDJ_OBJ))) return -1; }
+        k = md_json_str(md_json_get(m, "style"));
+        if (b->style >= 0 && b->style < MD_BSTYLE_COUNT && (!k || strcmp(k, md_band_style_keys[b->style])) && put_str(m, "style", md_band_style_keys[b->style])) return -1;
+        k = md_json_str(md_json_get(m, "follow"));
+        if (b->follow >= 0 && b->follow < MD_FOLLOW_COUNT && (!k || strcmp(k, md_band_follow_keys[b->follow])) && put_str(m, "follow", md_band_follow_keys[b->follow])) return -1;
+        if (put_set(m, "blend", b->blend) || put_set(m, "surprise", b->surprise) || put_set(m, "memory", b->memory)) return -1;
     }
     br = obj_item(st, "brain");
     if (br ? (br->type != MDJ_FALSE) != !!b->brain : !b->brain) {   /* brainOn: st.brain !== false */

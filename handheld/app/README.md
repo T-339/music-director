@@ -1,4 +1,4 @@
-# MD Build 6.2: Music Director on the RG280V
+# MD Build 6.3: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -8,7 +8,9 @@ backup file (`.json`); that's the only link it needs.
   you play into a section of the song** (L2).
 - **Band** makes up music in your song's key, scale and tempo (sections, fills, instruments that take turns). You set
   its energy, groove, feel, fills and each part's level; **R2 catches the last bars it played** as a new catch. **X on
-  a part opens its sound** (instrument, EQ, tone, drive, reverb, echo, pan) and the band's effects.
+  a part opens its sound** (instrument, EQ, tone, drive, reverb, echo, pan) and the band's effects. **B opens Band
+  style** (new in Build 6.3): blend in a style, have the band follow the chords you play, and set how much it
+  surprises and how often old tunes come back.
 - **Drums** (new in Build 5.5) is a drum machine: Start, verse A and B, fills and an ending, in 13 styles and any kit,
   keeping time with the pads and the band. Recording a section records the drums too.
 - **Catches** shows your catches, starred first. Play one alone, keep or leave out its layers, put it on a pad.
@@ -22,7 +24,8 @@ backup file (`.json`); that's the only link it needs.
 - **Chords** (new in Build 5.9) plays whole chords of a key on eight buttons, with no music theory needed: the D-pad
   and Y, X, A, B are I, ii, iii, IV, V, vi, vii° and I an octave up. Hold R1 for a ring of changes (7th, 9th, sus4,
   minor/major ...), L2 for inversions, R2 + Up/Down for the octave. **Start records** the chords you play into
-  Compose's own chords, a bar each, so a jammed progression becomes a song's backing.
+  Compose's own chords, a bar each, so a jammed progression becomes a song's backing. With the band playing, the
+  band follows the chords you play and loops them when you stop (Build 6.3; Band style, B on Band).
 - **Media** plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and the song if you like.
 - **Settings** has the Pads volume, **Sound out** (new in Build 5.5), text size, slide length, saving, a button test
   and quit.
@@ -33,7 +36,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 6.2** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.3** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -143,6 +146,16 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | X (after R1) | the band's effects (the Band effects screen, below) |
 | | Y | the next energy: 20%, 45%, 72%, 95% |
 | | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
+| | B | **Band style** (below) |
+| Band style | Up/Down | pick a row. Everything is heard at once and saved with the song |
+| | Left/Right on "Blend with" | the style to mix in: Rock, Metal, Funk, Bossa nova, Country, Blues, Ambient, Electro |
+| | Left/Right on "Blend" (L2/R2, hold to keep going) | how much of it, in 5% steps: 0% is just your band as you set it, 100% all the style. In between, the feel, swing and fills move part of the way, the groove's timing too, and the guitar's and bass's patterns are the style's in that share of 2-bar stretches, so the band drifts between the two. Your own settings stay underneath |
+| | Left/Right on "Follow" | **Your chords** (the start): chords played on the Chords screen while the band plays lead it. The band takes a chord from its next beat; each bar keeps the last chord played in it; once you stop, the band loops what you played (up to 8 bars) until you play again. **Chords and pads**: the same, and when you haven't played any, the band follows the pads' chord, worked out from their notes each bar. **Off**: the band's own chord loops |
+| | A on "Follow" | let go of your chords: the band's own again (the row shows the chords it's looping, "D C Em") |
+| | Left/Right on "Surprise" (L2/R2) | how far the players stray from their tunes: 0% the same every time, 35% as before, more for bigger changes, ornaments, leaps, rests, and now and then another chord for a bar |
+| | Left/Right on "Memory" (L2/R2) | how often a tune that led before comes back, changed: in the middle of the lead's phrase, and as the next tune to rise. 0% never |
+| | Start | start or stop the band |
+| | B | back to Band |
 | Part sound | D-pad | pick the instrument, a knob, Part, the level fader or a button, in the direction pressed |
 | | L2 / R2 on the instrument | the next or last sound: the part's synth sounds, then the phone's sampled ones for it ("Real instruments", or "Real drum kits" for the drums) |
 | | A on the instrument | the whole list, with all 128 sampled instruments after those (not for drums). A chooses one, B goes back. For Lead and Rising it's the voices that take turns (shared by both, as on the phone): A turns each on or off, and one has to stay on |
@@ -232,6 +245,22 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 6.3: Band style
+
+Ideas taken from Google's Magenta RealTime (which makes music as sound on a big computer, too much for the RG280V),
+made the band's own way, as notes, so catches and Edit notes still work. **B on Band** opens Band style:
+
+- **Blend with a style**: mix one of eight styles into the band's own settings, by any amount, so it drifts between
+  them instead of jumping. Your settings stay underneath.
+- **Follow your chords**: play chords on the Chords screen while the band plays and it follows them from the next
+  beat, then loops your progression (a chord a bar, up to 8 bars) once you stop. "Chords and pads" also follows the
+  pads' chord when you aren't playing. The Band screen says "Your chords" or "Pads' chords" under the chord.
+- **Surprise**: how far the players stray from their tunes (35% is how it played before).
+- **Memory**: how often a tune that led before comes back, changed, so the band develops its themes.
+
+Saved with the song as `st.bandStyle` (the phone app keeps it and doesn't use it). Songs saved before start at:
+no style blended in, following your chords, surprise 35%, memory 50%.
 
 ## Build 6.2: delete any note, hold to turn, a mastered copy
 

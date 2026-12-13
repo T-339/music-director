@@ -454,6 +454,19 @@ counting "m:ss of M:SS" while it plays through, with a 6 s message (`scr_toast_l
 Edit notes, a held R2 taking a pad's volume 100% to 150% in 1.5 s and a tap still one step, a mastered copy of an
 8-bar song (16.4 s, the master heard in it), and the MIPS build's pictures under QEMU the same as the PC's (but for
 the backup's file name and Home).*
+***MD Build 6.3 (13 December): Band style.** Terry asked whether Google's Magenta RealTime could be used. It can't run
+on the RG280V (230 million parameters at the smallest, on an Apple Silicon Mac) and makes sound, not notes, so catches
+and Edit notes couldn't work on what it plays. Four of its ideas were made the band's own way instead, on a new Band
+style page (B on Band; `st.bandStyle`): a style blended into the band's settings by any amount (`MdBandSet.style`,
+`blend`; `pl` is what the band plays with), following chords played on the Chords screen and looping them once you stop
+(`md_band_follow_chord`), or the pads' chord worked out from their notes each bar (`md_band_follow_pads`), Surprise
+(how far the motifs change; 35% as before) and Memory (earlier leading tunes come back, changed). Checked: `make test`
+75/75, `make test-api` 183/183 (follows D then F#m within a beat, loops "D F#m" a bar each, goes on from the top after
+a restart, lets go when Follow is off, follows a pad's chord, Metal blended in gallops the guitar with your own guitar
+setting kept, surprise and memory at 100% for 52 bars, saved and loaded), md_song_test 184/184 on Terry's song, the
+phone's code loading a save with `st.bandStyle` (no page errors), under ASan: Band style changed and saved, chords
+played on Chords followed ("D C Em"), the pads followed, and the MIPS build's pictures under QEMU the same as the PC's
+(but for the backup's file name and Home).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

@@ -45,7 +45,22 @@ typedef struct {
     float am_strength;
     /* sound names as the backup has them, written into catches (rec in js/05-capture.js) */
     char kit[16], pad[16], arp[16], ac[16], bass_name[16], tone[32];
+    /* Band style (the handheld's, Build 6.3; st.bandStyle). style: MD_BSTYLE_*, blended in by `blend` (0 the band's own
+       settings as above, 1 the style's): the feel and fills move smoothly, the grooves' timing too, and the guitar's and
+       bass's patterns take the style's in that share of 2-bar stretches. follow: MD_FOLLOW_*. surprise: how far the
+       players stray from their motifs (0 the same every time, 0.35 as before, 1 a lot: leaps, rests, other chords).
+       memory: how often earlier melodies come back, changed. */
+    int style, follow;
+    float blend, surprise, memory;
 } MdBandSet;
+enum { MD_BSTYLE_ROCK, MD_BSTYLE_METAL, MD_BSTYLE_FUNK, MD_BSTYLE_BOSSA, MD_BSTYLE_COUNTRY, MD_BSTYLE_BLUES, MD_BSTYLE_AMBIENT,
+       MD_BSTYLE_ELECTRO, MD_BSTYLE_COUNT };
+extern const char *const md_band_style_keys[MD_BSTYLE_COUNT];    /* "rock", "metal"... as st.bandStyle.style has them */
+extern const char *const md_band_style_names[MD_BSTYLE_COUNT];   /* "Rock", "Metal"... */
+/* follow: off (the band's own chord loops), the chords played on the Chords screen (md_band_follow_chord), or those and,
+   when none have been played, the pads' (md_band_follow_pads) */
+enum { MD_FOLLOW_OFF, MD_FOLLOW_CHORDS, MD_FOLLOW_PADS, MD_FOLLOW_COUNT };
+extern const char *const md_band_follow_keys[MD_FOLLOW_COUNT];   /* "off", "chords", "pads" */
 
 enum { MD_AUTOMIX_BALANCED, MD_AUTOMIX_LEAD, MD_AUTOMIX_HEAVY, MD_AUTOMIX_CLUB, MD_AUTOMIX_WIDE, MD_AUTOMIX_WARM, MD_AUTOMIX_GAME,
        MD_AUTOMIX_FADERS, MD_AUTOMIX_COUNT };
@@ -58,6 +73,16 @@ void md_band_free(MdBand *b);
 void md_band_set(MdBand *b, const MdBandSet *set);
 void md_band_get(const MdBand *b, MdBandSet *out);
 void md_band_drum_machine(MdBand *b, int on);   /* the drum machine is playing: the band leaves the drums to it */
+/* Follow (Build 6.3). A chord played now (on the Chords screen): root 0-11 (C = 0) and its intervals from the root. With
+ * follow on, the band takes it from its next beat, and keeps each bar's chord as it's played (up to 8 bars): once you
+ * stop, it loops the progression you played, until you play again or md_band_follow_clear. A chord played in the last
+ * three sixteenths of a bar counts for the next bar. Hold the player's lock. */
+void md_band_follow_chord(MdBand *b, int root, const int *ivs, int n);
+void md_band_follow_clear(MdBand *b);
+/* The pads' notes in the bar about to play, as weights by pitch class (C = 0), for MD_FOLLOW_PADS (the player calls it
+ * before md_band_bar); all zero: no pad notes. */
+void md_band_follow_pads(MdBand *b, const float *w12);
+int md_band_wants_pads(const MdBand *b);
 
 /* For the player. reset: the clock starts (startMusic). step: one 16th note at time t (step 0..15 in the bar, bar the
  * bar count); on: the band is playing (state.bandOn); the energy moves towards its setting either way. bar: a new bar
@@ -78,6 +103,8 @@ typedef struct {
     int fill;                  /* a fill or drop planned for the end of this bar: 0 none, 1 roll, 2 toms, 3 kick and
                                   snare, 4 pickup, 5 stop, 6 drop */
     unsigned layers;           /* parts playing at the arranged energy, a bit per MdLayer */
+    int following;             /* this bar's chord: 0 the band's own, 1 your chords, 2 the pads' */
+    char prog[64];             /* your chords as the band loops them, "C Am F G" ("" none) */
     unsigned msgs;             /* goes up with each message */
     const char *msg;           /* the latest: "A new melody has risen to the top", "Acoustic moment"... */
 } MdBandInfo;

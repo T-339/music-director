@@ -545,7 +545,7 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
 {
     char ctx[96], pct[16];
     int k, lit = (load + 5) / 10;
-    const char *name = in_padsound(cur) ? "EDIT PAD" : in_partsound(cur) ? "PART SOUND" : cur == S_BAND && S.pop == 13 ? "EFFECTS"
+    const char *name = in_padsound(cur) ? "EDIT PAD" : in_partsound(cur) ? "PART SOUND" : cur == S_BAND && S.pop == 13 ? "EFFECTS" : cur == S_BAND && S.pop == 18 ? "BAND STYLE"
                      : cur == S_COMPOSE && scr_comp_editing() ? "EDIT NOTES" : cur == S_CHORDS && S.pop == 16 ? "CHORD SET" : TNAME[cur];
     ui_fill(c, 0, 0, 320, 17, C_GOLD);
     ui_fill(c, 0, 17, 320, 2, C_MAROON);
@@ -708,10 +708,13 @@ static void draw_band(UiCanvas *c, double t)
         dtx(c, 216, big ? 8 : 14, big ? F_B26B : F_B15B, big ? 28 : 17, C_AMBER, ch);
         if (on && bi.next[0]) { snprintf(s1, sizeof s1, "next %s", bi.next); dtx_fit(c, 260, 9, 54, F_B10S, 12, C_CREAM, s1); }
         else dtx_fit(c, 260, 9, 54, F_B10S, 12, C_CREAM, on ? "" : "stopped");
-        snprintf(s1, sizeof s1, "%s leads", snd_label(bi.lead));
-        if (ui_text_w(F_B10S, s1) > 54) snprintf(s1, sizeof s1, "%s", snd_label(bi.lead));
-        s1[0] = (char)toupper((unsigned char)s1[0]);
-        dtx_fit(c, 260, 24, 54, F_B10S, 12, C_DIM, s1);
+        if (on && bi.following) dtx_fit(c, 260, 24, 54, F_B10S, 12, C_GOLD, bi.following == 1 ? "Your chords" : "Pads' chords");
+        else {
+            snprintf(s1, sizeof s1, "%s leads", snd_label(bi.lead));
+            if (ui_text_w(F_B10S, s1) > 54) snprintf(s1, sizeof s1, "%s", snd_label(bi.lead));
+            s1[0] = (char)toupper((unsigned char)s1[0]);
+            dtx_fit(c, 260, 24, 54, F_B10S, 12, C_DIM, s1);
+        }
     }
     /* the parts */
     panel(c, 3, 48, 314, 137, C_PANEL);
@@ -748,7 +751,7 @@ static void draw_band(UiCanvas *c, double t)
     if (!fs) snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " part|" UI_EM UI_TRU UI_TRD UI_EN " level|" UI_EM "A" UI_EN " on/off|"
                       UI_EM "X" UI_EN " sound|" UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " energy", on ? "stop" : "start", S.band.catch_len);
     else snprintf(hb, sizeof hb, UI_EM "Start" UI_EN " %s|" UI_EM UI_TRL " " UI_TRR UI_EN " pick|" UI_EM UI_TRU UI_TRD UI_EN " change|" UI_EM "X" UI_EN " effects|"
-                  UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " parts", on ? "stop" : "start", S.band.catch_len);
+                  UI_EM "B" UI_EN " style|" UI_EM "R2" UI_EN " catch %d|" UI_EM "R1" UI_EN " parts", on ? "stop" : "start", S.band.catch_len);
     hints(c, bh, hb);
 }
 
@@ -958,6 +961,74 @@ static void press_partsound(int b, double t);
 static void press_bandfx(int b, double t);
 static void press_snd_list(int b, double t);
 static void band_start_stop(double t);
+
+/* Band style (B on Band, pop 18; Build 6.3): a style blended into the band's own settings, following your chords (or
+   the pads'), surprise and memory. Heard at once, saved with the song. */
+enum { BY_STYLE, BY_BLEND, BY_FOLLOW, BY_SURPRISE, BY_MEMORY, BY_COUNT };
+static const char *const FOLLOW_NAME[MD_FOLLOW_COUNT] = { "Off", "Your chords", "Chords and pads" };
+static void draw_bstyle_pop(UiCanvas *c)
+{
+    static const char *const L[BY_COUNT] = { "Blend with", "Blend", "Follow", "Surprise", "Memory" };
+    Row r[BY_COUNT];
+    char v[BY_COUNT][40], fsub[80];
+    MdBandSet bs;
+    MdBandInfo bi;
+    int k, bh = body_h(), w = 300, h;
+    app_lock(); md_band_get(md_player_band_get(app.player), &bs); md_band_info(md_player_band_get(app.player), &bi); app_unlock();
+    snprintf(v[BY_STYLE], 40, "%s " UI_LEFT UI_RIGHT, md_band_style_names[bs.style >= 0 && bs.style < MD_BSTYLE_COUNT ? bs.style : 0]);
+    snprintf(v[BY_BLEND], 40, "%d%% " UI_LEFT UI_RIGHT, (int)(bs.blend * 100 + 0.5f));
+    snprintf(v[BY_FOLLOW], 40, "%s " UI_LEFT UI_RIGHT, FOLLOW_NAME[bs.follow >= 0 && bs.follow < MD_FOLLOW_COUNT ? bs.follow : 0]);
+    snprintf(v[BY_SURPRISE], 40, "%d%% " UI_LEFT UI_RIGHT, (int)(bs.surprise * 100 + 0.5f));
+    snprintf(v[BY_MEMORY], 40, "%d%% " UI_LEFT UI_RIGHT, (int)(bs.memory * 100 + 0.5f));
+    for (k = 0; k < BY_COUNT; k++) r[k] = row(L[k], v[k]);
+    r[BY_STYLE].sub = "a style to mix in";
+    r[BY_BLEND].sub = bs.blend <= 0 ? "0%: just your band" : bs.blend >= 1 ? "all the style" : "your band, and the style";
+    if (bs.follow && bi.prog[0]) { snprintf(fsub, sizeof fsub, "%s " UI_MID " A lets go", bi.prog); r[BY_FOLLOW].sub = fsub; }
+    else r[BY_FOLLOW].sub = bs.follow == MD_FOLLOW_PADS ? "or the pads' notes" : bs.follow ? "play on Chords" : "the band's own chords";
+    r[BY_SURPRISE].sub = "how far it strays";
+    r[BY_MEMORY].sub = "old tunes come back";
+    h = scr_box_title_h() + BY_COUNT * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Band style");
+    scr_rows(c, r, BY_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
+    hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " row|" UI_EM UI_TRL " " UI_TRR UI_EN " change|" UI_EM "L2 R2" UI_EN " hold to turn|" UI_EM "Start" UI_EN " band|" UI_EM "B" UI_EN " close");
+}
+static void press_bstyle_pop(int b, double t)
+{
+    MdBand *B = md_player_band_get(app.player);
+    MdBandSet bs;
+    MdBandInfo bi;
+    int d = b == B_RIGHT || b == B_R2 ? 1 : b == B_LEFT || b == B_L2 ? -1 : 0, sel = S.popsel;
+    char m[120];
+    float *f;
+    if (b == B_B || b == B_SELECT) { S.pop = 0; return; }
+    if (b == B_START) { band_start_stop(t); return; }
+    if (b == B_UP || b == B_DOWN) { S.popsel = (sel + (b == B_DOWN ? 1 : BY_COUNT - 1)) % BY_COUNT; return; }
+    app_lock(); md_band_get(B, &bs); md_band_info(B, &bi); app_unlock();
+    if (b == B_A && sel == BY_FOLLOW && bs.follow && bi.prog[0]) {
+        app_lock(); md_band_follow_clear(B); app_unlock();
+        scr_toast("Let go of your chords: the band's own again", t);
+        app_log("band: let go of the chords followed (%s)", bi.prog);
+        return;
+    }
+    if (!d) return;
+    if (sel == BY_STYLE) {
+        bs.style = (bs.style + d + MD_BSTYLE_COUNT) % MD_BSTYLE_COUNT;
+        if (bs.blend <= 0) snprintf(m, sizeof m, "%s: turn Blend up to hear it", md_band_style_names[bs.style]);
+        else snprintf(m, sizeof m, "Blending in %s (%d%%)", md_band_style_names[bs.style], (int)(bs.blend * 100 + 0.5f));
+        scr_toast(m, t);
+    } else if (sel == BY_FOLLOW) {
+        bs.follow = (bs.follow + d + MD_FOLLOW_COUNT) % MD_FOLLOW_COUNT;
+        scr_toast(bs.follow == MD_FOLLOW_OFF ? "The band plays its own chords" : bs.follow == MD_FOLLOW_CHORDS ? "The band follows the chords you play on Chords"
+                  : "The band follows your chords, or the pads' when you're not playing them", t);
+    } else {
+        f = sel == BY_BLEND ? &bs.blend : sel == BY_SURPRISE ? &bs.surprise : &bs.memory;
+        *f = clampf(roundf(*f * 20 + d) / 20, 0, 1);
+    }
+    app_lock(); md_band_set(B, &bs); app_unlock();
+    scr_ver++;
+}
+
 static void press_band(int b, double t)
 {
     static const float PRESET[4] = { 0.2f, 0.45f, 0.72f, 0.95f };   /* Calm, Build, Battle, Full assault (the phone's buttons) */
@@ -971,7 +1042,9 @@ static void press_band(int b, double t)
     if (S.pop == 12) { press_partsound(b, t); return; }
     if (S.pop == 13) { press_bandfx(b, t); return; }
     if (S.pop == 14) { press_snd_list(b, t); return; }
+    if (S.pop == 18) { press_bstyle_pop(b, t); return; }
     if (b == B_R1) { S.band.focus = !S.band.focus; return; }
+    if (b == B_B) { S.pop = 18; S.popsel = 0; return; }   /* Band style */
     if (b == B_LEFT || b == B_RIGHT) {
         int e = b == B_RIGHT ? 1 : -1;
         if (S.band.focus) S.band.cell = (S.band.cell + e + BC_COUNT) % BC_COUNT;
@@ -5424,7 +5497,7 @@ static void ch_play(int idx, int b, double t, int rec)
     static const double GAP[PM_COUNT] = { 0, 0.09, 0.045, 0.018, 0, 0, 0, 0, 0, 0 };
     MdEngine *E;
     double now, hold = 960, gap;
-    int k, n, inv;
+    int k, n, inv, follow_said = 0;
     Chord c;
     if (!app.player) { scr_toast("No sound", t); return; }
     ch_make(idx, ch_change_now(), &c);
@@ -5440,6 +5513,17 @@ static void ch_play(int idx, int b, double t, int rec)
     CH.tag = CH.tagn;
     now = md_time(E) + 0.005;
     tk_chord(&c, now);
+    if (S.have && S.ps.band_on) {   /* the band follows it (Build 6.3), if Band style says so */
+        MdBand *BD = md_player_band_get(app.player);
+        MdBandSet q;
+        MdBandInfo bi0;
+        md_band_get(BD, &q);
+        if (q.follow) {
+            md_band_info(BD, &bi0);
+            md_band_follow_chord(BD, c.root, c.iv, c.n);
+            if (!bi0.prog[0]) follow_said = 1;
+        }
+    }
     CH.t_on = now; CH.rel_wait = 0;
     CH.arp = 0;
     if (CH.mode >= PM_UP && CH.mode <= PM_REPEAT) {
@@ -5453,6 +5537,7 @@ static void ch_play(int idx, int b, double t, int rec)
         md_note_tag(E, 0);
     }
     app_unlock();
+    if (follow_said) scr_toast("The band follows your chords", t);
     if (CH.arp) ch_tick();
     (void)rec;
     scr_ver++;
@@ -5755,7 +5840,8 @@ int scr_repeat_ok(int s, int b)
     switch (s) {
     case S_PADS: return S.pop == 1 && (S.popsel < 7 || S.popsel == PS_VOL);   /* Edit pad: its knobs and volume */
     case S_BAND: return (S.pop == 12 && ((S.popsel >= PI_KNOB && S.popsel < PI_KNOB + PK_COUNT) || S.popsel == PI_VOL))
-                     || (S.pop == 13 && S.popsel < FX_GATE);   /* Part sound's knobs and level; Band effects */
+                     || (S.pop == 13 && S.popsel < FX_GATE)   /* Part sound's knobs and level; Band effects */
+                     || (S.pop == 18 && (S.popsel == BY_BLEND || S.popsel == BY_SURPRISE || S.popsel == BY_MEMORY));   /* Band style */
     case S_SETTINGS: return S.pop == 0 && S.setup_row == SET_TEMPO;
     case S_DRUMS: return S.pop == 0 && S.dm.row == 0;   /* the tempo */
     case S_MEDIA: return 1;   /* the volume */
@@ -5777,7 +5863,7 @@ void scr_draw(UiCanvas *c, int s, double t)
     if (s == S_BAND && S.pop == 14) { draw_snd_list(c); return; }
     switch (s) {
     case S_PADS: draw_pads(c); break;
-    case S_BAND: draw_band(c, t); break;
+    case S_BAND: draw_band(c, t); if (S.pop == 18) draw_bstyle_pop(c); break;
     case S_CATCHES: draw_catches(c); break;
     case S_SONG: draw_song(c); break;
     case S_COMPOSE: draw_compose(c, t); break;

@@ -12,6 +12,7 @@
 #define NLANE 8          /* drums, bass, pad, arp, guitar, lead, rise, acoustic: MdLayer's first eight */
 #define CAP_N 16384      /* notes kept (the web app keeps 18000 to 24000) */
 #define MAXM 12          /* notes in a motif */
+#define PAD_TAG 0x4D420000   /* the pad chord's notes, for md_release_tag (far from the Chords screen's own tags) */
 
 enum { K_KICK, K_SNARE, K_HAT, K_CRASH, K_TOM, K_BASS, K_PAD, K_ARP, K_STRUM, K_PC, K_PLUCK, K_MEL, K_N };
 static const char *const KIND_NAME[K_N] = { "kick", "snare", "hat", "crash", "tom", "bass", "pad", "arp", "strum", "pc", "pluck", "mel" };
@@ -43,10 +44,12 @@ typedef struct {
     Motif motif, var_b, var_c; int has_b, has_c;
     int inst; float level; int age, deg, oct; float fade;
     int seq, cad_done, has_cad;
+    Motif cb; int cb_on, recalled;   /* memory: an earlier melody, changed, in this phrase's third quarter; a voice made from one */
 } Voice;
 typedef struct { int abs; unsigned char lane, kind, flags, nivs; short m; float d, v, lvl; signed char ivs[5]; unsigned char inst; } Cap;
 enum { CF_OPEN = 1, CF_MUTE = 2, CF_UNDER = 4, CF_INST = 8, CF_HASOPEN = 16, CF_PLUCK = 32 };
-typedef struct { int deg, harm; int tones[3]; const int *sc; } Chord;
+typedef struct { int deg, harm; int tones[3]; int sc[7]; } Chord;   /* sc: the scale the melodies use over it */
+typedef struct { int root, third, fifth, sev; } FChord;   /* a chord to follow: root 0-11 (C = 0), intervals; sev -1 none */
 
 struct MdBand {
     MdBandSet set;
@@ -70,6 +73,14 @@ struct MdBand {
     char chord_name[8];
     const char *msg; unsigned msgs;
     Cap *cap; int ncap, cap_head;                  /* a ring of the notes played (CAP.ev) */
+    /* Build 6.3 */
+    MdBandSet pl;                                  /* what the band plays with: set, with the style blended in */
+    int bl_pick, bl_groove; float bl_w;            /* the blend: the patterns taking the style's (1 guitar, 2 bass), its groove, how much */
+    FChord jr[8]; int jam_on, jam_start, jam_last; /* your chords, a bar each, from jam_start to jam_last */
+    unsigned pad_sig; int pad_tag;                 /* the chord the pad chord was struck for; its notes' tag (two, in turn) */
+    FChord pads_ch; int pads_bar, pads_ok;         /* the pads' chord for pads_bar */
+    int sub_bar, sub_e;                            /* surprise: another chord for one bar */
+    Motif bank[4]; int nbank, bank_head;           /* memory: the melodies that have led */
 };
 
 /* ---------------------------------------------------------------- helpers */
@@ -89,9 +100,25 @@ static int fmod7(int i) { return ((i % 7) + 7) % 7; }
 static int in_list(const int *l, int n, int x) { int i; for (i = 0; i < n; i++) if (l[i] == x) return 1; return 0; }
 static void flash(MdBand *b, const char *m) { b->msg = m; b->msgs++; }
 static int abs_step(const MdBand *b) { return b->bar * 16 + (b->step % 16); }
-static int key_down(const MdBand *b) { return b->set.key > 6 ? -12 : 0; }
+static int key_down(const MdBand *b) { return b->pl.key > 6 ? -12 : 0; }
+/* surprise as a factor on how much the motifs change: 1 at 0.35 (as before Build 6.3), 0.2 at none, 2.5 at the most */
+static float sfac(const MdBand *b) { return 0.2f + 2.3f * clampf(b->pl.surprise, 0, 1); }
 
 const char *const md_automix_keys[MD_AUTOMIX_COUNT] = { "balanced", "lead", "heavy", "club", "wide", "warm", "game", "faders" };
+const char *const md_band_style_keys[MD_BSTYLE_COUNT] = { "rock", "metal", "funk", "bossa", "country", "blues", "ambient", "electro" };
+const char *const md_band_style_names[MD_BSTYLE_COUNT] = { "Rock", "Metal", "Funk", "Bossa nova", "Country", "Blues", "Ambient", "Electro" };
+const char *const md_band_follow_keys[MD_FOLLOW_COUNT] = { "off", "chords", "pads" };
+/* the styles: their groove, swing, feel, fills, rhythm guitar and bass patterns */
+typedef struct { int groove; float swing, human, fills; int rhythm, bass; } StyleDef;
+static const StyleDef STY[MD_BSTYLE_COUNT] = {
+    { MD_GROOVE_STRAIGHT, 0.04f, 0.5f, 0.6f, MD_RHY_CHUG, MD_BSTY_PULSE },
+    { MD_GROOVE_PUSH, 0.0f, 0.3f, 0.85f, MD_RHY_GALLOP, MD_BSTY_GRIT },
+    { MD_GROOVE_PUSH, 0.18f, 0.75f, 0.45f, MD_RHY_TWANG, MD_BSTY_OCTAVE },
+    { MD_GROOVE_LAID, 0.1f, 0.7f, 0.2f, MD_RHY_BOSSA, MD_BSTY_UPRIGHT },
+    { MD_GROOVE_SHUFFLE, 0.3f, 0.6f, 0.4f, MD_RHY_TWANG, MD_BSTY_PICK },
+    { MD_GROOVE_SWUNG, 0.45f, 0.7f, 0.5f, MD_RHY_CHUG, MD_BSTY_UPRIGHT },
+    { MD_GROOVE_LAID, 0.0f, 0.85f, 0.05f, MD_RHY_SUSTAIN, MD_BSTY_SUB },
+    { MD_GROOVE_STRAIGHT, 0.0f, 0.15f, 0.3f, MD_RHY_OFF, MD_BSTY_OCTAVE } };
 void md_band_default(MdBandSet *s)
 {
     static const float mix[NLANE] = { 0.8f, 0.75f, 0.5f, 0.35f, 0.55f, 0.7f, 0.7f, 0.7f };
@@ -104,21 +131,87 @@ void md_band_default(MdBandSet *s)
     s->rhythm = MD_RHY_CHUG; s->bass = MD_BSTY_PULSE; s->arp_inst = MD_INST_SQUARE; s->ac_inst = MD_INST_PLUCK;
     memcpy(s->mix, mix, sizeof mix);
     strcpy(s->kit, "gated"); strcpy(s->pad, "saw"); strcpy(s->arp, "square"); strcpy(s->ac, "pluck"); strcpy(s->bass_name, "pulse");
+    s->style = MD_BSTYLE_ROCK; s->blend = 0; s->follow = MD_FOLLOW_CHORDS; s->surprise = 0.35f; s->memory = 0.5f;
 }
 
+/* ---------------------------------------------------------------- the style blend */
+/* pl: the settings with the style blended in: the feel moves smoothly, the guitar's and bass's patterns are the style's
+   in the stretches bl_pick says (drawn every 2 bars, each with the blend's chance) */
+static void blend_apply(MdBand *b)
+{
+    const MdBandSet *s = &b->set;
+    float w = clampf(s->blend, 0, 1);
+    const StyleDef *d = &STY[s->style >= 0 && s->style < MD_BSTYLE_COUNT ? s->style : 0];
+    b->pl = *s;
+    b->bl_w = w; b->bl_groove = d->groove;
+    if (w <= 0) { b->bl_pick = 0; return; }
+    b->pl.swing = s->swing + (d->swing - s->swing) * w;
+    b->pl.human = s->human + (d->human - s->human) * w;
+    b->pl.fills = s->fills + (d->fills - s->fills) * w;
+    if (b->bl_pick & 1) b->pl.rhythm = d->rhythm;
+    if (b->bl_pick & 2) b->pl.bass = d->bass;
+}
+static void blend_draw(MdBand *b)
+{
+    float w = clampf(b->set.blend, 0, 1);
+    b->bl_pick = w <= 0 ? 0 : w >= 1 ? 3 : (rnd01(b) < w ? 1 : 0) | (rnd01(b) < w ? 2 : 0);
+    blend_apply(b);
+}
+
+/* a chord to follow, made into one the band plays over: the scale bends to fit it (its root, third, fifth and seventh
+   take the places of the scale's degrees) */
+static Chord chord_from(const MdBand *b, const FChord *f)
+{
+    Chord c;
+    const int *M = MODES[b->pl.scale >= 0 && b->pl.scale < 6 ? b->pl.scale : 0];
+    int rk = ((f->root - b->pl.key) % 12 + 12) % 12, d, i;
+    memcpy(c.sc, M, sizeof c.sc); c.harm = 0;
+    for (d = 0; d < 7 && M[d] != rk; d++) {}
+    if (d == 7) { for (d = 0, i = 0; i < 7; i++) if (M[i] < rk) d = i; c.sc[d] = rk; }   /* not in the scale: the nearest degree below */
+    c.deg = d;
+    c.sc[(d + 2) % 7] = (rk + f->third) % 12;
+    c.sc[(d + 4) % 7] = (rk + f->fifth) % 12;
+    if (f->sev > 0) c.sc[(d + 6) % 7] = (rk + f->sev) % 12;
+    for (i = 0; i < 3; i++) { int x = c.deg + 2 * i; c.tones[i] = c.sc[fmod7(x)] + 12 * fdiv(x, 7); }
+    if (c.tones[1] <= c.tones[0]) c.tones[1] += 12;
+    while (c.tones[2] <= c.tones[1]) c.tones[2] += 12;
+    return c;
+}
+static int jam_len(const MdBand *b)   /* the loop of your chords: the bars played, up to a power of two */
+{
+    int n = b->jam_last - b->jam_start + 1, L = 1;
+    while (L < n && L < 8) L *= 2;
+    return L;
+}
+static FChord jam_at(const MdBand *b, int bar)
+{
+    int i = (bar - b->jam_start) % jam_len(b), last = b->jam_last - b->jam_start;
+    return b->jr[i > last ? last : i];
+}
+/* 1: your chords, 2: the pads', 0: the band's own */
+static int follow_src(const MdBand *b, int bar)
+{
+    if (b->pl.follow && b->jam_on && bar >= b->jam_start) return 1;
+    if (b->pl.follow == MD_FOLLOW_PADS && b->pads_ok && bar == b->pads_bar) return 2;
+    return 0;
+}
 /* chordAt */
 static Chord chord_at(const MdBand *b, int bar)
 {
     Chord c;
-    int e = PROGS[b->prog_idx][((bar % 8) + 8) % 8], i;
+    int e = PROGS[b->prog_idx][((bar % 8) + 8) % 8], i, src = follow_src(b, bar);
+    if (src == 1) { FChord f = jam_at(b, bar); return chord_from(b, &f); }
+    if (src == 2) return chord_from(b, &b->pads_ch);
+    if (bar == b->sub_bar) e = b->sub_e;
     c.harm = e >= 100; c.deg = c.harm ? e - 100 : e;
-    c.sc = c.harm ? HARM : MODES[b->set.scale >= 0 && b->set.scale < 6 ? b->set.scale : 0];
+    memcpy(c.sc, c.harm ? HARM : MODES[b->pl.scale >= 0 && b->pl.scale < 6 ? b->pl.scale : 0], sizeof c.sc);
     for (i = 0; i < 3; i++) { int x = c.deg + 2 * i; c.tones[i] = c.sc[fmod7(x)] + 12 * fdiv(x, 7); }
     return c;
 }
+static unsigned chord_sig(const Chord *c) { return (unsigned)(c->tones[0] + 32) | (unsigned)(c->tones[1] + 32) << 7 | (unsigned)(c->tones[2] + 32) << 14; }
 static void chord_label(const MdBand *b, const Chord *c, char *out, size_t n)
 {
-    int root = (b->set.key + c->tones[0]) % 12, third = c->tones[1] - c->tones[0];
+    int root = (b->pl.key + c->tones[0]) % 12, third = c->tones[1] - c->tones[0];
     snprintf(out, n, "%s%s", NOTE[root], third == 3 ? "m" : "");
 }
 static int pc_of(const Chord *c, int i) { return c->sc[fmod7(i)] + 12 * fdiv(i, 7); }
@@ -142,12 +235,12 @@ static double human_t(MdBand *b, double t, int fl, int s)
         { 0, 5, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0 },
         { 0, 4, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0 } };
     static const float jitter[FL_N] = { 3, 5, 6, 6, 4, 4, 5, 7, 9, 12, 14, 15 };
-    double off = 0, now = md_time(b->e) + 0.002, sx = 60.0 / b->set.bpm / 4;
-    int g = b->set.groove >= 0 && b->set.groove < MD_GROOVE_COUNT ? b->set.groove : MD_GROOVE_STRAIGHT;
-    if (!b->set.brain) return t;
-    if (s % 2 == 1) off += sx * b->set.swing / 3;
-    off += bias[g][fl] / 1000.0;
-    off += (rnd01(b) * 2 - 1) * jitter[fl] / 1000.0 * b->set.human * 1.5;
+    double off = 0, now = md_time(b->e) + 0.002, sx = 60.0 / b->pl.bpm / 4;
+    int g = b->pl.groove >= 0 && b->pl.groove < MD_GROOVE_COUNT ? b->pl.groove : MD_GROOVE_STRAIGHT;
+    if (!b->pl.brain) return t;
+    if (s % 2 == 1) off += sx * b->pl.swing / 3;
+    off += (bias[g][fl] * (1 - b->bl_w) + bias[b->bl_groove][fl] * b->bl_w) / 1000.0;   /* (a style blended in: its groove too) */
+    off += (rnd01(b) * 2 - 1) * jitter[fl] / 1000.0 * b->pl.human * 1.5;
     return t + off > now ? t + off : now;
 }
 /* humanV */
@@ -157,23 +250,23 @@ static float human_v(MdBand *b, int fl, float v, int s)
         [FL_HAT] = { 1, 0.58f, 0.82f, 0.62f }, [FL_KICK] = { 1, 0.9f, 0.9f, 0.9f }, [FL_SNARE] = { 0.9f, 0.85f, 0.9f, 0.85f },
         [FL_BASS] = { 1, 0.8f, 0.88f, 0.8f }, [FL_ARP] = { 1, 0.78f, 0.88f, 0.8f }, [FL_GUITAR] = { 1, 0.85f, 0.9f, 0.85f } };
     float m;
-    if (!b->set.brain) return v;
+    if (!b->pl.brain) return v;
     m = acc[fl][0] != 0 ? acc[fl][s % 4] : 1;
     if (fl == FL_SNARE && (s == 4 || s == 12)) m = 1;
     if (s == 0) m *= 1.05f;
     m *= b->dyn;
-    m *= 1 + (rnd01(b) * 2 - 1) * 0.12f * b->set.human;
+    m *= 1 + (rnd01(b) * 2 - 1) * 0.12f * b->pl.human;
     return clampf(v * m, 0.08f, 1.3f);
 }
 /* layersAt: drums, bass, mel, arp, guitar */
 enum { P_DRUMS, P_BASS, P_MEL, P_GUITAR, P_ARP };
 static void layers_at(const MdBand *b, float I, int *on)
 {
-    int r = b->set.rhythm;
+    int r = b->pl.rhythm;
     on[P_DRUMS] = I > 0.18f; on[P_BASS] = I > 0.12f; on[P_MEL] = I > 0.28f; on[P_ARP] = I > 0.45f;
     on[P_GUITAR] = r == MD_RHY_OFF ? 0 : (r == MD_RHY_BOSSA || r == MD_RHY_TWANG) ? I > 0.3f : I > 0.58f;
 }
-static int held(const MdBand *b, int k) { return b->set.brain && b->hold[k] > b->bar; }
+static int held(const MdBand *b, int k) { return b->pl.brain && b->hold[k] > b->bar; }
 /* fadeLayer: the layer comes up from 30% over a bar (on the handheld, the notes starting meanwhile) */
 static void fade_layer(MdBand *b, int k, double t, double dur)
 {
@@ -250,12 +343,12 @@ static int busyness(const Motif *m) { return m->nn > 7 ? 2 : 1; }
 /* leadRotation and nextInst: an index into set.leads (-1: the synth, when none is on). not_inst -2 for none */
 static int next_inst(MdBand *b, int not_inst)
 {
-    int n = b->set.nleads, i;
+    int n = b->pl.nleads, i;
     if (n <= 0) return -1;
     for (i = 0; i < n; i++) { int k = (b->inst_turn++) % n; if (k != not_inst || n == 1) return k; }
     return 0;
 }
-static const char *lead_name(const MdBand *b, int i) { return i >= 0 && i < b->set.nleads ? b->set.leads[i] : "synth"; }
+static const char *lead_name(const MdBand *b, int i) { return i >= 0 && i < b->pl.nleads ? b->pl.leads[i] : "synth"; }
 /* INST[ins] ? INST[ins](...) : INST.synth(...): one with no sound here (a General MIDI one) plays as the synth */
 static MdInst lead_sound(const char *name) { int k = md_inst_from_name(name); return k >= 0 ? (MdInst)k : MD_INST_SYNTH; }
 static void voice_new(Voice *v) { memset(v, 0, sizeof *v); }
@@ -270,19 +363,25 @@ static void start_voices(MdBand *b)
 }
 static void swap_voices(MdBand *b)
 {
+    b->bank[b->bank_head] = b->lead.motif; b->bank_head = (b->bank_head + 1) % 4; if (b->nbank < 4) b->nbank++;   /* memory */
     b->out = b->lead; b->out.fade = 1; b->has_out = 1;
     b->lead = b->rise; b->lead.level = 1; b->lead.oct = 0;
     voice_new(&b->rise);
-    new_motif(b, busyness(&b->lead.motif) == 2 ? 1 : 2, &b->rise.motif); b->rise.inst = next_inst(b, b->lead.inst);
+    /* memory: the next melody to rise is sometimes one that led before, changed */
+    if (b->nbank > 1 && b->pl.memory > 0 && rnd01(b) < b->pl.memory * 0.6f) {
+        mutate(b, &b->bank[(b->bank_head + 4 - 2 - pick_n(b, b->nbank - 1)) % 4], clampf(0.35f * sfac(b), 0, 0.95f), &b->rise.motif);
+        b->rise.recalled = 1;
+    } else new_motif(b, busyness(&b->lead.motif) == 2 ? 1 : 2, &b->rise.motif);
+    b->rise.inst = next_inst(b, b->lead.inst);
     b->rise.level = 0.1f; b->rise.age = 0; b->rise.deg = 7; b->rise.oct = -12;
-    flash(b, "A new melody has risen to the top");
+    flash(b, b->lead.recalled ? "An earlier melody comes back, changed" : "A new melody has risen to the top");
 }
 /* how much the players dress up their parts: none without the band brain, more with more Feel */
-static float flourish(const MdBand *b) { return b->set.brain ? clampf(b->set.human * 1.25f, 0, 1) : 0; }
+static float flourish(const MdBand *b) { return b->pl.brain ? clampf(b->pl.human * 1.25f, 0, 1) : 0; }
 /* a melody degree as a note (playVoice's sc and octave) */
 static int deg_note(const MdBand *b, const Voice *vc, const Chord *c, int deg)
 {
-    return 48 + b->set.key + c->sc[fmod7(deg)] + 12 * fdiv(deg, 7) + vc->oct + key_down(b);
+    return 48 + b->pl.key + c->sc[fmod7(deg)] + 12 * fdiv(deg, 7) + vc->oct + key_down(b);
 }
 static void voice_note(MdBand *b, int lane, int inst, double t, int m, double d, float v, float lp)
 {
@@ -295,14 +394,25 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
 {
     static const float half_shape[4] = { 0.94f, 0.98f, 1.06f, 0.96f };
     static const int seqs[5] = { 0, 0, 2, -2, 1 };
-    double sixteenth = 60.0 / b->set.bpm / 4;
-    int s32 = step_in_phrase % 32, half = (step_in_phrase / 32) % 4, B = b->set.brain, phrase_no, i, is_out = vc == &b->out;
+    double sixteenth = 60.0 / b->pl.bpm / 4;
+    int s32 = step_in_phrase % 32, half = (step_in_phrase / 32) % 4, B = b->pl.brain, phrase_no, i, is_out = vc == &b->out;
     float fl = flourish(b);
     const Motif *motif;
-    if (half == 2) { if (!vc->has_b) { mutate(b, &vc->motif, 0.5f, &vc->var_b); vc->has_b = 1; } motif = &vc->var_b; }
-    else if (half == 3) { if (!vc->has_c) { mutate(b, &vc->motif, 0.3f, &vc->var_c); vc->has_c = 1; } motif = &vc->var_c; }
+    if (B && step_in_phrase == 0) {
+        vc->seq = seqs[pick_n(b, 5)];
+        /* memory: now and then the lead's third quarter is an earlier melody, changed a little (it starts from where
+           the lead is, so it fits) */
+        vc->cb_on = 0;
+        if (vc == &b->lead && b->nbank && b->pl.memory > 0 && rnd01(b) < b->pl.memory * 0.45f) {
+            mutate(b, &b->bank[pick_n(b, b->nbank)], clampf(0.2f * sfac(b), 0, 0.9f), &vc->cb); vc->cb_on = 1;
+        }
+    }
+    if (half == 2) {
+        if (!vc->has_b) { mutate(b, &vc->motif, clampf(0.5f * sfac(b), 0, 0.95f), &vc->var_b); vc->has_b = 1; }
+        motif = vc->cb_on ? &vc->cb : &vc->var_b;
+    }
+    else if (half == 3) { if (!vc->has_c) { mutate(b, &vc->motif, clampf(0.3f * sfac(b), 0, 0.95f), &vc->var_c); vc->has_c = 1; } motif = &vc->var_c; }
     else motif = &vc->motif;
-    if (B && step_in_phrase == 0) vc->seq = seqs[pick_n(b, 5)];
     if (B && lane == MD_LAY_RISE && !is_out) {
         int since = abs_step(b) - (b->has_lead_last && b->lead_last_abs ? b->lead_last_abs : -99);
         gain_mul *= since <= 2 ? 0.55f : b->lead_breath ? 1.3f : 1;
@@ -319,6 +429,7 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
             if (vc->has_cad && vc->cad_done == phrase_no) continue;
             cadence = 1; anchor = 1; vc->cad_done = phrase_no; vc->has_cad = 1; len = 32 - n->s; len = len < 4 ? 4 : len > 8 ? 8 : len;
         }
+        if (B && !anchor && !cadence && b->pl.surprise > 0.5f && rnd01(b) < (b->pl.surprise - 0.5f) * 0.4f) continue;   /* a rest */
         target = vc->deg + n->move + (B && half == 1 ? vc->seq : 0);
         if (anchor) {
             int best = target, bd = 99, oo, k;
@@ -330,9 +441,9 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
         }
         target = clampi(target, 4, 16); vc->deg = target;
         o = fdiv(target, 7); semi = chord->sc[fmod7(target)] + 12 * o;
-        m = 48 + b->set.key + semi + vc->oct + key_down(b);
+        m = 48 + b->pl.key + semi + vc->oct + key_down(b);
         shape = B ? (0.86f + 0.22f * sinf(3.14159265f * s32 / 32)) * (anchor ? 1.06f : len <= 2 ? 0.86f : 0.95f) * half_shape[half]
-                    * (1 + (rnd01(b) * 2 - 1) * 0.08f * b->set.human) * (1 + (n->w - 1) * fl) : 1;
+                    * (1 + (rnd01(b) * 2 - 1) * 0.08f * b->pl.human) * (1 + (n->w - 1) * fl) : 1;
         d = len * sixteenth * (B ? (cadence ? 1 : len <= 2 ? 0.62 : anchor ? 1 : 0.88) : 0.95);
         v = clampf(gain_mul * shape, 0, 1.2f);
         if (v < 0.02f) return;
@@ -348,11 +459,12 @@ static void play_voice(MdBand *b, Voice *vc, double t, int step_in_phrase, const
         if (fl > 0 && lane == MD_LAY_LEAD && vc == &b->lead) {
             float r = rnd01(b);
             if (b->orn_bar != b->bar) { b->orn_bar = b->bar; b->orn_n = 0; }
-            if (b->orn_n < 1) {   /* now and then: at most one a bar, about one every two bars at full Feel */
-                if (anchor && len >= 2 && r < 0.05f * fl) orn = 1;
-                else if (len >= 4 && r < 0.09f * fl) orn = 2;
-                else if (len >= 4 && !cadence && r < 0.13f * fl) orn = 3;
-                else if (r < 0.19f * fl) orn = 4;
+            if (b->orn_n < 1) {   /* now and then: at most one a bar, about one every two bars at full Feel (and Surprise as before) */
+                float of = fl * clampf(sfac(b), 0.15f, 2.2f);
+                if (anchor && len >= 2 && r < 0.05f * of) orn = 1;
+                else if (len >= 4 && r < 0.09f * of) orn = 2;
+                else if (len >= 4 && !cadence && r < 0.13f * of) orn = 3;
+                else if (r < 0.19f * of) orn = 4;
             }
         }
         if (orn == 1) {   /* a grace note just before, from a step above (or below) */
@@ -408,7 +520,7 @@ static int play_fill(MdBand *b, int step, double t)
 {
     int k, n;
     float rise;
-    if (!b->set.brain || !b->fill || step < b->fill_from) return 0;
+    if (!b->pl.brain || !b->fill || step < b->fill_from) return 0;
     k = step - b->fill_from; n = 16 - b->fill_from; rise = (float)(k + 1) / n;
     switch (b->fill) {
     case FILL_ROLL: snare(b, human_t(b, t, FL_SNARE, step), 0.3f + 0.7f * rise); if (step % 4 == 0) kick(b, t, 0.8f); rec_drum(b, K_SNARE, 0, 0.3f + 0.7f * rise, 0); return 1;
@@ -428,7 +540,7 @@ static int play_fill(MdBand *b, int step, double t)
     }
     return 0;
 }
-static int stop_time(const MdBand *b, int step) { return b->set.brain && b->fill == FILL_STOP && step > b->fill_from; }
+static int stop_time(const MdBand *b, int step) { return b->pl.brain && b->fill == FILL_STOP && step > b->fill_from; }
 
 static int due(int bb, float d) {   /* (state.melt, the game's meltdown, is never on here) */
     return (bb % 4 == 0 && fabsf(d) > 0.06f) || (bb % 2 == 0 && fabsf(d) > 0.2f); }
@@ -438,7 +550,7 @@ static void conduct_bar(MdBand *b)
     static const float dyn[4] = { 0.94f, 0.97f, 1.0f, 1.04f };
     int bb = b->bar;
     float target = b->intensity, nd;
-    if (!b->has_arr || !b->set.brain) { b->arr_i = target; b->has_arr = 1; b->fill = FILL_NONE; return; }
+    if (!b->has_arr || !b->pl.brain) { b->arr_i = target; b->has_arr = 1; b->fill = FILL_NONE; return; }
     b->dyn = dyn[bb % 4];
     if (due(bb, target - b->arr_i)) {
         static const int order[5] = { P_DRUMS, P_BASS, P_MEL, P_GUITAR, P_ARP };
@@ -464,10 +576,10 @@ static void conduct_bar(MdBand *b)
     else if (due(bb + 1, nd)) {
         if (nd > 0) { static const int f[3] = { FILL_ROLL, FILL_TOMS, FILL_KICKSNARE }; b->fill = f[pick_n(b, 3)]; b->fill_from = 8; }
         else { b->fill = FILL_DROP; b->fill_from = 12; }
-    } else if (bb % 8 == 7 && b->arr_i > 0.4f && rnd01(b) < 0.3f + 0.6f * b->set.fills) {
+    } else if (bb % 8 == 7 && b->arr_i > 0.4f && rnd01(b) < 0.3f + 0.6f * b->pl.fills) {
         static const int f[4] = { FILL_TOMS, FILL_ROLL, FILL_STOP, FILL_KICKSNARE };
         b->fill = f[pick_n(b, 4)]; b->fill_from = pick_n(b, 2) ? 12 : 8;
-    } else if (bb % 4 == 3 && b->arr_i > 0.45f && rnd01(b) < 0.35f * b->set.fills) { b->fill = FILL_PICKUP; b->fill_from = 12; }
+    } else if (bb % 4 == 3 && b->arr_i > 0.45f && rnd01(b) < 0.35f * b->pl.fills) { b->fill = FILL_PICKUP; b->fill_from = 12; }
     if (b->fill == FILL_ROLL || b->fill == FILL_TOMS || b->fill == FILL_KICKSNARE) b->crash_next = 1;
     b->lead_notes_bar = 0;
 }
@@ -476,7 +588,7 @@ static void conduct_bar(MdBand *b)
 static void play_step(MdBand *b, double t)
 {
     MdEngine *E = b->e;
-    const MdBandSet *S = &b->set;
+    const MdBandSet *S = &b->pl;
     int step = b->step % 16, bar = b->bar, B = S->brain, ac0 = b->acoustic > 0, ht = 0, phrase_step, stop_now, i;
     float fl = flourish(b);
     Chord chord = chord_at(b, bar);
@@ -492,13 +604,21 @@ static void play_step(MdBand *b, double t)
         b->crash_next = 0; b->kick_now = 0;
     }
     phrase_step = (bar % 8) * 16 + step;
-    if (step == 0) {
+    if (step == 0 || (step % 4 == 0 && S->follow && chord_sig(&chord) != b->pad_sig)) {
+        /* (following: a chord played mid-bar is taken from the next beat, the pad chord struck again for the rest of it) */
         chord_label(b, &chord, b->chord_name, sizeof b->chord_name);
+        b->pad_sig = chord_sig(&chord);
+        if (step) md_release_tag(E, PAD_TAG + b->pad_tag, 0.04f);   /* the chord it was gives way */
+        b->pad_tag = !b->pad_tag;
+        md_note_tag(E, PAD_TAG + b->pad_tag);
         if (S->mix[MD_LAY_PAD] > 0) for (i = 0; i < 3; i++) {
             int pm = 60 + S->key + chord.tones[i] + key_down(b);
-            note_ctx(b, MD_LAY_PAD, t, 1, 0); md_pad_note(E, t, pm, sx * 16, ac0 ? 0.8f : 1); note_done(b);
-            rec(b, MD_LAY_PAD, K_PAD, pm, 16, ac0 ? 0.8f : 1, 0, 0, NULL, 0, -1);
+            note_ctx(b, MD_LAY_PAD, t, 1, 0); md_pad_note(E, t, pm, sx * (16 - step), ac0 ? 0.8f : 1); note_done(b);
+            rec(b, MD_LAY_PAD, K_PAD, pm, (float)(16 - step), ac0 ? 0.8f : 1, 0, 0, NULL, 0, -1);
         }
+        md_note_tag(E, 0);
+    }
+    if (step == 0) {
         if (bar % 8 == 0 && I > 0.6f && !ac0 && !ht && !B) { crash(b, t, 0.9f); rec_drum(b, K_CRASH, 0, 0.9f, 0); }
     }
     /* drums */
@@ -666,14 +786,80 @@ MdBand *md_band_new(uint32_t seed)
     b->rng = seed ? seed : 1;
     for (i = 0; i < 8; i++) rnd01(b);
     md_band_default(&b->set);
+    blend_apply(b);
     b->intensity = 0.5f; b->filter = 0.5f; b->dyn = 1;
     md_band_reset(b);
     b->inst_turn = 0;   /* the voices are chosen when the clock starts (startMusic), with the turn starting at the first lead */
     return b;
 }
 void md_band_free(MdBand *b) { if (b) { free(b->cap); free(b); } }
-void md_band_set(MdBand *b, const MdBandSet *set) { b->set = *set; }
+void md_band_set(MdBand *b, const MdBandSet *set)
+{
+    int redraw = set->blend != b->set.blend || set->style != b->set.style;
+    if (!set->follow) md_band_follow_clear(b);
+    b->set = *set;
+    if (redraw) blend_draw(b); else blend_apply(b);
+}
 void md_band_drum_machine(MdBand *b, int on) { b->dm_on = on; }
+
+/* ---------------------------------------------------------------- follow */
+static void fchord_make(FChord *f, int root, const int *ivs, int n)
+{
+    static const int T[4] = { 3, 4, 2, 5 }, F[3] = { 7, 6, 8 }, V[3] = { 10, 11, 9 };
+    int i, k;
+    f->root = ((root % 12) + 12) % 12; f->third = 4; f->fifth = 7; f->sev = -1;
+    for (k = 0; k < 4; k++) { for (i = 0; i < n && ivs[i] % 12 != T[k]; i++) {} if (i < n) { f->third = T[k]; break; } }
+    for (k = 0; k < 3; k++) { for (i = 0; i < n && ivs[i] % 12 != F[k]; i++) {} if (i < n) { f->fifth = F[k]; break; } }
+    for (k = 0; k < 3; k++) { for (i = 0; i < n && ivs[i] % 12 != V[k]; i++) {} if (i < n) { f->sev = V[k]; break; } }
+}
+static void fchord_name(const FChord *f, char *o, size_t n)
+{
+    snprintf(o, n, "%s%s%s", NOTE[f->root], f->third == 3 ? (f->fifth == 6 ? "dim" : "m") : f->third == 2 || f->third == 5 ? "sus" : f->fifth == 8 ? "+" : "",
+             f->sev == 10 ? "7" : f->sev == 11 ? "maj7" : f->sev == 9 ? "6" : "");
+}
+void md_band_follow_chord(MdBand *b, int root, const int *ivs, int n)
+{
+    FChord f, all[16];
+    int eb, i, last;
+    if (!b->set.follow) return;
+    fchord_make(&f, root, ivs, n);
+    eb = b->bar + (b->step % 16 >= 13 ? 1 : 0);
+    if (!b->jam_on || eb - b->jam_last > 4 || eb < b->jam_start) {   /* a new progression */
+        if (!b->jam_on) flash(b, "The band follows your chords");
+        b->jam_on = 1; b->jam_start = b->jam_last = eb; b->jr[0] = f;
+        return;
+    }
+    last = b->jam_last - b->jam_start;
+    for (i = 0; i <= last; i++) all[i] = b->jr[i];
+    for (i = b->jam_last + 1; i < eb; i++) all[i - b->jam_start] = jam_at(b, i);   /* the bars between: as the band played them */
+    all[eb - b->jam_start] = f;
+    if (eb > b->jam_last) b->jam_last = eb;
+    last = b->jam_last - b->jam_start;
+    if (last >= 8) { int k = last - 7; for (i = 0; i < 8; i++) all[i] = all[i + k]; b->jam_start += k; last = 7; }   /* the last 8 bars */
+    for (i = 0; i <= last; i++) b->jr[i] = all[i];
+}
+void md_band_follow_clear(MdBand *b) { b->jam_on = 0; }
+int md_band_wants_pads(const MdBand *b) { return b->pl.follow == MD_FOLLOW_PADS; }
+void md_band_follow_pads(MdBand *b, const float *w)
+{
+    const int *M = MODES[b->pl.scale >= 0 && b->pl.scale < 6 ? b->pl.scale : 0];
+    float tot = 0, best = -1e9f;
+    int r, q, i, br = 0, bq = 0;
+    for (i = 0; i < 12; i++) tot += w[i];
+    b->pads_bar = b->bar + 1;
+    if (tot < 1) { b->pads_ok = 0; return; }   /* (a sixteenth's note at full level weighs 1) */
+    for (r = 0; r < 12; r++) for (q = 0; q < 2; q++) {   /* every major and minor chord: how well it fits the pads' notes */
+        int t3 = (r + (q ? 3 : 4)) % 12, t5 = (r + 7) % 12, ins = 0;
+        float sc = w[r] + 0.9f * w[t3] + 0.7f * w[t5] - 0.35f * (tot - w[r] - w[t3] - w[t5]);
+        for (i = 0; i < 7; i++) { int p = (M[i] + b->pl.key) % 12; ins += p == r || p == t3 || p == t5; }
+        if (ins == 3) sc += 0.08f * tot;   /* in the key */
+        if (b->pads_ok && b->pads_ch.root == r && (b->pads_ch.third == 3) == q) sc += 0.06f * tot;   /* as it was */
+        if (sc > best) { best = sc; br = r; bq = q; }
+    }
+    if (best < 0.2f * tot) { b->pads_ok = 0; return; }
+    b->pads_ch.root = br; b->pads_ch.third = bq ? 3 : 4; b->pads_ch.fifth = 7; b->pads_ch.sev = -1;
+    b->pads_ok = 1;
+}
 void md_band_get(const MdBand *b, MdBandSet *out) { *out = b->set; }
 
 /* startMusic: the bar count restarts, so the old notes go (they would be caught by mistake) */
@@ -685,13 +871,15 @@ void md_band_reset(MdBand *b)
     memset(b->lay_fade_d, 0, sizeof b->lay_fade_d);
     b->ncap = 0; b->cap_head = 0;
     b->orn_bar = -1; b->orn_n = 0; b->hat_trip = 0;
+    b->sub_bar = -1; b->pads_ok = 0; b->pad_sig = 0;
+    if (b->jam_on) { b->jam_last -= b->jam_start; b->jam_start = 0; }   /* your chords go on, from the top */
     start_voices(b);
 }
 
 /* updateState in steady mode (js/04-game.js), a step at a time, then playStep */
 void md_band_step(MdBand *b, MdEngine *e, double t, int step, int bar, int on)
 {
-    float dt = 60.0f / b->set.bpm / 4, I = b->set.inten, filt = 0.3f + 0.7f * b->set.inten;
+    float dt = 60.0f / b->pl.bpm / 4, I = b->pl.inten, filt = 0.3f + 0.7f * b->pl.inten;
     b->e = e; b->cur_t = t; b->step = step; b->bar = bar;
     b->intensity += (I - b->intensity) * (dt * 1.5f < 1 ? dt * 1.5f : 1);
     b->filter += (filt - b->filter) * (dt * 2 < 1 ? dt * 2 : 1);
@@ -706,24 +894,31 @@ void md_band_bar(MdBand *b, int bar)
     int at_phrase;
     b->bar = bar; b->step = 0;
     r->age++;
-    r->level = clampf(0.1f + 0.9f * powf((float)r->age / (b->set.evo > 0 ? b->set.evo : 1), 1.6f), 0.1f, 1);
-    if (r->age % 2 == 0) { Motif m; mutate(b, &r->motif, 0.25f, &m); r->motif = m; r->has_b = r->has_c = 0; }
+    r->level = clampf(0.1f + 0.9f * powf((float)r->age / (b->pl.evo > 0 ? b->pl.evo : 1), 1.6f), 0.1f, 1);
+    if (r->age % 2 == 0) { Motif m; mutate(b, &r->motif, clampf(0.25f * sfac(b), 0, 0.95f), &m); r->motif = m; r->has_b = r->has_c = 0; }
     if (b->has_out) { b->out.fade *= 0.55f; if (b->out.fade < 0.03f) b->has_out = 0; }
     at_phrase = bar % 8 == 0;
-    if (at_phrase && r->age >= b->set.evo) swap_voices(b);
+    if (bar % 2 == 0 && b->set.blend > 0 && b->set.blend < 1) blend_draw(b);   /* the style's patterns, for the next 2 bars */
+    if (at_phrase && r->age >= b->pl.evo) swap_voices(b);
+    if (b->pl.brain && b->pl.surprise > 0.4f && rnd01(b) < (b->pl.surprise - 0.4f) * 0.35f)   /* surprise: the lead leaps */
+        b->lead.deg += (rnd01(b) < 0.5f ? -1 : 1) * (3 + pick_n(b, 3));
+    if (b->pl.surprise > 0.5f && !follow_src(b, bar) && rnd01(b) < (b->pl.surprise - 0.5f) * 0.5f) {   /* and another chord, for a bar */
+        int e = PROGS[b->prog_idx][((bar % 8) + 8) % 8], d = e >= 100 ? e - 100 : e;
+        b->sub_e = fmod7(d + (rnd01(b) < 0.5f ? 2 : 5)); b->sub_bar = bar;
+    }
     if (b->acoustic > 0) { b->acoustic--; if (b->acoustic == 0) { b->last_was_acoustic = 1; flash(b, "Slamming back in"); } }
-    else if (b->set.brain ? b->acoustic_next && at_phrase
-                          : at_phrase && bar > 0 && b->set.ac_freq > 0 && rnd01(b) < b->set.ac_freq * 0.35f && b->intensity < 0.9f) {
+    else if (b->pl.brain ? b->acoustic_next && at_phrase
+                          : at_phrase && bar > 0 && b->pl.ac_freq > 0 && rnd01(b) < b->pl.ac_freq * 0.35f && b->intensity < 0.9f) {
         b->acoustic_next = 0; b->acoustic = 8; flash(b, "Acoustic moment");
-    } else if (b->set.brain && bar % 8 == 7 && b->set.ac_freq > 0 && rnd01(b) < b->set.ac_freq * 0.35f && b->intensity < 0.9f) b->acoustic_next = 1;
+    } else if (b->pl.brain && bar % 8 == 7 && b->pl.ac_freq > 0 && rnd01(b) < b->pl.ac_freq * 0.35f && b->intensity < 0.9f) b->acoustic_next = 1;
     conduct_bar(b);
-    if (at_phrase && bar > 0 && rnd01(b) < b->set.prog_evo) b->prog_idx = (b->prog_idx + 1 + (int)(rnd01(b) * (NPROG - 1))) % NPROG;
+    if (at_phrase && bar > 0 && rnd01(b) < b->pl.prog_evo) b->prog_idx = (b->prog_idx + 1 + (int)(rnd01(b) * (NPROG - 1))) % NPROG;
 }
 
 void md_band_info(const MdBand *b, MdBandInfo *o)
 {
     int on[5];
-    float I = b->set.brain && b->has_arr ? b->arr_i : b->intensity;
+    float I = b->pl.brain && b->has_arr ? b->arr_i : b->intensity;
     memset(o, 0, sizeof *o);
     snprintf(o->chord, sizeof o->chord, "%s", b->chord_name);
     { Chord nx = chord_at(b, b->bar + 1); chord_label(b, &nx, o->next, sizeof o->next); }
@@ -740,6 +935,20 @@ void md_band_info(const MdBand *b, MdBandInfo *o)
         if (on[P_MEL]) o->layers |= (1u << MD_LAY_LEAD) | (1u << MD_LAY_RISE);
         if (on[P_ARP]) o->layers |= 1u << MD_LAY_ARP;
         if (on[P_GUITAR]) o->layers |= 1u << MD_LAY_GUITAR;
+    }
+    o->following = follow_src(b, b->bar);
+    if (o->following == 2) o->next[0] = 0;   /* (the pads' next chord isn't known until their next bar) */
+    if (b->pl.follow && b->jam_on) {   /* your chords as the band loops them, a change at a time */
+        int L = jam_len(b), i, n = 0;
+        char nm[12], prev[12] = "";
+        for (i = 0; i < L; i++) {
+            FChord f = jam_at(b, b->jam_start + i);
+            fchord_name(&f, nm, sizeof nm);
+            if (!strcmp(nm, prev)) continue;
+            n += snprintf(o->prog + n, sizeof o->prog - (size_t)n, "%s%s", n ? " " : "", nm);
+            if (n >= (int)sizeof o->prog) break;
+            strcpy(prev, nm);
+        }
     }
     o->msgs = b->msgs; o->msg = b->msg ? b->msg : "";
 }
@@ -815,7 +1024,7 @@ static void put_str(Buf *b, const char *s)
 char *md_band_catch(const MdBand *b, int bars, int bar, const char *name, size_t *len, char *err, size_t errlen)
 {
     static const char *const SCALES[6] = { "aeolian", "harmonic", "phrygian", "dorian", "mixolydian", "ionian" };
-    const MdBandSet *S = &b->set;
+    const MdBandSet *S = &b->pl;
     int end = bar, start = bar - bars < 0 ? 0 : bar - bars, a0, a1, lane, i, any = 0, first;
     int start_i = (b->cap_head - b->ncap + CAP_N) % CAP_N;
     unsigned has = 0;

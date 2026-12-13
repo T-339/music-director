@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "6.2"
+#define BUILD "6.3"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -1485,7 +1485,7 @@ static void shots(const char *dir)
                 { S_PADS, "XddrrA", "edit-notes" }, { S_PADS, "XddrrA1ddd", "edit-options" },
                 { S_COMPOSE, "1dddddddd", "compose-copy" }, { S_COMPOSE, "1ddddddddddddrA", "compose-from" },
                 { S_COMPOSE, "1rrr1", "compose-pad" }, { S_COMPOSE, "1l1BuBYd", "compose-drums" }, { S_CATCHES, "dA", "catch-layer" },
-                { S_SONG, "L", "master" }, { S_SONG, "R", "songs" }, { S_CATCHES, "AuA", "catch-delete" } };
+                { S_SONG, "L", "master" }, { S_SONG, "R", "songs" }, { S_CATCHES, "AuA", "catch-delete" }, { S_BAND, "B", "band-style" } };
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
                 FILE *f;
                 const char *q;

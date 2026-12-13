@@ -493,6 +493,105 @@ out:
     md_song_free(S);
 }
 
+/* Build 6.3: the band follows your chords (and loops them), follows the pads, blends in a style, and saves its
+   Band style settings */
+static int band_lane_notes(MdBand *B, int from, int lane)
+{
+    static MdBandNote nt[4096];
+    int n = md_band_notes(B, from, nt, 4096), i, k = 0;
+    for (i = 0; i < n; i++) if (nt[i].lane == lane) k++;
+    return k;
+}
+static void build63(const char *text, size_t len)
+{
+    char err[200], *t2;
+    size_t n2;
+    MdSong *S = md_song_load(text, len, err, sizeof err), *S2;
+    MdBand *B;
+    MdBandSet bs, b2;
+    MdBandInfo bi;
+    MdSongInfo inf;
+    double bar;
+    int ivs_maj[3] = { 0, 4, 7 }, ivs_min[3] = { 0, 3, 7 }, i, a = -1, from, g_sus, g_style;
+    if (!S) { CHECK(0, "Build 6.3: the backup loads (%s)", err); return; }
+    md_song_info(S, &inf);
+    bar = 60.0 / inf.bpm * 4;
+    E = md_create(44100, 32, 7);
+    P = md_player_new(E, S, 7);
+    B = md_player_band_get(P);
+    md_band_get(B, &bs);
+    CHECK(bs.follow == MD_FOLLOW_CHORDS && bs.blend == 0 && bs.surprise > 0.34f && bs.surprise < 0.36f, "Band style starts as: follows your chords, no style blended in, surprise 35%%");
+    bs.inten = 0.9f; md_band_set(B, &bs);
+    md_player_band(P, 1);
+    play(bar * 2.3);
+    md_band_follow_chord(B, 2, ivs_maj, 3);   /* D */
+    play(bar * 0.4);
+    md_band_info(B, &bi);
+    CHECK(!strcmp(bi.chord, "D") && bi.following == 1, "a chord played on Chords: the band takes it within a beat (%s)", bi.chord);
+    while (state().step % 16 != 2) play(bar / 64);   /* early in the next bar */
+    md_band_follow_chord(B, 6, ivs_min, 3);   /* F#m */
+    play(bar * 0.4);
+    md_band_info(B, &bi);
+    CHECK(!strcmp(bi.chord, "F#m"), "and the next one (%s)", bi.chord);
+    play(bar * 6);
+    md_band_info(B, &bi);
+    CHECK(!strcmp(bi.prog, "D F#m") && bi.following == 1, "once you stop, it loops what you played (\"%s\")", bi.prog);
+    {
+        char c1[8], c2[8];
+        md_band_info(B, &bi); snprintf(c1, sizeof c1, "%s", bi.chord);
+        play(bar); md_band_info(B, &bi); snprintf(c2, sizeof c2, "%s", bi.chord);
+        CHECK(strcmp(c1, c2) && (!strcmp(c1, "D") || !strcmp(c1, "F#m")) && (!strcmp(c2, "D") || !strcmp(c2, "F#m")), "a bar of each, in turn (%s, %s)", c1, c2);
+    }
+    md_player_band(P, 0); play(0.5); md_player_band(P, 1); play(bar * 0.5);
+    md_band_info(B, &bi);
+    CHECK(!strcmp(bi.chord, "D") && !strcmp(bi.prog, "D F#m"), "stopped and started again: your chords go on from the top (%s)", bi.chord);
+    md_band_get(B, &bs); bs.follow = MD_FOLLOW_OFF; md_band_set(B, &bs);
+    play(bar * 1.5);
+    md_band_info(B, &bi);
+    CHECK(bi.following == 0 && !bi.prog[0], "Follow off: the band's own chords again (%s)", bi.chord);
+    /* the pads */
+    for (i = 0; i < 16 && a < 0; i++) { MdPadInfo pi; if (md_song_pad(S, i, &pi) && pi.lane != MD_LAY_DRUMS) a = i; }
+    md_band_get(B, &bs); bs.follow = MD_FOLLOW_PADS; md_band_set(B, &bs);
+    if (a >= 0) md_player_pad_now(P, a);
+    play(bar * 3.5);
+    md_band_info(B, &bi);
+    CHECK(a >= 0 && bi.following == 2, "Follow the pads: with pad %d playing, the band plays the pads' chord (%s)", a + 1, bi.chord);
+    if (a >= 0) md_player_pad_now(P, a);
+    md_player_stop_pads(P);
+    /* a style blended in: Metal's galloping guitar in place of your sustained one */
+    md_band_get(B, &bs); bs.follow = MD_FOLLOW_OFF; bs.rhythm = MD_RHY_SUSTAIN; bs.style = MD_BSTYLE_METAL; bs.blend = 0; bs.inten = 0.9f; md_band_set(B, &bs);
+    play(bar * 2);
+    from = state().step; play(bar * 4); g_sus = band_lane_notes(B, from, MD_LAY_GUITAR);
+    bs.blend = 1; md_band_set(B, &bs);
+    play(bar * 2);
+    from = state().step; play(bar * 4); g_style = band_lane_notes(B, from, MD_LAY_GUITAR);
+    CHECK(g_sus <= 12 && g_style >= 36, "blended all the way to Metal, the guitar gallops (%d notes in 4 bars, against %d)", g_style, g_sus);
+    md_band_get(B, &b2);
+    CHECK(b2.rhythm == MD_RHY_SUSTAIN, "and your own guitar setting is kept underneath");
+    /* surprise and memory at the most, for a long while */
+    bs.blend = 0.5f; bs.surprise = 1; bs.memory = 1; bs.style = MD_BSTYLE_FUNK; md_band_set(B, &bs);
+    play(bar * 48);
+    from = state().step; play(bar * 4);
+    CHECK(band_lane_notes(B, from, MD_LAY_LEAD) + band_lane_notes(B, from, MD_LAY_RISE) > 4, "surprise and memory at 100%%, 52 bars: the melodies still play");
+    md_player_band(P, 0);
+    md_player_free(P); md_destroy(E); P = NULL; E = NULL;
+    /* saved with the song */
+    md_band_get(md_player_band_get(P = md_player_new(E = md_create(44100, 32, 7), S, 7)), &bs);
+    bs.style = MD_BSTYLE_BOSSA; bs.blend = 0.4f; bs.follow = MD_FOLLOW_PADS; bs.surprise = 0.7f; bs.memory = 0.2f;
+    CHECK(md_song_set_band(S, &bs) == 1, "Band style changed: something to save");
+    t2 = md_song_save(S, text, len, 0, &n2, err, sizeof err);
+    S2 = t2 ? md_song_load(t2, n2, err, sizeof err) : NULL;
+    if (S2) {
+        const MdBandSet *l = md_song_band(S2);
+        CHECK(l->style == MD_BSTYLE_BOSSA && fabsf(l->blend - 0.4f) < 1e-6f && l->follow == MD_FOLLOW_PADS && fabsf(l->surprise - 0.7f) < 1e-6f &&
+              fabsf(l->memory - 0.2f) < 1e-6f, "saved and loaded: Bossa nova 40%%, follow the pads, surprise 70%%, memory 20%%");
+        md_song_free(S2);
+    } else CHECK(0, "saved and loaded (%s)", err);
+    free(t2);
+    md_player_free(P); md_destroy(E); P = NULL; E = NULL;
+    md_song_free(S);
+}
+
 int main(int argc, char **argv)
 {
     char err[200];
@@ -1021,6 +1120,7 @@ done:
     build54(text, len);
     build55(text, len);
     build56(text, len);
+    build63(text, len);
     {   /* the shelf's Delete (Build 5.8; Build 6.1: pads playing it keep it, off the shelf) */
         MdSong *D = md_song_load(text, len, err, sizeof err);
         if (D) {
