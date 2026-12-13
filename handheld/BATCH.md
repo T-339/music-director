@@ -36,20 +36,39 @@ straight away instead.
    at least a stronger "Sure?"); moving the file to a Deleted folder in Home instead of removing it, so a mistake can
    be undone from the PC; what happens to the numbering when Song 2 of 3 goes (keep the names, New song takes the next
    free number); the list's hints; the README.
-4. **Chords screen: play single notes, and a choice of sounds** (Terry, 13 December, on Build 6.3). Known: the eight
-   buttons (D-pad and Y, X, A, B) always play whole chords, I to vii° and I an octave up. The only single note is the
-   Bass sound, which plays each chord's root. There is already a choice of sounds, but it's tucked away: R2 tapped on
-   its own (or Select) opens Chord settings, where **Sound** picks one of six (Pad, Guitar, Acoustic, Lead, Bass, Arp)
-   and **Instrument** that sound's instrument (the synth ones, then the sampled ones, `ch_opts`). Terry may not have
-   found it, or it may be too few or too slow to reach while playing. Needs: a Notes mode where the eight buttons play
-   the key's scale notes one at a time (1 to 7 and the octave, as the chord buttons are laid out), with R2 + Up/Down
-   for the octave as now, recorded into a take as the chords are; and a quick way to change the sound while playing.
-   Think about: how to switch between Chords and Notes (a button, say L2 tapped, or a row in Chord settings), and the
-   screen saying which; what R1's ring and L2's inversions do in Notes mode (perhaps R1 + a direction for sharps and
-   flats, or a second octave); held notes ringing on while others are played, so a melody can overlap; the band
-   following (single notes aren't chords: leave its chord alone, or work one out from the notes as with the pads);
-   which sounds to offer (all 128 sampled instruments, as Compose's Sound does with X, and the band's synth leads);
-   showing the sound's name on the screen, and changing it there (say Select + Left/Right) without opening settings.
+4. **Chords screen: new controls (HiChord style), single notes, and a choice of sounds** (Terry, 13 December, on
+   Build 6.3). Known: the eight buttons (D-pad and Y, X, A, B) always play whole chords, I to vii° and I an octave up.
+   R1 held opens a ring of changes (Up swap major/minor, Up-right dominant 7th, Right 7th, Down-right 9th, Down sus4,
+   Down-left 6th, Left diminished, Up-left augmented). L2 gives inversions, R2 + Up/Down the octave, and R2 tapped (or
+   Select) opens Chord settings. The only single note is the Bass sound, which plays each chord's root. There is
+   already a choice of sounds, but it's tucked away in Chord settings: **Sound** picks one of six (Pad, Guitar,
+   Acoustic, Lead, Bass, Arp), **Instrument** that sound's instrument (the synth ones, then the sampled ones,
+   `ch_opts`).
+   Terry's new layout (his follow-up), like the HiChord's joystick and buttons:
+   - **The D-pad is the joystick**: held in a direction (diagonals too), it changes the chord, as R1's ring does now
+     (Up swap major/minor, Up-right dominant 7th, and so on). Let go: the plain chord. The ring and R1 held for it go.
+   - **The face buttons play the scale's degrees**: Y, X, A, B the first four (I, ii, iii, IV), and **holding R** shifts
+     them to the other four (V, vi, vii°, I an octave up). R1 is the natural "R", as it's free once the ring goes.
+   - **Single notes**: the same buttons play the scale's notes one at a time, in a Notes mode.
+   - **Sounds**: a quick way to change the sound while playing, its name on the screen.
+   Needs: the controls above. Chords and notes are recorded into a take as now. The screen redrawn: four face tiles
+   that change while R is held, and the joystick's eight directions with the change each gives, lit while held.
+   Think about:
+   - whether the face buttons play chords (as the HiChord does, with the D-pad changing them) and a Notes mode
+     switches them to single notes. That's the reading here; check with Terry.
+   - how to switch between Chords and Notes (L2 tapped, say), and what L2's inversions move to.
+   - R2 + Up/Down for the octave still, now the D-pad is the joystick: it works while R2 is held, but R2 + a diagonal
+     must not change the chord.
+   - a joystick direction held before or after the button (the HiChord takes either; a change while the chord sounds
+     plays it again, as R1 + a direction does now).
+   - in Notes mode, what the D-pad does: sharps and flats (Left/Right), or a second octave (Up/Down).
+   - held notes ringing on while others are played, so a melody can overlap.
+   - the band following: single notes aren't chords, so leave its chord alone, or work one out from the notes as
+     with the pads.
+   - the sounds to offer: all 128 sampled instruments as Compose's Sound does with X, and the band's synth leads.
+     Change them on the screen (Select + Left/Right, say) without opening settings.
+   - the Chord settings rows that stay (key, scale, octave, play mode, rate, voice leading); the README's Chords table
+     rewritten; the screen shots.
 
 ## Done
 
