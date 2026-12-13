@@ -6,7 +6,22 @@ straight away instead.
 
 ## Waiting
 
-Nothing yet.
+1. **The "chords screen" doesn't record anywhere** (Terry, 13 December): "I can't loop or save anything to catches or
+   pads". Known: there's no screen called Chords, so this needs Terry to say which one. It could be Compose (the
+   Chords option; Compose saves with R1, Save to a free pad), or Band (the big chord letter; R2 catches the last
+   bars). Whichever it is: loop it, and save to Catches and to a pad.
+2. **The drum machine won't let you set the tempo** (Terry). Known: the handheld has no tempo control anywhere. The
+   tempo is the song's (`st.bpm`, 142 in Terry's song), shown in the top bar. Each drum style's "about N bpm" is only
+   a label. Needs: a tempo setting (Drums, and probably Band and Settings), saved as `st.bpm`, heard at once by the
+   band, the pads and the drum machine.
+3. **Compose: hold a button for a longer note** (Terry's wish). The longer the button is held, the longer the note,
+   instead of choosing the length with R2 first. Think about: steps counted at the song's tempo while held; what
+   happens with the line moving on; a quick tap still giving the current length; chords (Pad part) and drums.
+4. **Song: record into a new song** (Terry). Recording only offered A or B, and both already hold their own
+   recordings. Known: the Record pop-up (L2 on Pads) lists the sections there are, then "New section C" (up to H),
+   so a new section should have been offered below A and B. Check it shows and can be reached. A whole new song is
+   bigger: the handheld, like the phone, has one song per backup. Needs: a way to start a new song (keeping the old
+   one), perhaps a list of songs.
 
 ## Done
 
