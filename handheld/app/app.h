@@ -40,6 +40,13 @@ void app_set_output(int mode);   /* app.out_mode */
 /* Save the handheld's changes as a backup the phone can load (music-director-backup-handheld.json in the home
  * folder). Returns 0 when saved; msg says what happened, for a toast. */
 int app_save(char *msg, size_t n);
+/* Songs: each is a backup file in the home folder (the handheld's own: Song 1 is music-director-backup-handheld.json,
+ * then music-director-song-2.json ...; others, such as a backup from the phone, are opened but never written to). */
+typedef struct { char file[96]; long mtime; int own, num; } AppSong;
+int app_songs(AppSong *out, int max);                          /* the handheld's songs first, in order */
+void app_song_name(const char *file, char *o, size_t n);       /* "Song 2", or the file's name */
+int app_song_new(char *msg, size_t n);    /* saves this song, then a new one with the same pads and catches, an empty song line */
+int app_song_open(const char *file, char *msg, size_t n);   /* saves this song, then opens that one. 0 when done */
 void app_quit(void);
 /* Get a sampled sound (MD_GM + n, MD_GMD + n) ready in the background; its stand-in plays until then.
  * Returns 1 if it is ready already. */

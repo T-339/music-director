@@ -352,6 +352,9 @@ int md_drum_style_kit(int style);
 void md_song_drums(const MdSong *s, int *style, int *kit);
 int md_song_set_drums(MdSong *s, int style, int kit);   /* 1 if it changed, -1 out of memory */
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
+/* The tempo (st.bpm), 40 to 240: the song's clock, the band, the drum machine and the echo time follow it at once
+ * (the step playing finishes first), and md_song_save writes it. p may be NULL. Hold the player's lock. */
+void md_player_set_bpm(MdPlayer *p, MdSong *s, float bpm);
 
 /* The band (md_band.h: the composer and band brain), on the player's clock, so it plays in time with the pads. Start or
  * stop it (the clock starts with it; it stops with the band if nothing else plays). Playing the song or a section, a

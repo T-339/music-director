@@ -135,13 +135,32 @@ static struct {
     int btn, btn_idx;            /* the button whose chord is sounding, and its chord (0-7), -1 none */
     int tag, tagn;               /* its notes' tag (md_note_tag), and the last tag given */
     int arp, arp_i, arp_last; double arp_t;   /* an arpeggio or repeat going: its next note and when (engine time) */
+    int arp_grid; double grid0;  /* the clock running: arp notes after the first fall on its steps (grid0: engine time of step 0) */
     double t_on; float rel_tc; int rel_wait;  /* when the chord started (engine time); let go of too soon: let go at t_on + 0.1 */
     int notes[5], nnotes, prev[5], nprev;     /* the chord's notes; the last chord's (voice leading) */
     Chord cur; int cur_inv, have_cur;
-    int rec, rec_n, rec_saved;   /* recording into Compose: chords so far */
+    int rec_n;                   /* a take's chords so far (the REC chip) */
     int set_row;                 /* the settings panel's row, kept for next time */
 } CH;
+/* a Chords take (batch 1, after Build 5.9): every note played while recording, with when it started and stopped, so it
+   can go round as a loop, be kept as a catch (and put on a free pad), or give its chords to Compose */
+#define TKMAX 2048
+typedef struct { double on, off; float v, d; int m, tag, part; char inst[10]; } TkNote;   /* d: a set length in steps (arps), 0 held */
+typedef struct { double on; int root, minor; char name[16]; } TkChord;
+static struct {
+    int on, clock, have, kept, n, nc, zero, bars, looping;
+    double t0, ss, t_end;        /* engine time of the clock's step 0 (or the first note), seconds a step, when it stopped */
+    char kept_name[32];
+    TkNote ev[TKMAX];
+    TkChord ch[128];
+} TK;
 static void ch_leave(void);
+static void tk_add(int m, double steps, float v, double at);
+static void tk_off(int tag, double now);
+static void tk_drop(void);
+static double g_tnow;
+static void hold_tick(double t);
+static void hold_end(double t);            /* the screen's time at the last poll (for toasts from where it isn't passed) */
 static void ch_init(void);
 static void ch_tick(void);
 static void ch_context(char *o, size_t n);
@@ -279,6 +298,7 @@ static void meters_take(double t)
 static void am_tick(double t);
 void scr_poll(double t)
 {
+    g_tnow = t;
     media_poll(t);
     { int p; for (p = 0; p <= NPART + 1; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
     S.have = 0;
@@ -286,6 +306,7 @@ void scr_poll(double t)
     app_lock(); md_player_state(app.player, &S.ps); md_player_dm_state(app.player, &S.dm.st); S.heard = app_heard_step(&S.ps); app_unlock();
     S.have = 1;
     ch_tick();   /* Chords' arpeggio, a little ahead */
+    hold_tick(t);   /* a note button held in Compose */
     if (app.song) { meters_take(t); am_tick(t); }
     if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
         static int was = -1;
@@ -729,8 +750,8 @@ static void draw_drums(UiCanvas *c, double t)
     static const char *pl[4] = { "Ending", "Verse B", "Fill", "Verse A" };   /* B, Y, X, A */
     int bh = body_h(), i, dw, hot[4], style = 0, kit = -1, st = -1, playing;
     const MdDrumState *d = &S.dm.st;
-    Row r[4];
-    char v[4][64], nx[96], big[32], hb[200], sub[40];
+    Row r[5];
+    char v[5][64], nx[96], big[32], hb[200], sub[40], tsub[40];
     (void)t;
     if (!app.song) { no_song(c, bh); return; }
     md_song_drums(app.song, &style, &kit);
@@ -762,19 +783,21 @@ static void draw_drums(UiCanvas *c, double t)
         tmp.cx1 = tmp.cx0;
         diamond(&tmp, 0, 0, pl, hot, &dw);
     }
-    snprintf(v[0], sizeof v[0], "%s " UI_LEFT UI_RIGHT, md_drum_style_name(style));
-    if (kit < 0) snprintf(v[1], sizeof v[1], "style's " UI_LEFT UI_RIGHT);   /* the kit's name goes beside "Kit" */
-    else snprintf(v[1], sizeof v[1], "%s " UI_LEFT UI_RIGHT, kit_label(kit));
-    r[0] = row("Style", v[0]); r[1] = row("Kit", v[1]);
-    r[2] = row("Intro", d->intro ? "on" : "off"); r[3] = row("Auto fill", d->autofill ? "on" : "off");
+    snprintf(v[0], sizeof v[0], "%.0f bpm " UI_LEFT UI_RIGHT, app.bpm);
+    snprintf(v[1], sizeof v[1], "%s " UI_LEFT UI_RIGHT, md_drum_style_name(style));
+    if (kit < 0) snprintf(v[2], sizeof v[2], "style's " UI_LEFT UI_RIGHT);   /* the kit's name goes beside "Kit" */
+    else snprintf(v[2], sizeof v[2], "%s " UI_LEFT UI_RIGHT, kit_label(kit));
+    r[0] = row("Tempo", v[0]); r[1] = row("Style", v[1]); r[2] = row("Kit", v[2]);
+    r[3] = row("Intro", d->intro ? "on" : "off"); r[4] = row("Auto fill", d->autofill ? "on" : "off");
     snprintf(sub, sizeof sub, "about %d bpm", md_drum_style_bpm(style));
-    r[0].sub = sub;
-    if (kit < 0) r[1].sub = kit_label(md_drum_style_kit(style));
-    r[2].sub = "a lead-in bar"; r[3].sub = "between verses";
-    list_panel(c, r, 4, S.dm.row, 3, 68, 314 - dw - 8, 4 * scr_row_h() + 6);
+    snprintf(tsub, sizeof tsub, "the song's: L2 R2 by 5");
+    r[0].sub = tsub; r[1].sub = sub;
+    if (kit < 0) r[2].sub = kit_label(md_drum_style_kit(style));
+    r[3].sub = "a lead-in bar"; r[4].sub = "between verses";
+    list_panel(c, r, 5, S.dm.row, 3, 68, 314 - dw - 8, 5 * scr_row_h() + 6);
     diamond(c, 317 - dw, 70, pl, hot, NULL);
     {
-        int y = 68 + 4 * scr_row_h() + 10, lines = (bh - 2 - y) / ui_lh(th.hint);   /* only what fits above the hints */
+        int y = 68 + 5 * scr_row_h() + 10, lines = (bh - 2 - y) / ui_lh(th.hint);   /* only what fits above the hints */
         if (lines >= 4)
             ui_wrap(c, 9, y, 300, lines, th.hint, C_DIM, "The drums keep time with the pads and the band, and take over the band's own drums while they play. "
                     "Recording a section (L2 on Pads) records them too, fills and all. The style and kit are the song's, and are saved with it.");
@@ -900,6 +923,19 @@ static void media_poll(double t)
 
 static int clamp(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
 
+/* the song's tempo (Drums and Settings): everything follows it at once, and it's saved with the song */
+static void set_tempo(float bpm, double t)
+{
+    char m[64];
+    if (!app.song) return;
+    app_lock();
+    md_player_set_bpm(app.player, app.song, bpm);
+    md_song_info(app.song, &g_inf);
+    app.bpm = g_inf.bpm;
+    app_unlock();
+    snprintf(m, sizeof m, "Tempo %.0f bpm", app.bpm);
+    scr_toast(m, t);
+}
 static void press_partsound(int b, double t);
 static void press_bandfx(int b, double t);
 static void press_snd_list(int b, double t);
@@ -1008,24 +1044,25 @@ static void press_drums(int b, double t)
     }
     if (b == B_X) { if (!d.on) { scr_toast("Start the drums first", t); return; } app_lock(); md_player_dm_fill(app.player); app_unlock(); return; }
     if (b == B_B) { if (!d.on) return; app_lock(); md_player_dm_end(app.player); app_unlock(); scr_toast("The ending, then the drums stop", t); return; }
-    if (b == B_UP) S.dm.row = (S.dm.row + 3) % 4;
-    else if (b == B_DOWN) S.dm.row = (S.dm.row + 1) % 4;
+    if (b == B_UP) S.dm.row = (S.dm.row + 4) % 5;
+    else if (b == B_DOWN) S.dm.row = (S.dm.row + 1) % 5;
     else if (b == B_LEFT || b == B_RIGHT || b == B_L2 || b == B_R2) {
         int dd = b == B_RIGHT || b == B_R2 ? 1 : -1, n = md_drum_styles(), k, nk = (int)(sizeof DM_KITS / sizeof DM_KITS[0]), at = 0;
-        if (S.dm.row == 0) {
+        if (S.dm.row == 0) { set_tempo((float)(floor(app.bpm + 0.5) + dd * (b == B_L2 || b == B_R2 ? 5 : 1)), t); return; }
+        if (S.dm.row == 1) {
             style = (style + dd + n) % n;
             app_lock(); md_song_set_drums(app.song, style, kit); app_unlock();
             snprintf(m, sizeof m, "%s (about %d bpm), from the next bar", md_drum_style_name(style), md_drum_style_bpm(style));
             scr_toast(m, t);
-        } else if (S.dm.row == 1) {
+        } else if (S.dm.row == 2) {
             for (k = 0; k < nk; k++) if (DM_KITS[k] == kit) at = k;
             kit = DM_KITS[(at + dd + nk) % nk];
             app_lock(); md_song_set_drums(app.song, style, kit); app_unlock();
             if (kit >= MD_GMD) { g_want_code[NPART] = kit; g_want_t[NPART] = t; }
         } else {
-            app_lock(); md_player_dm_options(app.player, S.dm.row == 2 ? !d.intro : d.intro, S.dm.row == 3 ? !d.autofill : d.autofill); app_unlock();
+            app_lock(); md_player_dm_options(app.player, S.dm.row == 3 ? !d.intro : d.intro, S.dm.row == 4 ? !d.autofill : d.autofill); app_unlock();
         }
-    } else if (b == B_A && S.dm.row >= 2) { /* (A is Verse A) */ }
+    }
 }
 
 static void press_media(int b, double t)
@@ -2533,6 +2570,7 @@ static void ed_leave(void)
 void scr_arrived(int from, int to)
 {
     if (from == S_CHORDS && to != S_CHORDS) ch_leave();
+    if (from == S_COMPOSE) hold_end(g_tnow);
     if (to == S_CHORDS) { int code; ch_init(); code = md_gm_code(CH.inst[CH.part]); if (code >= MD_GM) app_gm_want(code); }
     {
     int pad = g_ps_back >= 0 ? g_ps_back : ED.on ? ED.pad : -1;
@@ -2953,9 +2991,95 @@ static void press_ed_pop(int b, double t)
     default: break;
     }
 }
+/* holding a note's button (batch 3, after Build 5.9): a quick tap writes the length chosen (R2); held, the note lasts as long
+   as the button is held, heard while it's held; a drum held repeats at the length chosen, like a drum machine's note repeat */
+#define HOLD_TAP 0.3             /* held less than this: a tap */
+static struct { int on, ed, idx, btn, len0, s, drums, hits, tag, tagn, total; double t0; } HOLD;
+static double hold_step_s(void) { return 60.0 / (app.bpm > 20 ? app.bpm : 100) / 4.0; }
+static void hold_sound(const char *ev)   /* a held note's sound, until it's let go of */
+{
+    MdEngine *E;
+    if (!app.player) return;
+    app_lock();
+    E = md_player_engine(app.player);
+    if (++HOLD.tagn <= 0) HOLD.tagn = 1;
+    HOLD.tag = 50000 + HOLD.tagn % 10000;   /* (well away from Chords' tags) */
+    md_note_tag(E, HOLD.tag);
+    md_player_play_now(app.player, ev, strlen(ev));
+    md_note_tag(E, 0);
+    app_unlock();
+}
+static void hold_begin(int ed, int idx, int b, int s0, int drums, int total, double t)
+{
+    HOLD.on = 1; HOLD.ed = ed; HOLD.idx = idx; HOLD.btn = b; HOLD.len0 = S.comp.len; HOLD.s = s0; HOLD.drums = drums; HOLD.hits = 0;
+    HOLD.total = total; HOLD.t0 = t; HOLD.tag = 0;
+}
+static void comp_event(const CNote *e, int rel, char *o, size_t n);
+static int hold_len(double t)   /* the length so far, in steps */
+{
+    double el = t - HOLD.t0;
+    int len = el < HOLD_TAP ? HOLD.len0 : (int)floor(el / hold_step_s() + 0.5);
+    if (len < 1) len = 1;
+    if (len > HOLD.total - HOLD.s) len = HOLD.total - HOLD.s;
+    if (len > 64) len = 64;
+    return len < 1 ? 1 : len;
+}
+static void ed_update(void);
+static void ed_keep(void);
+static void hold_tick(double t)   /* each frame while held: the note grows on the screen, a drum repeats */
+{
+    int len;
+    if (!HOLD.on) return;
+    if (t - HOLD.t0 < HOLD_TAP) return;
+    if (HOLD.drums) {   /* a hit at each length step the hold has reached */
+        int every = HOLD.len0 < 1 ? 1 : HOLD.len0, want = (int)floor((t - HOLD.t0) / (every * hold_step_s()));
+        while (HOLD.hits < want && HOLD.hits < 64) {
+            int s1 = HOLD.s + (HOLD.hits + 1) * every, k, had = 0;
+            if (s1 >= HOLD.total) { HOLD.hits = want; break; }
+            HOLD.hits++;
+            if (HOLD.ed) {
+                MdNote e = ED.ev[HOLD.idx];
+                for (k = 0; k < ED.n; k++) if (ED.ev[k].lane == e.lane && ED.ev[k].rel == s1 && ED.ev[k].drum == e.drum && ED.ev[k].m == e.m) had = 1;
+                if (!had && ED.n < EMAX) { e.rel = s1; e.src = -1; ED.ev[ED.n++] = e; ed_preview(&e); }
+            } else {
+                CNote e = CP.ev[HOLD.idx];
+                for (k = 0; k < CP.n; k++) if (CP.ev[k].part == e.part && CP.ev[k].s == s1 && CP.ev[k].m == e.m && CP.ev[k].x == e.x) had = 1;
+                if (!had && CP.n < CMAX) { e.s = s1; CP.ev[CP.n++] = e; comp_preview(&e); }
+            }
+            scr_ver++;
+        }
+        return;
+    }
+    len = hold_len(t);
+    if (HOLD.ed) { if (ED.ev[HOLD.idx].d != len) { ED.ev[HOLD.idx].d = len; scr_ver++; } }
+    else if (CP.ev[HOLD.idx].len != len) { CP.ev[HOLD.idx].len = len; scr_ver++; }
+}
+static void hold_end(double t)
+{
+    int len;
+    char m[48];
+    if (!HOLD.on) return;
+    hold_tick(t);
+    HOLD.on = 0;
+    if (HOLD.tag && app.player) { app_lock(); md_release_tag(md_player_engine(app.player), HOLD.tag, 0.08f); app_unlock(); }
+    HOLD.tag = 0;
+    if (HOLD.drums) {
+        if (!HOLD.ed && HOLD.hits) S.comp.cur = (HOLD.s + (HOLD.hits + 1) * HOLD.len0) % HOLD.total;
+        else if (!HOLD.ed) S.comp.cur = (HOLD.s + HOLD.len0) % HOLD.total;
+        if (HOLD.hits) { snprintf(m, sizeof m, "%d hits", HOLD.hits + 1); scr_toast(m, t); }
+    } else {
+        len = hold_len(t);
+        if (HOLD.ed) ED.ev[HOLD.idx].d = len; else CP.ev[HOLD.idx].len = len;
+        if (!HOLD.ed && CP.ev[HOLD.idx].part != 3) S.comp.cur = (HOLD.s + len) % HOLD.total;   /* (the pad's notes stack where they are) */
+        if (t - HOLD.t0 >= HOLD_TAP) { snprintf(m, sizeof m, "Held: %d step%s", len, len == 1 ? "" : "s"); scr_toast(m, t); }
+    }
+    if (HOLD.ed) ed_update(); else comp_update();
+    scr_ver++;
+}
 static void press_edit(int b, double t)
 {
     int i = b == B_B ? 0 : b == B_Y ? 1 : b == B_X ? 2 : b == B_A ? 3 : -1, k, total = ED.sh.bars * 16;
+    if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (!ed_valid(t)) return;
     if (S.pop == 15) { press_ed_pop(b, t); return; }
     if (i >= 0) {
@@ -2972,8 +3096,14 @@ static void press_edit(int b, double t)
         }
         if (had < 0 && ED.n >= EMAX) { scr_toast("That's as many notes as the editor holds", t); return; }
         ed_keep();
+        hold_end(t);   /* (another button still held: that note is finished first) */
         if (had >= 0) ED.ev[had] = ED.ev[--ED.n];   /* the same note again comes out */
-        else { ED.ev[ED.n++] = e; ed_preview(&e); }
+        else {
+            ED.ev[ED.n++] = e;
+            if (e.lane == MD_LAY_DRUMS) ed_preview(&e);
+            else { char ev[600]; MdNote x = e; x.d = 64; if (!md_song_note_json(app.song, ED.src, &x, ED.shift, ev, sizeof ev)) hold_sound(ev); }
+            hold_begin(1, ED.n - 1, b, e.rel, e.lane == MD_LAY_DRUMS, total, t);
+        }
         S.comp.flash = i; S.comp.ft = t;
         ed_update();
         return;
@@ -3238,6 +3368,7 @@ static void press_compose(int b, double t)
 {
     int i = b == B_B ? 0 : b == B_Y ? 1 : b == B_X ? 2 : b == B_A ? 3 : -1, k, total = CP.bars * 16;
     if (!app.song) return;
+    if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (ED.on) { press_edit(b, t); return; }
     if (S.pop == 11) { press_comp_pop(b, t); return; }
     if (S.comp.cur >= total) S.comp.cur = 0;
@@ -3254,10 +3385,15 @@ static void press_compose(int b, double t)
             if (!each || (x->m == e.m && (part != 2 || e.m != MD_DRUM_TOM || x->x == e.x))) had = k;
         }
         if (had < 0 && CP.n >= CMAX) { scr_toast("That's as many notes as a composition holds", t); return; }
+        hold_end(t);   /* (another button still held: that note is finished first) */
         comp_keep();
         if (had >= 0) CP.ev[had] = CP.ev[--CP.n];   /* one note a step; a drum or a pad note again comes out */
-        if (!(each && had >= 0)) { CP.ev[CP.n++] = e; comp_preview(&e); }
-        if (part != 3) S.comp.cur = (S.comp.cur + S.comp.len) % total;   /* (the pad's notes stack where they are) */
+        if (!(each && had >= 0)) {   /* the cursor moves on when it's let go of (by the length held) */
+            CP.ev[CP.n++] = e;
+            if (part == 2) comp_preview(&e);
+            else { char ev[240]; CNote x = e; x.len = 64; comp_event(&x, 0, ev, sizeof ev); hold_sound(ev); }
+            hold_begin(0, CP.n - 1, b, e.s, part == 2, total, t);
+        } else if (part != 3) S.comp.cur = (S.comp.cur + S.comp.len) % total;
         S.comp.flash = i; S.comp.ft = t;
         comp_update();
         return;
@@ -3400,8 +3536,86 @@ static void draw_song(UiCanvas *c)
     if (S.pop == 5) hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " close");
     else if (S.pop == 6) hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " bar|" UI_EM "L2 R2" UI_EN " 8 bars|" UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " close");
     else if (S.sure == 2) hints(c, bh, UI_EM "Y" UI_EN " again: undo the last take|" UI_EM "B" UI_EN " keep it");
-    else hints(c, bh, S.song.area == 0 ? UI_EM "A" UI_EN " play|" UI_EM "X" UI_EN " add|" UI_EM "Y" UI_EN " take out|" UI_EM UI_TRD UI_EN " sections|" UI_EM "Start" UI_EN " song"
-                                       : UI_EM "A" UI_EN " loop|" UI_EM "X" UI_EN " its bars|" UI_EM "Y" UI_EN " undo take|" UI_EM "Start" UI_EN " stop|" UI_EM UI_TRU UI_EN " the order");
+    else if (S.pop == 4) hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " open it|" UI_EM "B" UI_EN " close");
+    else hints(c, bh, S.song.area == 0 ? UI_EM "A" UI_EN " play|" UI_EM "X" UI_EN " add|" UI_EM "Y" UI_EN " take out|" UI_EM "R2" UI_EN " songs|" UI_EM "Start" UI_EN " song"
+                                       : UI_EM "A" UI_EN " loop|" UI_EM "X" UI_EN " its bars|" UI_EM "Y" UI_EN " undo take|" UI_EM "R2" UI_EN " songs|" UI_EM "Start" UI_EN " stop");
+}
+
+/* Songs (R2 on Song, pop 4): each song a backup of its own; a new one keeps the pads and catches with an empty song line */
+#define MAXSONGS 24
+static AppSong g_songs[MAXSONGS];
+static int g_nsongs;
+static void draw_songs_pop(UiCanvas *c)
+{
+    Row r[MAXSONGS + 1];
+    static char lab[MAXSONGS][64], sub[MAXSONGS][48];
+    int k, bh = body_h(), w = 300, h, n = g_nsongs;
+    for (k = 0; k < n; k++) {
+        time_t tt = (time_t)g_songs[k].mtime;
+        struct tm *tm = localtime(&tt);
+        char when[32] = "";
+        int cur = !strcmp(g_songs[k].file, app.file);
+        app_song_name(g_songs[k].file, lab[k], sizeof lab[k]);
+        if (tm) strftime(when, sizeof when, "%d %b %H:%M", tm);
+        snprintf(sub[k], sizeof sub[k], "%s%s", cur ? "open now" : when, g_songs[k].own ? "" : cur ? ", from the phone" : ", the phone's");
+        r[k] = row(lab[k], NULL); r[k].sub = sub[k];
+        if (cur) { r[k].dot = 1; r[k].col = C_AMBER; }
+    }
+    r[n] = row(S.sure == 36 ? "Sure? This song is saved first. A again" : "New song", S.sure == 36 ? NULL : "same pads and catches");
+    h = scr_box_title_h() + (n + 1) * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Songs");
+    scr_rows(c, r, n + 1, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
+}
+static void press_songs_pop(int b, double t)
+{
+    char m[160];
+    int n = g_nsongs;
+    if (b == B_UP) { S.popsel = (S.popsel + n) % (n + 1); S.sure = 0; return; }
+    if (b == B_DOWN) { S.popsel = (S.popsel + 1) % (n + 1); S.sure = 0; return; }
+    if (b == B_B || b == B_R2) { S.pop = 0; S.sure = 0; return; }
+    if (b != B_A) return;
+    if (S.popsel == n) {
+        if (S.sure != 36) { S.sure = 36; return; }
+        S.sure = 0;
+        if (app_song_new(m, sizeof m)) { scr_toast(m, t); return; }
+        scr_toast(m, t);
+        return;
+    }
+    if (!strcmp(g_songs[S.popsel].file, app.file)) { S.pop = 0; scr_toast("That's the song you're in", t); return; }
+    {
+        char f[96];
+        snprintf(f, sizeof f, "%s", g_songs[S.popsel].file);
+        app_song_open(f, m, sizeof m);
+        scr_toast(m, t);
+    }
+}
+static void songs_open(void)
+{
+    int k;
+    g_nsongs = app_songs(g_songs, MAXSONGS);
+    S.pop = 4; S.sure = 0; S.popsel = 0;
+    for (k = 0; k < g_nsongs; k++) if (!strcmp(g_songs[k].file, app.file)) S.popsel = k;
+}
+/* another song: what's going on here ends first, then the screens start again with it */
+void scr_song_leaving(void)
+{
+    tk_drop();
+    if (TK.on) TK.on = 0;
+    HOLD.on = 0;
+    if (CH.tag) { CH.tag = 0; CH.arp = 0; CH.btn = -1; CH.btn_idx = -1; }
+    ed_end();
+}
+void scr_song_switched(void)
+{
+    char comp[sizeof S.comp], media[sizeof S.media];
+    memcpy(comp, &S.comp, sizeof comp); memcpy(media, &S.media, sizeof media);
+    memset(&S, 0, sizeof S);
+    memcpy(&S.comp, comp, sizeof comp); memcpy(&S.media, media, sizeof media);
+    S.band.catch_len = 4; S.band.solo = -1; S.last_bar = -1;
+    CP.with = -1;
+    real_init();
+    scr_ver++;
 }
 
 /* X on the song line: which section goes in after the picked block */
@@ -3619,7 +3833,7 @@ static void draw_swap_pop(UiCanvas *c)
 }
 
 static const char *BTNS[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select" };
-enum { SET_PADVOL, SET_OUT, SET_TEXT, SET_SLIDES, SET_SAVE, SET_FILE, SET_SOUND, SET_BUFFER, SET_BATTERY, SET_CARD, SET_BUTTONS, SET_QUIT, SET_COUNT };
+enum { SET_TEMPO, SET_PADVOL, SET_OUT, SET_TEXT, SET_SLIDES, SET_SAVE, SET_FILE, SET_SOUND, SET_BUFFER, SET_BATTERY, SET_CARD, SET_BUTTONS, SET_QUIT, SET_COUNT };
 
 static void draw_buttons(UiCanvas *c)
 {
@@ -3645,6 +3859,7 @@ static void draw_settings(UiCanvas *c, double t)
     (void)t;
     if (S.pop == 3) { draw_buttons(c); return; }
     for (i = 0; i < SET_COUNT; i++) v[i][0] = 0;
+    if (app.song) snprintf(v[SET_TEMPO], 100, "%.0f bpm " UI_LEFT UI_RIGHT, app.bpm); else snprintf(v[SET_TEMPO], 100, "no song");
     snprintf(v[SET_PADVOL], 100, "%d%% " UI_LEFT UI_RIGHT, (int)floorf(app.pad_vol * 100 + 0.5f));
     if (app.out_mode == 0) snprintf(v[SET_OUT], 100, "Auto: %s " UI_LEFT UI_RIGHT, app.out_spk ? "speaker" : "headphones");
     else snprintf(v[SET_OUT], 100, "%s " UI_LEFT UI_RIGHT, app.out_mode == 2 ? "Speaker" : "Headphones");
@@ -3661,6 +3876,7 @@ static void draw_settings(UiCanvas *c, double t)
     if (gb >= 0) snprintf(v[SET_CARD], 100, "%.1f GB free", gb); else snprintf(v[SET_CARD], 100, "unknown");
     snprintf(v[SET_BUTTONS], 100, UI_RIGHT);
     snprintf(v[SET_QUIT], 100, "%s", ch ? "saves first" : "");
+    r[SET_TEMPO] = row("Tempo", v[SET_TEMPO]); r[SET_TEMPO].sub = "L2 R2 by 5";
     r[SET_PADVOL] = row("Pads volume", v[SET_PADVOL]); r[SET_OUT] = row("Sound out", v[SET_OUT]); r[SET_TEXT] = row("Text", v[SET_TEXT]); r[SET_SLIDES] = row("Slides", v[SET_SLIDES]);
     r[SET_SAVE] = row("Save changes", v[SET_SAVE]); r[SET_FILE] = row("Backup", v[SET_FILE]);
     r[SET_SOUND] = row("Sound", v[SET_SOUND]); r[SET_BUFFER] = row("Sound buffer", v[SET_BUFFER]);
@@ -3696,8 +3912,9 @@ static void draw_rec_pop(UiCanvas *c)
     for (k = 0; k < n; k++) {
         int old = strchr(g_inf.sections, names[k]) != NULL, b = 0, j;
         for (j = 0; g_inf.sections[j]; j++) if (g_inf.sections[j] == names[k]) b = g_inf.section_bars[j];
-        snprintf(lab[k], sizeof lab[k], old ? "Section %c" : "New section %c", names[k]);
-        if (old) snprintf(sub[k], sizeof sub[k], "%d bars%s", b, strchr(g_inf.order, names[k]) ? "" : ", not in the song");
+        snprintf(lab[k], sizeof lab[k], old ? (b ? "Add to section %c" : "Section %c") : "New section %c", names[k]);
+        if (old && b) snprintf(sub[k], sizeof sub[k], "%d bars%s", b, strchr(g_inf.order, names[k]) ? "" : ", not in the song");
+        else if (old) snprintf(sub[k], sizeof sub[k], "empty%s", strchr(g_inf.order, names[k]) ? "" : ", not in the song");
         else snprintf(sub[k], sizeof sub[k], "joins the song");
         r[k] = row(lab[k], NULL); r[k].sub = sub[k];
     }
@@ -4332,6 +4549,8 @@ static void press_song(int b, double t)
     if (!app.song) return;
     if (S.pop >= 7) { press_cells(b, t); return; }
     if (S.pop == 6) { press_sec_pop(b, t); return; }
+    if (S.pop == 4) { press_songs_pop(b, t); return; }
+    if (b == B_R2) { if (S.have && S.ps.recording) { scr_toast("Stop recording first (L2 on Pads)", t); return; } songs_open(); return; }
     if (S.pop == 5) {   /* "+ A": in after the picked block, or at the end of an empty line; the ready-made lines; clear */
         int nr = add_rows();
         if (b != B_A) S.sure = 0;
@@ -4437,6 +4656,10 @@ static void press_settings(int b, double t)
     if (b == B_UP) { S.setup_row = (S.setup_row + SET_COUNT - 1) % SET_COUNT; return; }
     if (b == B_DOWN) { S.setup_row = (S.setup_row + 1) % SET_COUNT; return; }
     switch (S.setup_row) {
+    case SET_TEMPO:
+        if (b == B_L2 || b == B_R2) d = b == B_R2 ? 5 : -5;
+        if (d) set_tempo((float)(floor(app.bpm + 0.5) + d), t);
+        break;
     case SET_PADVOL:
         if (d) { float v = (float)((floor(app.pad_vol * 20.0 + 0.5) + d) / 20.0); app_set_pad_volume(v < 0 ? 0 : v > 1.5f ? 1.5f : v); }
         break;
@@ -4649,6 +4872,7 @@ static void ch_note(MdPlayer *p, int m, double steps, double at)
     if (CH.part == 4) m -= 24;   /* the bass, two octaves down (it plays only the root, but in arps and repeats) */
     ch_event(m, steps, v, ev, sizeof ev);
     md_player_play_at(p, ev, strlen(ev), at);
+    tk_add(m, steps, v, at);
 }
 static double ch_step_s(void) { return 60.0 / (app.bpm > 20 ? app.bpm : 100) / 4.0 * (CH.rate ? 1 : 2); }   /* 1/16 or 1/8 */
 
@@ -4685,6 +4909,7 @@ static void ch_tick(void)
         }
         CH.arp_i++;
         CH.arp_t += st;
+        if (CH.arp_grid) { double g = CH.grid0 + ceil((at + st * 0.5 - CH.grid0) / st) * st; if (g > at) CH.arp_t = g; }   /* in time with the pads and drums */
     }
     md_note_tag(E, 0);
     app_unlock();
@@ -4693,7 +4918,7 @@ static void ch_tick(void)
 /* the chord sounding stops (letting go of its button), fading as fast as the sound's own release */
 static void ch_stop(float tc)
 {
-    if (CH.tag && app.player) { app_lock(); md_release_tag(md_player_engine(app.player), CH.tag, tc); app_unlock(); }
+    if (CH.tag && app.player) { app_lock(); tk_off(CH.tag, md_time(md_player_engine(app.player))); md_release_tag(md_player_engine(app.player), CH.tag, tc); app_unlock(); }
     CH.tag = 0; CH.arp = 0; CH.btn = -1; CH.btn_idx = -1; CH.rel_wait = 0;
     scr_ver++;
 }
@@ -4705,47 +4930,223 @@ static void ch_let_go(float tc)   /* its button let go of: at once, or once it h
     ch_stop(tc);
 }
 
-/* recording: each chord played goes into Compose's own chords, a bar each */
-static void ch_record(const Chord *c, double t)
+/* ---- a take: recording what's played (Start), to loop, keep as a catch (on a free pad) or give its chords to Compose ---- */
+static void tk_add(int m, double steps, float v, double at)   /* a note played (holding the lock is fine: no allocation) */
 {
-    static const int BB[5] = { 1, 2, 4, 8, 16 };
-    int k;
-    if (!CH.rec || CH.rec_n >= 16) return;
-    if (CP.chords != OWN_CHORDS) CP.chords = OWN_CHORDS;
-    CP.own[CH.rec_n++] = c->root * 2 + ch_minor(c);
-    for (k = 0; k < 4 && BB[k] < CH.rec_n; k++) {}
-    CP.bars = BB[k];
-    for (k = CH.rec_n; k < CP.bars; k++) CP.own[k] = CP.own[k % CH.rec_n];   /* the bars left over go round again */
+    TkNote *e;
+    if (!TK.on || S.pop == 16 || TK.n >= TKMAX) return;
+    if (!TK.clock && !TK.n) TK.t0 = at;   /* free time: the take starts with its first note */
+    e = &TK.ev[TK.n++];
+    e->on = at; e->off = -1; e->v = v; e->d = steps < 500 ? (float)steps : 0; e->m = m; e->tag = CH.tag; e->part = CH.part;
+    snprintf(e->inst, sizeof e->inst, "%s", CH.inst[CH.part]);
+}
+static void tk_off(int tag, double now)   /* the chord with this tag let go of: its held notes end, and notes not started yet go */
+{
+    int i;
+    if (!tag) return;
+    for (i = 0; i < TK.n; i++) if (TK.ev[i].tag == tag && TK.ev[i].off < 0) {
+        if (TK.ev[i].on > now + 0.001) TK.ev[i].v = 0;   /* an arp note queued ahead that never sounded */
+        TK.ev[i].off = now;
+    }
+}
+static void tk_chord(const Chord *c, double at)
+{
+    TkChord *k;
+    if (!TK.on || S.pop == 16 || TK.nc >= 128) return;
+    if (!TK.clock && !TK.n && !TK.nc) TK.t0 = at;
+    k = &TK.ch[TK.nc++];
+    k->on = at; k->root = c->root; k->minor = ch_minor(c); snprintf(k->name, sizeof k->name, "%s", c->name);
+    CH.rec_n = TK.nc;
+}
+static int tk_step(double t) { return (int)floor((t - TK.t0) / TK.ss + 0.5) - TK.zero; }   /* engine time to the take's step */
+typedef struct { int rel, i; } TkOrd;
+static int cmp_tkord(const void *a, const void *b) { const TkOrd *x = (const TkOrd *)a, *y = (const TkOrd *)b; return x->rel != y->rel ? x->rel - y->rel : x->i - y->i; }
+/* the take as a catch object (as Compose writes one): its notes by layer, its chords a bar each */
+static char *tk_json(const char *name, size_t *len)
+{
+    static const char *const LN[NCPART] = { "pad", "guitar", "acoustic", "lead", "bass", "arp" };
+    int total = TK.bars * 16, p, i, j, first, any[NCPART] = { 0 }, nord = 0, b2;
+    size_t cap = 4096 + (size_t)TK.n * 220, o = 0;
+    char *b = (char *)malloc(cap), bpm[32];
+    TkOrd *ord = (TkOrd *)malloc(sizeof(TkOrd) * (size_t)(TK.n ? TK.n : 1));
+    unsigned char *used = (unsigned char *)calloc((size_t)(TK.n ? TK.n : 1), 1);
+    if (!b || !ord || !used) { free(b); free(ord); free(used); return NULL; }
+    for (i = 0; i < TK.n; i++) {
+        int r = tk_step(TK.ev[i].on);
+        if (TK.ev[i].v <= 0) continue;
+        if (r < 0) r = 0;   /* a touch before the first bar: on it */
+        if (r >= total) continue;
+        ord[nord].rel = r; ord[nord].i = i; nord++;
+        any[TK.ev[i].part % NCPART] = 1;
+    }
+    qsort(ord, (size_t)nord, sizeof ord[0], cmp_tkord);
+    snprintf(bpm, sizeof bpm, "%g", g_inf.bpm);
+    o += (size_t)snprintf(b + o, cap - o, "{\"id\":\"\",\"name\":\"%s\",\"bars\":%d,\"key\":%d,\"scale\":\"%s\",\"bpm\":%s,\"chords\":[", name, TK.bars, g_inf.key, g_inf.scale, bpm);
+    for (b2 = 0; b2 < TK.bars; b2++) {   /* each bar: the chord sounding as it starts (or the first one) */
+        int k = 0, c;
+        for (c = 0; c < TK.nc; c++) if (tk_step(TK.ch[c].on) <= b2 * 16 + 2) k = c;
+        if (TK.nc) o += (size_t)snprintf(b + o, cap - o, "%s\"%s%s\"", b2 ? "," : "", SHARP[TK.ch[k].root % 12], TK.ch[k].minor ? "m" : "");
+        else o += (size_t)snprintf(b + o, cap - o, "%s\"%s\"", b2 ? "," : "", SHARP[g_inf.key % 12]);
+    }
+    o += (size_t)snprintf(b + o, cap - o, "],\"layers\":{");
+    for (p = 0, first = 1; p < NCPART; p++) {
+        int f2 = 1;
+        if (!any[p]) continue;
+        o += (size_t)snprintf(b + o, cap - o, "%s\"%s\":[", first ? "" : ",", LN[p]); first = 0;
+        for (j = 0; j < nord; j++) {
+            const TkNote *e = &TK.ev[ord[j].i];
+            char ev[300], ivs[64];
+            double d;
+            int rel = ord[j].rel, m = e->m, q;
+            if (e->part != p || used[ord[j].i]) continue;
+            used[ord[j].i] = 1;
+            d = e->d > 0 ? e->d : ((e->off >= 0 ? e->off : TK.t_end) - e->on) / TK.ss;
+            if (d < 0.25) d = 0.25;
+            if (rel + d > total) d = total - rel;
+            snprintf(ivs, sizeof ivs, "[0");
+            if (p == 1) {   /* a guitar's chord: one strum, its notes as intervals from the lowest */
+                size_t il = strlen(ivs);
+                for (q = j + 1; q < nord && ord[q].rel == rel; q++) {
+                    const TkNote *f = &TK.ev[ord[q].i];
+                    if (f->part != 1 || f->tag != e->tag || used[ord[q].i] || f->m <= m || il > 50) continue;
+                    used[ord[q].i] = 1;
+                    il += (size_t)snprintf(ivs + il, sizeof ivs - il, ",%d", f->m - m);
+                }
+            }
+            strcat(ivs, "]");
+            switch (p) {
+            case 0: snprintf(ev, sizeof ev, "{\"lane\":\"pad\",\"kind\":\"pad\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%s\",\"rel\":%d}", m, d, e->v, e->inst, rel); break;
+            case 1: snprintf(ev, sizeof ev, "{\"lane\":\"guitar\",\"kind\":\"strum\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"ivs\":%s,\"inst\":\"%s\",\"rel\":%d}", m, d, e->v, ivs, e->inst, rel); break;
+            case 2: snprintf(ev, sizeof ev, "{\"lane\":\"acoustic\",\"kind\":\"pluck\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%s\",\"rel\":%d}", m, d, e->v, e->inst, rel); break;
+            case 4: snprintf(ev, sizeof ev, "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"style\":\"%s\",\"rel\":%d}", m, d, e->v, e->inst, rel); break;
+            case 5: snprintf(ev, sizeof ev, "{\"lane\":\"arp\",\"kind\":\"arp\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%s\",\"rel\":%d}", m, d, e->v, e->inst, rel); break;
+            default: snprintf(ev, sizeof ev, "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%s\",\"under\":false,\"lvl\":1,\"rel\":%d}", m, d, e->v, e->inst, rel); break;
+            }
+            o += (size_t)snprintf(b + o, cap - o, "%s%s", f2 ? "" : ",", ev); f2 = 0;
+        }
+        o += (size_t)snprintf(b + o, cap - o, "]");
+    }
+    o += (size_t)snprintf(b + o, cap - o, "},\"keep\":{");
+    for (p = 0, first = 1; p < NCPART; p++) if (any[p]) { o += (size_t)snprintf(b + o, cap - o, "%s\"%s\":true", first ? "" : ",", LN[p]); first = 0; }
+    o += (size_t)snprintf(b + o, cap - o, "},\"stars\":0,\"saved\":true,\"made\":0}");
+    free(ord); free(used);
+    *len = o;
+    return b;
+}
+static int tk_looping(void) { return TK.looping && S.have && S.ps.listening == MD_SCRATCH; }
+static void tk_loop_stop(void)
+{
+    if (tk_looping() && app.player) { app_lock(); md_player_listen(app.player, -1); md_player_state(app.player, &S.ps); app_unlock(); }
+    TK.looping = 0;
+}
+static void tk_loop(double t)   /* the take going round (with whatever pads and drums are playing), or stopping */
+{
+    size_t n;
+    char *j;
+    if (tk_looping()) { tk_loop_stop(); scr_toast("Stopped", t); return; }
+    if (!app.player || !TK.have) return;
+    if (!(j = tk_json("Chords take", &n))) return;
+    app_lock();
+    if (!md_song_scratch(app.song, j, n)) { md_player_listen(app.player, MD_SCRATCH); md_player_state(app.player, &S.ps); TK.looping = 1; }
+    app_unlock();
+    free(j);
+}
+static void tk_name(char *out, size_t n)   /* "Chords 3": one more than those already on the shelf */
+{
+    int i, most = 0;
+    for (i = 0; i < g_ncat; i++) if (!strncmp(g_name[i], "Chords ", 7) && atoi(g_name[i] + 7) > most) most = atoi(g_name[i] + 7);
+    snprintf(out, n, "Chords %d", most + 1);
+}
+static void tk_keep(double t)   /* a catch on the shelf, and on the first free pad */
+{
+    char name[32], m[120], *j;
+    size_t n;
+    int pad = -1, ci;
+    if (!TK.have || !app.song) return;
+    if (TK.kept) { snprintf(m, sizeof m, "Kept already, as \"%s\"", TK.kept_name); scr_toast(m, t); return; }
+    tk_name(name, sizeof name);
+    if (!(j = tk_json(name, &n))) return;
+    app_lock();
+    md_song_set_clock(app.song, app_clock());
+    ci = md_song_add_catch(app.song, app.player, j, n, &pad);
+    md_song_info(app.song, &g_inf);
+    app_unlock();
+    free(j);
+    if (ci < 0) { scr_toast("Couldn't keep it (out of memory?)", t); return; }
+    real_init();
+    TK.kept = 1; snprintf(TK.kept_name, sizeof TK.kept_name, "%s", name);
+    if (pad >= 0) snprintf(m, sizeof m, "Kept as \"%s\", on pad %d", name, pad + 1);
+    else snprintf(m, sizeof m, "Kept as \"%s\" in Catches (no free pad)", name);
+    scr_toast(m, t);
+    app_log("chords: kept a take as %s (%d notes, %d bars), pad %d", name, TK.n, TK.bars, pad + 1);
+}
+static void tk_to_compose(double t)   /* the take's chords, a bar each, as Compose's own chords (L2 there undoes it) */
+{
+    char m[120];
+    int b2, c, k;
+    if (!TK.have || !TK.nc) { scr_toast("No chords in this take", t); return; }
+    comp_keep();
+    CP.bars = TK.bars; CP.chords = OWN_CHORDS;
+    for (b2 = 0; b2 < 16; b2++) {
+        for (k = 0, c = 0; c < TK.nc; c++) if (tk_step(TK.ch[c].on) <= (b2 % TK.bars) * 16 + 2) k = c;
+        CP.own[b2] = TK.ch[k].root % 12 * 2 + TK.ch[k].minor;
+    }
     CP.has_own = 1; CP.saved = 0;
     if (S.comp.cur >= CP.bars * 16) S.comp.cur = 0;
     comp_update();
-    if (CH.rec_n == 16) {
-        CH.rec = 0;
-        scr_toast("16 bars, as many as Compose holds: recording stopped", t);
-        app_log("chords: recorded 16 chords into Compose");
-    }
+    snprintf(m, sizeof m, "Its chords are Compose's own now (%d bar%s). L2 in Compose undoes it", TK.bars, TK.bars == 1 ? "" : "s");
+    scr_toast(m, t);
+    app_log("chords: take's chords into Compose (%d bars)", TK.bars);
+}
+static void tk_drop(void) { tk_loop_stop(); TK.have = TK.kept = 0; TK.n = TK.nc = 0; CH.rec_n = 0; }
+static void tk_finish(double t, int quiet)   /* recording stops: the take's length, and its pop-up */
+{
+    static const int BB[5] = { 1, 2, 4, 8, 16 };
+    double now = 0, len;
+    int i, last = -1, bars, k, cut = 0;
+    char m[120];
+    if (app.player) { app_lock(); now = md_time(md_player_engine(app.player)); app_unlock(); }
+    TK.on = 0; TK.t_end = now;
+    for (i = 0; i < TK.n; i++) if (TK.ev[i].off < 0) TK.ev[i].off = now;   /* still held: ends here */
+    if (!TK.n) { tk_drop(); if (!quiet) scr_toast("Recording stopped: nothing played", t); return; }
+    if (TK.clock) {   /* the first note's bar (a note up to an eighth early counts as on it) */
+        double x = (TK.ev[0].on - TK.t0) / TK.ss;
+        for (i = 1; i < TK.n; i++) if ((TK.ev[i].on - TK.t0) / TK.ss < x) x = (TK.ev[i].on - TK.t0) / TK.ss;
+        TK.zero = (int)floor((x + 2) / 16) * 16;
+    } else TK.zero = 0;
+    for (i = 0; i < TK.n; i++) if (TK.ev[i].v > 0 && tk_step(TK.ev[i].on) > last) last = tk_step(TK.ev[i].on);
+    len = (now - TK.t0) / TK.ss - TK.zero;
+    bars = (int)floor(len / 16 + 0.5);   /* stopped near a bar line: that bar line */
+    if (last >= 0 && (last - 2) / 16 + 1 > bars) bars = (last - 2) / 16 + 1;   /* but a note well into a bar keeps it */
+    if (bars < 1) bars = 1;
+    if (bars > 16) { bars = 16; cut = 1; }
+    for (k = 0; k < 4 && BB[k] < bars; k++) {}
+    TK.bars = BB[k];
+    TK.have = 1; TK.kept = 0;
+    app_log("chords: take of %d notes, %d chords, %d bars (%s)", TK.n, TK.nc, TK.bars, TK.clock ? "with the clock" : "free time");
+    if (quiet) return;
+    S.pop = 17; S.popsel = 0; S.sure = 0;
+    snprintf(m, sizeof m, "A take of %d bar%s%s", TK.bars, TK.bars == 1 ? "" : "s", cut ? " (the first 16)" : "");
+    scr_toast(m, t);
+}
+static void tk_start(double t)
+{
+    MdPlayerState ps;
+    if (!app.player || !app.song) { scr_toast("No sound", t); return; }
+    tk_drop();
+    memset(&ps, 0, sizeof ps);
+    app_lock(); md_player_state(app.player, &ps); app_unlock();
+    TK.ss = 60.0 / (app.bpm > 20 ? app.bpm : 100) / 4.0;
+    TK.clock = ps.running;
+    if (TK.clock) TK.t0 = ps.next_time - (ps.step & 15) * TK.ss;   /* a bar line of the pads, drums and band */
+    TK.on = 1;
+    scr_toast(TK.clock ? "Recording, in time with what's playing. Start stops it" : "Recording: play, then Start to stop", t);
 }
 static void ch_rec_toggle(double t)
 {
-    char m[120];
-    if (!app.song) { scr_toast("No song to record into", t); return; }
-    if (!CH.rec) {
-        CH.rec_saved = CP.saved;
-        comp_keep();   /* so Compose's undo (L2) takes the whole take back */
-        CH.rec = 1; CH.rec_n = 0;
-        scr_toast("Recording: each chord you play is a bar of Compose's chords", t);
-        return;
-    }
-    CH.rec = 0;
-    if (!CH.rec_n) {   /* nothing played: as if it never started */
-        if (CP.nu) { CP.nu--; free(CP.undo[CP.nu].ev); CP.undo[CP.nu].ev = NULL; }
-        CP.saved = CH.rec_saved;
-        scr_toast("Recording stopped: no chords played", t);
-        return;
-    }
-    snprintf(m, sizeof m, "%d chord%s in Compose's own chords (%d bars). L2 in Compose undoes it", CH.rec_n, CH.rec_n == 1 ? "" : "s", CP.bars);
-    scr_toast(m, t);
-    app_log("chords: recorded %d chords into Compose (%d bars)", CH.rec_n, CP.bars);
+    if (TK.on) { tk_finish(t, 0); return; }
+    if (TK.have) { S.pop = 17; S.popsel = 0; S.sure = 0; return; }   /* a take waiting: its pop-up again */
+    tk_start(t);
 }
 
 /* a chord button: its chord starts at once (within the sound's next buffer) */
@@ -4765,14 +5166,17 @@ static void ch_play(int idx, int b, double t, int rec)
     if (CH.part == 1 && gap == 0) gap = 0.015;   /* a guitar always strums, if quickly */
     app_lock();
     E = md_player_engine(app.player);
-    if (CH.tag) md_release_tag(E, CH.tag, 0.03f);   /* the last chord gives way */
+    if (CH.tag) { tk_off(CH.tag, md_time(E) + 0.005); md_release_tag(E, CH.tag, 0.03f); }   /* the last chord gives way */
     if (++CH.tagn <= 0) CH.tagn = 1;
     CH.tag = CH.tagn;
     now = md_time(E) + 0.005;
+    tk_chord(&c, now);
     CH.t_on = now; CH.rel_wait = 0;
     CH.arp = 0;
     if (CH.mode >= PM_UP && CH.mode <= PM_REPEAT) {
         CH.arp = 1; CH.arp_t = now; CH.arp_i = 0; CH.arp_last = -1;
+        CH.arp_grid = 0;
+        if (S.have && S.ps.running && app.bpm > 20) { CH.arp_grid = 1; CH.grid0 = S.ps.next_time - (S.ps.step & 15) * (60.0 / app.bpm / 4.0); }
     } else {
         md_note_tag(E, CH.tag);
         if (CH.part == 4) ch_note(app.player, CSC[CH.scale % NCSCALE][c.deg] + 53 + (CH.key - 5 + 12) % 12 + (c.hi ? 12 : 0) + 12 * CH.oct, hold, now);
@@ -4781,7 +5185,7 @@ static void ch_play(int idx, int b, double t, int rec)
     }
     app_unlock();
     if (CH.arp) ch_tick();
-    if (rec) ch_record(&c, t);
+    (void)rec;
     scr_ver++;
 }
 
@@ -4797,7 +5201,11 @@ static void ch_leave(void)
     if (CH.tag) ch_stop(0.08f);
     CH.r1 = CH.r2 = 0;
     memset(CH.held, 0, sizeof CH.held);
-    if (CH.rec) { CH.rec = 0; if (!CH.rec_n && CP.nu) { CP.nu--; free(CP.undo[CP.nu].ev); CP.undo[CP.nu].ev = NULL; CP.saved = CH.rec_saved; } }
+    if (TK.on) {   /* recording: it stops, and the take is kept (nothing played is lost) */
+        tk_finish(g_tnow, 1);
+        if (TK.have) { tk_keep(g_tnow); tk_drop(); }
+    } else tk_loop_stop();
+    if (S.pop == 17) S.pop = 0;
 }
 
 /* ---- the settings panel (pop 16) ---- */
@@ -4909,10 +5317,11 @@ static void draw_chords(UiCanvas *c, double t)
         if (CH.vl) dtx_r(c, 311, 35, F_B9B, 11, C_DIM, "voice leading");
         else { snprintf(l1, sizeof l1, "inv. %d", CH.inv); dtx_r(c, 311, 35, F_B9B, 11, C_DIM, l1); }
     }
-    if (CH.rec) {   /* recording: a red chip and the bars so far */
-        snprintf(l1, sizeof l1, UI_DOT " REC " UI_MID " %d bar%s", CH.rec_n, CH.rec_n == 1 ? "" : "s");
+    if (TK.on || TK.have) {   /* recording: a red chip and the chords so far; a take waiting: Start for it */
+        if (TK.on) snprintf(l1, sizeof l1, UI_DOT " REC " UI_MID " %d chord%s", CH.rec_n, CH.rec_n == 1 ? "" : "s");
+        else snprintf(l1, sizeof l1, "TAKE %s " UI_MID " %d bar%s " UI_MID " Start", TK.kept ? "KEPT" : "WAITING", TK.bars, TK.bars == 1 ? "" : "s");
         k = ui_text_w(F_B10B, l1) + 10;
-        ui_round(c, 160 - k / 2, cy0 - 3 + 0, k, 13, 3, C_RED);
+        ui_round(c, 160 - k / 2, cy0 - 3 + 0, k, 13, 3, TK.on ? C_RED : C_AMBER);
         dtx(c, 165 - k / 2, cy0 - 3, F_B10B, 13, C_DARK, l1);
     }
     /* the D-pad's four chords as a cross, the face buttons' as a diamond */
@@ -4923,8 +5332,53 @@ static void draw_chords(UiCanvas *c, double t)
     }
     dtx_c(c, lx - tw / 2, tw, cy0 + 14 + th2 + gp + 9, F_B9B, 11, C_FAINT, "D-PAD");
     dtx_c(c, rx - tw / 2, tw, cy0 + 14 + th2 + gp + 9, F_B9B, 11, C_FAINT, "FACE");
-    hints(c, bh, UI_EM UI_PAD "ABXY" UI_EN " chords|" UI_EM "R1" UI_EN " change|" UI_EM "L2" UI_EN " inversion|" UI_EM "R2" UI_EN " octave/set|"
-                 UI_EM "Start" UI_EN " record");
+    hints(c, bh, TK.on ? UI_EM UI_PAD "ABXY" UI_EN " chords|" UI_EM "R1" UI_EN " change|" UI_EM "L2" UI_EN " inversion|" UI_EM "R2" UI_EN " octave/set|" UI_EM "Start" UI_EN " stop"
+                 : TK.have ? UI_EM UI_PAD "ABXY" UI_EN " chords|" UI_EM "R1" UI_EN " change|" UI_EM "L2" UI_EN " inversion|" UI_EM "R2" UI_EN " octave/set|" UI_EM "Start" UI_EN " take"
+                 : UI_EM UI_PAD "ABXY" UI_EN " chords|" UI_EM "R1" UI_EN " change|" UI_EM "L2" UI_EN " inversion|" UI_EM "R2" UI_EN " octave/set|" UI_EM "Start" UI_EN " record");
+}
+/* the take's pop-up (17): loop it, keep it, its chords to Compose, record again, throw it away */
+enum { TP_LOOP, TP_KEEP, TP_COMPOSE, TP_AGAIN, TP_DROP, TP_COUNT };
+static void draw_take_pop(UiCanvas *c)
+{
+    Row r[TP_COUNT];
+    char v[TP_COUNT][64];
+    int bh = body_h(), w = 300, h, k;
+    for (k = 0; k < TP_COUNT; k++) v[k][0] = 0;
+    r[TP_LOOP] = row(tk_looping() ? "Stop it going round" : "Play it round", NULL);
+    r[TP_KEEP] = row(TK.kept ? "Kept" : "Keep it: a catch, on a free pad", NULL);
+    r[TP_COMPOSE] = row("Its chords into Compose", NULL);
+    r[TP_AGAIN] = row(S.sure == 34 ? "Sure? It isn't kept. A again" : "Record another take", NULL);
+    r[TP_DROP] = row(S.sure == 35 ? "Sure? It isn't kept. A again" : "Throw it away", NULL);
+    snprintf(v[TP_LOOP], 64, "with what's playing");
+    if (TK.kept) snprintf(v[TP_KEEP], 64, "as \"%.40s\"", TK.kept_name);
+    snprintf(v[TP_COMPOSE], 64, "%d chord%s, a bar each", TK.nc, TK.nc == 1 ? "" : "s");
+    for (k = 0; k < TP_COUNT; k++) if (v[k][0]) r[k].v = v[k];
+    h = scr_box_title_h() + TP_COUNT * scr_row_h() + 8;
+    {   char ttl[64]; snprintf(ttl, sizeof ttl, "Your take " UI_MID " %d bar%s " UI_MID " %d notes", TK.bars, TK.bars == 1 ? "" : "s", TK.n);
+        scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, ttl); }
+    scr_rows(c, r, TP_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
+    hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " row|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " close (Start brings it back)");
+}
+static void press_take_pop(int b, double t)
+{
+    if (b == B_UP) { S.popsel = (S.popsel + TP_COUNT - 1) % TP_COUNT; S.sure = 0; return; }
+    if (b == B_DOWN) { S.popsel = (S.popsel + 1) % TP_COUNT; S.sure = 0; return; }
+    if (b == B_B || b == B_START) { S.pop = 0; S.sure = 0; return; }
+    if (b != B_A) return;
+    switch (S.popsel) {
+    case TP_LOOP: tk_loop(t); break;
+    case TP_KEEP: tk_keep(t); break;
+    case TP_COMPOSE: tk_to_compose(t); break;
+    case TP_AGAIN:
+        if (!TK.kept && S.sure != 34) { S.sure = 34; return; }
+        S.sure = 0; S.pop = 0; tk_start(t);
+        break;
+    case TP_DROP:
+        if (!TK.kept && S.sure != 35) { S.sure = 35; return; }
+        S.sure = 0; S.pop = 0; scr_toast(TK.kept ? "Closed (it's still in Catches)" : "Thrown away", t); tk_drop();
+        break;
+    default: break;
+    }
 }
 /* the radial (R1 held): the eight changes around the chord, as the screen picker */
 static void draw_ch_radial(UiCanvas *c)
@@ -4971,6 +5425,7 @@ static void press_chords(int b, double t)
     ch_init();
     if (b >= 0 && b < B_COUNT) CH.held[b] = 1;
     if (S.pop == 16) { press_chset(b, t); return; }
+    if (S.pop == 17) { press_take_pop(b, t); return; }
     if (b == B_R1) { CH.r1 = 1; CH.r1_pick = -1; CH.r1_t0 = t; return; }
     if (b == B_R2) { CH.r2 = 1; CH.r2_used = 0; CH.r2_t0 = t; return; }
     if (b <= B_RIGHT && CH.r1) { ch_pick_dir(); return; }
@@ -5022,7 +5477,7 @@ static void release_chords(int b, double t)
     }
     if (b == CH.btn && CH.mode != PM_DRONE) ch_let_go(CPART_REL[CH.part]);
 }
-int scr_no_repeat(int s) { return s == S_CHORDS && S.pop != 16; }
+int scr_no_repeat(int s) { return s == S_CHORDS && S.pop != 16 && S.pop != 17; }
 int scr_chords_radial(void) { return CH.r1; }
 
 
@@ -5072,12 +5527,14 @@ void scr_draw_popups(UiCanvas *c, int s, double t)
     if (s == S_CATCHES && S.pop == 2) draw_catch_pop(c);
     if (s == S_PADS && S.pop == 4) draw_rec_pop(c);
     if (s == S_SONG && S.pop == 5) draw_add_pop(c);
+    if (s == S_SONG && S.pop == 4) draw_songs_pop(c);
     if (s == S_SONG && S.pop == 6) draw_sec_pop(c);
     if (s == S_SONG && S.pop == 8) draw_cells_pop(c);
     if (s == S_SONG && S.pop == 9) draw_swap_pop(c);
     if (s == S_COMPOSE && S.pop == 11) draw_comp_pop(c);
     if (s == S_COMPOSE && S.pop == 15 && ED.on) draw_ed_pop(c);
-    if (s == S_CHORDS && CH.r1 && S.pop != 16) draw_ch_radial(c);
+    if (s == S_CHORDS && CH.r1 && S.pop != 16 && S.pop != 17) draw_ch_radial(c);
+    if (s == S_CHORDS && S.pop == 17) draw_take_pop(c);
     if (scr_toast_on(t)) {
         int w = ui_text_w(th.body, S.toast) + 12, h = ui_lh(th.body) + 4;
         if (w > 312) w = 312;
@@ -5107,6 +5564,7 @@ void scr_press(int s, int b, double t)
 void scr_release(int s, int b, double t)
 {
     if (s == S_CHORDS) { release_chords(b, t); return; }
+    if (s == S_COMPOSE && HOLD.on && b == HOLD.btn) { hold_end(t); return; }
     if (s == S_SETTINGS && S.pop == 3 && b >= 0 && b < B_COUNT) { S.btn_held[b] = 0; scr_ver++; }
 }
 

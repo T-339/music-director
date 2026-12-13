@@ -1835,6 +1835,24 @@ void md_player_band_levels(MdPlayer *p, const float *mix)
     md_set_settings(p->e, &set);
 }
 MdBand *md_player_band_get(MdPlayer *p) { return p->band; }
+
+void md_player_set_bpm(MdPlayer *p, MdSong *s, float bpm)
+{
+    if (bpm < 40) bpm = 40;
+    if (bpm > 240) bpm = 240;
+    if (s->bpm == bpm) return;
+    s->bpm = bpm; s->set.bpm = bpm; s->band.bpm = bpm;
+    s->band_changed = 1; s->changes++;
+    if (p) {
+        MdSettings set = *md_settings(p->e);
+        MdBandSet b;
+        set.bpm = bpm;
+        md_set_settings(p->e, &set);
+        md_band_get(p->band, &b);
+        b.bpm = bpm;
+        md_band_set(p->band, &b);
+    }
+}
 void md_player_meters(MdPlayer *p, float *out) { md_meters(p->e, out); }
 void md_player_lay_loudness(MdPlayer *p, float *out) { md_lay_loudness(p->e, out); }
 void md_player_lay_trim(MdPlayer *p, const float *trim) { md_set_lay_trim(p->e, trim); }
@@ -2510,7 +2528,7 @@ static int save_band(const MdSong *s, MdJson *st)
     const MdBandSet *b = &s->band;
     MdJson *feel = obj_item(st, "feel"), *mix = obj_item(st, "mix"), *br;
     int i;
-    if (put_set(st, "inten", b->inten) || put_set(st, "acFreq", b->ac_freq)) return -1;
+    if (put_set(st, "inten", b->inten) || put_set(st, "acFreq", b->ac_freq) || put_set(st, "bpm", s->bpm)) return -1;
     {   /* st.automix: on and the preset (its other settings as they were) */
         MdJson *am = obj_item(st, "automix");
         const MdJson *on;

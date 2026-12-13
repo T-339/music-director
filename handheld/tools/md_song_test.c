@@ -15,6 +15,7 @@
 #include <string.h>
 
 static int fails, checks;
+static int tempo_set_ok(const MdSong *s) { MdSettings st; md_song_settings(s, &st); return st.bpm == 97; }
 #define CHECK(cond, ...) do { checks++; if (cond) { printf("ok    "); } else { fails++; printf("FAIL  "); } printf(__VA_ARGS__); printf("\n"); } while (0)
 
 static char *read_file(const char *path, size_t *len)
@@ -1054,6 +1055,27 @@ done:
                 md_song_free(D2); free(t5);
             }
             md_song_free(D);
+        }
+    }
+    {   /* the tempo (batch, after Build 5.9): set, heard by the song's clock, saved as st.bpm */
+        MdSong *T = md_song_load(text, len, err, sizeof err);
+        if (T) {
+            MdSongInfo a;
+            size_t n6;
+            char *t6;
+            MdSong *T2;
+            md_player_set_bpm(NULL, T, 97);
+            md_song_info(T, &a);
+            CHECK(a.bpm == 97 && md_song_changes(T) > 0 && tempo_set_ok(T), "tempo set to 97: the song and its echo time follow, something to save");
+            md_player_set_bpm(NULL, T, 400);
+            md_song_info(T, &a);
+            CHECK(a.bpm == 240, "and no faster than 240 (%.0f)", a.bpm);
+            md_player_set_bpm(NULL, T, 97);
+            t6 = md_song_save(T, text, len, 10, &n6, err, sizeof err);
+            T2 = t6 ? md_song_load(t6, n6, err, sizeof err) : NULL;
+            if (T2) md_song_info(T2, &a);
+            CHECK(T2 && a.bpm == 97, "saved and loaded: 97 bpm");
+            md_song_free(T2); free(t6); md_song_free(T);
         }
     }
     free(text);

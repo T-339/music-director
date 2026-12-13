@@ -49,6 +49,7 @@
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
+#define SONG_PREFIX "music-director-song-"   /* songs made on the handheld after the first: music-director-song-2.json ... */
 
 App app;
 
@@ -323,9 +324,13 @@ static void band_to_song(void)
     if (md_song_set_band(app.song, &bs)) app_log("save: the band's settings changed (energy %.2f, groove %d)", bs.inten, bs.groove);
 }
 
-int app_save(char *msg, size_t n)
+static void output_apply(int force);
+static MdEngine *live_engine(void);
+/* the handheld's own song files (saved over); anything else (a backup from the phone) is never written to */
+static int own_file(const char *f) { return !strcmp(f, SAVE_NAME) || !strncmp(f, SONG_PREFIX, strlen(SONG_PREFIX)); }
+static int save_song(char *msg, size_t n, int force)
 {
-    char path[1024], tmp[1100], err[160];
+    char path[1024], tmp[1100], err[160], name[96];
     size_t len = 0;
     char *text;
     FILE *f;
@@ -335,10 +340,11 @@ int app_save(char *msg, size_t n)
     scr_fit_cancel();          /* and a fitting being listened to isn't (the pad gets its own catch back) */
     band_to_song();
     ch = md_song_changes(app.song);
-    if (!ch) { snprintf(msg, n, "Nothing new to save"); return 0; }
+    if (!ch && !force) { snprintf(msg, n, "Nothing new to save"); return 0; }
     text = md_song_save(app.song, g_text, g_text_len, now_s() - g_text_t, &len, err, sizeof err);
     if (!text) { snprintf(msg, n, "Couldn't save: %s", err); app_log("save: failed: %s", err); return 1; }
-    snprintf(path, sizeof path, "%s/%s", g_home, SAVE_NAME);
+    snprintf(name, sizeof name, "%s", own_file(app.file) ? app.file : SAVE_NAME);
+    snprintf(path, sizeof path, "%s/%s", g_home, name);
     snprintf(tmp, sizeof tmp, "%s.part", path);
     /* write it whole to a new file, then put it in place, so a flat battery can't leave half a backup */
     f = fopen(tmp, "wb");
@@ -355,9 +361,115 @@ int app_save(char *msg, size_t n)
     free(g_text);
     g_text = text; g_text_len = len; g_text_t = now_s();
     md_song_saved(app.song);
-    snprintf(app.file, sizeof app.file, "%s", SAVE_NAME);
+    snprintf(app.file, sizeof app.file, "%s", name);
     snprintf(msg, n, "Saved %u change%s", ch, ch == 1 ? "" : "s");
     app_log("save: %u changes saved to %s (%lu bytes)", ch, path, (unsigned long)len);
+    return 0;
+}
+int app_save(char *msg, size_t n) { return save_song(msg, n, 0); }
+
+/* ---- songs (batch 4, after Build 5.9): each song is a backup file of its own in the home folder; a new one keeps the
+   pads, catches and sounds, with an empty song line, and the one before stays as it was saved ---- */
+void app_song_name(const char *file, char *o, size_t n)
+{
+    size_t pl = strlen(SONG_PREFIX);
+    if (!strcmp(file, SAVE_NAME)) snprintf(o, n, "Song 1");
+    else if (!strncmp(file, SONG_PREFIX, pl) && atoi(file + pl) > 0) snprintf(o, n, "Song %d", atoi(file + pl));
+    else snprintf(o, n, "%s", file);
+}
+static int cmp_song(const void *a, const void *b)
+{
+    const AppSong *x = (const AppSong *)a, *y = (const AppSong *)b;
+    if (x->own != y->own) return y->own - x->own;   /* the handheld's songs first, in order, then the others */
+    if (x->own) return x->num - y->num;
+    return strcmp(x->file, y->file);
+}
+int app_songs(AppSong *out, int max)
+{
+    DIR *d = opendir(g_home);
+    struct dirent *de;
+    int n = 0;
+    if (!d) return 0;
+    while ((de = readdir(d)) != NULL && n < max) {
+        size_t nl = strlen(de->d_name);
+        char path[1024];
+        struct stat sb;
+        if (nl < 6 || nl >= sizeof out[0].file || strcmp(de->d_name + nl - 5, ".json")) continue;
+        if (snprintf(path, sizeof path, "%s/%s", g_home, de->d_name) >= (int)sizeof path || stat(path, &sb) || !S_ISREG(sb.st_mode)) continue;
+        snprintf(out[n].file, sizeof out[n].file, "%s", de->d_name);
+        out[n].mtime = (long)sb.st_mtime;
+        out[n].own = own_file(de->d_name);
+        out[n].num = !strcmp(de->d_name, SAVE_NAME) ? 1 : out[n].own ? atoi(de->d_name + strlen(SONG_PREFIX)) : 0;
+        n++;
+    }
+    closedir(d);
+    qsort(out, (size_t)n, sizeof out[0], cmp_song);
+    return n;
+}
+static void gm_kick(void) { if (!g_gm) return; pthread_mutex_lock(&g_gm_mx); g_gm_kick++; pthread_cond_signal(&g_gm_cv); pthread_mutex_unlock(&g_gm_mx); }
+int app_song_new(char *msg, size_t n)
+{
+    char name[96], path[1100], was[96], m2[96];
+    MdSongInfo inf;
+    struct stat sb;
+    int k, num = 2;
+    size_t i;
+    if (!app.song) { snprintf(msg, n, "No song"); return 1; }
+    if (save_song(msg, n, 0)) return 1;   /* the song as it is now stays in its own file */
+    snprintf(name, sizeof name, "%s", SAVE_NAME);   /* Song 1 if there's none yet (this one is the phone's, untouched) */
+    snprintf(path, sizeof path, "%s/%s", g_home, name);
+    for (; !stat(path, &sb); num++) {
+        snprintf(name, sizeof name, "%s%d.json", SONG_PREFIX, num);
+        snprintf(path, sizeof path, "%s/%s", g_home, name);
+    }
+    snprintf(was, sizeof was, "%s", app.file);
+    scr_song_leaving();
+    app_lock();
+    if (app.player) md_player_stop(app.player);
+    md_song_line_clear(app.song);
+    md_song_info(app.song, &inf);
+    for (i = 0; i < strlen(inf.sections); i++) md_song_section_clear(app.song, inf.sections[i]);
+    app_unlock();
+    snprintf(app.file, sizeof app.file, "%s", name);
+    if ((k = save_song(m2, sizeof m2, 1))) { snprintf(app.file, sizeof app.file, "%s", was); snprintf(msg, n, "%s", m2); return 1; }
+    scr_song_switched();
+    app_song_name(name, m2, sizeof m2);
+    snprintf(msg, n, "%s: a new song line, with the same pads and catches", m2);
+    app_log("songs: new song %s (the last one stays in %s)", name, was);
+    return 0;
+}
+int app_song_open(const char *file, char *msg, size_t n)
+{
+    char path[1024], err[160], nm[96];
+    size_t len = 0;
+    char *text;
+    MdSong *sg, *old;
+    MdPlayer *np = NULL;
+    MdSongInfo inf;
+    if (!strcmp(file, app.file)) { snprintf(msg, n, "That's the song you're in"); return 1; }
+    if (app.song && save_song(msg, n, 0)) return 1;
+    snprintf(path, sizeof path, "%s/%s", g_home, file);
+    if (!(text = read_file(path, &len))) { snprintf(msg, n, "Couldn't read %s", file); return 1; }
+    if (!(sg = md_song_load(text, len, err, sizeof err))) { snprintf(msg, n, "Couldn't open it: %s", err); free(text); return 1; }
+    scr_song_leaving();
+    if (live_engine() && !(np = md_player_new(live_engine(), sg, 1u))) { md_song_free(sg); free(text); snprintf(msg, n, "Couldn't open it (out of memory?)"); return 1; }
+    app_lock();
+    if (app.player) md_player_free(app.player);
+    app.player = np;
+    old = app.song; app.song = sg;
+    app_unlock();
+    if (old) md_song_free(old);
+    free(g_text);
+    g_text = text; g_text_len = len; g_text_t = g_load_t = now_s();
+    snprintf(app.file, sizeof app.file, "%s", file);
+    md_song_info(sg, &inf);
+    app.bpm = inf.bpm;
+    output_apply(1);
+    gm_kick();   /* its sampled sounds */
+    scr_song_switched();
+    app_song_name(file, nm, sizeof nm);
+    snprintf(msg, n, "%s: %.0f bpm, %d catches, song line %s", nm, inf.bpm, inf.clips, inf.order[0] ? inf.order : "empty");
+    app_log("songs: opened %s (%.0f bpm, %d catches, song %s)", file, inf.bpm, inf.clips, inf.order[0] ? inf.order : "(empty)");
     return 0;
 }
 
@@ -375,6 +487,7 @@ typedef struct {
     Uint64 last;
 } Live;
 static Live g_live;
+static MdEngine *live_engine(void) { return g_live.e; }
 static void output_apply(int force);
 static SDL_AudioDeviceID g_dev;
 
@@ -1026,6 +1139,7 @@ static void release(int b, double t)
 {
     if (scr_buttons_test()) { scr_release(A.cur, b, t); return; }
     if (A.cur == S_CHORDS && b != B_L1 && !scr_video_on()) scr_release(S_CHORDS, b, t);   /* a chord held stops when let go */
+    if (A.cur == S_COMPOSE && b != B_L1 && !A.menu && !A.pick) scr_release(S_COMPOSE, b, t);   /* a note held: its length */
     if (b != B_L1 || !A.pick) return;
     A.pick = 0;
     if (A.pick_sel >= 0) go(A.pick_sel, t);
@@ -1263,7 +1377,7 @@ static void shots(const char *dir)
             static const struct { int scr; const char *keys, *name; } POPS[] = {
                 { S_PADS, "L", "record" }, { S_PADS, "XddrA", "fit" }, { S_SONG, "X", "song-add" }, { S_SONG, "dX", "section" },
                 { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
-                { S_SETTINGS, "dddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
+                { S_SETTINGS, "ddddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
                 { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rrX", "band-part-guitar" },
                 { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" }, { S_BAND, "1Xddrr", "band-automix" },
                 { S_BAND, "llX", "band-part-rising" },
@@ -1300,13 +1414,14 @@ static void shots(const char *dir)
         {
             static const struct { const char *keys, *name; int pick; } CHS[] = {
                 { "+1+r-1-r+S-S+u-u+l-l+X", "chords", 0 }, { "+1+r+d", "chords-radial", 0 }, { "+2-2", "chords-settings", 0 },
-                { "", "picker-chords", 1 }, { "+X", "chords-large", 0 },
+                { "", "picker-chords", 1 }, { "+X", "chords-large", 0 }, { "+S-S+A-A+Y-Y+S-S", "chords-take", 0 },
                 { "+2-2+r-r+r-r+d-d+d-d+d-d+r-r+r-r+d-d+r-r+d-d+r-r+r-r+r-r+r-r+r-r+r-r+B-B+1+r+d-1-r-d+r", "chords-busy", 0 } };
             for (s = 0; s < (int)(sizeof CHS / sizeof CHS[0]); s++) {
                 FILE *f;
                 const char *q;
                 int n;
                 if (s == 4) { app.style = 1; app.size = 2; scr_theme(1, 2); }
+                if (s == 5) { app.style = 1; app.size = 1; scr_theme(1, 1); }
                 A.menu = 0; A.pick = 0; A.cur = S_CHORDS;
                 scr_close_popup();
                 scr_arrived(S_PADS, S_CHORDS);

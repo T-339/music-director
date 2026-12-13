@@ -64,6 +64,8 @@ int scr_popup_open(void);
 int scr_toast_on(double t);
 void scr_close_popup(void);
 void scr_fit_cancel(void);
+void scr_song_leaving(void);    /* before another song is opened: a take, a held note and Edit notes end */
+void scr_song_switched(void);   /* after: the screens start again with the new song (Compose keeps what's written) */
 /* the Media screen (media.c plays): a video takes the whole screen, with a bar shown for a moment after a button */
 int scr_video_on(void);
 long scr_video_osd_key(double t);   /* -1: no bar */
