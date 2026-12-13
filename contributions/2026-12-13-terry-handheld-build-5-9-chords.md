@@ -1,7 +1,7 @@
 ---
 title: Handheld Build 5.9, Chords (whole chords on eight buttons, a ring of changes, recorded into Compose)
 who: Terry (T-339)
-ai: Claude Code (Claude Opus 5.5)
+ai: Claude Code
 date: 2026-12-13
 status: trying it
 files: handheld/app/screens.c, handheld/app/screens.h, handheld/app/main.c, handheld/app/README.md, handheld/app/opk/default.gcw0.desktop, handheld/app/pictures/build-5-9/, handheld/core/md_core.h, handheld/core/md_internal.h, handheld/core/md_engine.c, handheld/core/md_song.c, handheld/core/md_song.h, handheld/core/README.md, handheld/tools/md_song_test.c, handheld/tools/make_fonts.py, handheld/screentest/ui_draw.h, handheld/BRIEFING.md
