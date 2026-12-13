@@ -16,6 +16,15 @@ straight away instead.
    and Compose's says pad in its name); the Chords take kept while a section records (it goes into the section from a
    pad, or from its catch when every pad is full, so it can go from the catch); opening Catches on the new catch, or
    a quick way there; the README, BRIEFING and the test that checks a band catch lands on a pad.
+2. **A volume control for the drum machine** (Terry, 13 December, on Build 6.3). Drums has Tempo, Style, Kit, Intro
+   and Auto fill, but no level. Known: the drum machine plays its hits through the band's path as the Drums layer
+   (`dm_step` → `drum_step` → `play_event` with `md_route_band`, lane drums), so the Band screen's Drums fader
+   probably moves it too, along with the band's own drums. That isn't obvious from Drums, and it isn't checked. Needs:
+   a Volume row on Drums (0 to 150%, in 5% steps, L2/R2 held to keep going, as Edit pad), heard at once, saved with
+   the song. Think about: the drum machine's own level, separate from the band's drums, so the two can be balanced
+   (it takes over from the band's drums while it plays); whether Auto mix should leave it alone; its level when
+   recorded into a section (the section's `dm: true` bars play through the same path, so the same level should hold
+   there); where to save it (with `st.drums` beside the style and kit); and the hints and README.
 
 ## Done
 
