@@ -47,6 +47,7 @@ int app_songs(AppSong *out, int max);                          /* the handheld's
 void app_song_name(const char *file, char *o, size_t n);       /* "Song 2", or the file's name */
 int app_song_new(char *msg, size_t n);    /* saves this song, then a new one with the same pads and catches, an empty song line */
 int app_song_open(const char *file, char *msg, size_t n);
+int app_song_delete(const char *file, char *msg, size_t n);   /* into Home/Deleted; never the open song */
 /* The song recorded to a WAV file in the home folder's Music (the Media screen plays it): what's made from start to
  * stop, before the speaker shaping. start: 0 when recording; stop: 0 when saved (msg says where). */
 int app_bounce_start(const char *name, char *msg, size_t n);

@@ -363,6 +363,8 @@ int md_drum_style_bpm(int style);
 int md_drum_style_kit(int style);
 void md_song_drums(const MdSong *s, int *style, int *kit);
 int md_song_set_drums(MdSong *s, int style, int kit);   /* 1 if it changed, -1 out of memory */
+float md_song_drum_vol(const MdSong *s);   /* the drum machine's own volume, 0-1.5 (1 = as made) */
+int md_song_set_drum_vol(MdSong *s, float v);   /* to the nearest 5%; 1 if it changed, -1 out of memory */
 void md_player_state(const MdPlayer *p, MdPlayerState *out);
 /* The tempo (st.bpm), 40 to 240: the song's clock, the band, the drum machine and the echo time follow it at once
  * (the step playing finishes first), and md_song_save writes it. p may be NULL. Hold the player's lock. */
@@ -407,8 +409,8 @@ void md_song_sound(const MdSong *s, MdSound *out);
 int md_song_set_sound(MdSong *s, const MdSound *in);
 /* The engine and the band take the song's sound now (after md_song_set_sound); the mixer levels stay as they are. */
 void md_player_sound(MdPlayer *p, const MdSong *s);
-/* "Catch the last n bars" of the band: a new catch on the shelf, and on the first empty pad (*pad, or -1), as composing
- * does. Returns its md_song_catch index, or -1 (err says why: nothing played, not a whole bar yet...). Allocates: hold
+/* "Catch the last n bars" of the band: a new catch on the shelf, and with pad given, on the first empty pad (*pad, or
+ * -1), as composing does. The handheld passes NULL (Build 6.4): a band catch goes to Catches, to be worked on first. Returns its md_song_catch index, or -1 (err says why: nothing played, not a whole bar yet...). Allocates: hold
  * the lock, on the screen's thread. */
 int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int *pad, char *err, size_t errlen);
 

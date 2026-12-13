@@ -467,6 +467,20 @@ setting kept, surprise and memory at 100% for 52 bars, saved and loaded), md_son
 phone's code loading a save with `st.bandStyle` (no page errors), under ASan: Band style changed and saved, chords
 played on Chords followed ("D C Em"), the pads followed, and the MIPS build's pictures under QEMU the same as the PC's
 (but for the backup's file name and Home).*
+***MD Build 6.4 (13 December): Chords like a pocket chord synth, and the batch.** Terry's four batch items. Chords
+has the HiChord's layout: Y, X, A, B play I to IV (R1 held: V to I hi), the D-pad is the joystick, changing the chord
+while held (`ch_js_dir`; moved while a chord sounds, it plays again once settled), and R1's ring is gone. L2 tapped
+swaps to Notes (`CH.nmode`: the scale's notes one at a time, each held on with its own tag, the D-pad for a sharp,
+flat or octave; the band's chord is left alone), L2 held + the D-pad changes the sound and instrument (all 128
+sampled ones), R2 + Left/Right the inversion. Band catches go to Catches only (`md_player_band_catch` with no pad).
+The drum machine has its own Volume (`md_song_set_drum_vol`, saved as `drums.vol`, on the drum machine's recorded bars
+too). Songs can be deleted (X, then A; `app_song_delete` moves the file to Home/Deleted; never the open song, twice
+for a phone backup). Checked: `make test` 75/75, `make test-api` 189/189 (a band catch leaves the empty pad alone;
+the drum machine's recorded bars quieter at 50% and silent at 0; the volume to the nearest 5% and saved), md_song_test
+190/190 on Terry's song, the phone's code loading a save with `drums.vol` and a Notes take kept (no page errors),
+under ASan: Chords in both modes with the joystick, R1, L2's sound and R2's inversion, a take recorded and kept, a
+band catch, the drums volume, and songs deleted (an own one, then a phone backup asked twice), and the MIPS build's
+pictures under QEMU the same as the PC's (but for the backup's file name and Home).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

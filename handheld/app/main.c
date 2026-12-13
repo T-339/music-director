@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "6.3"
+#define BUILD "6.4"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -436,6 +436,31 @@ int app_song_new(char *msg, size_t n)
     app_song_name(name, m2, sizeof m2);
     snprintf(msg, n, "%s: a new song line, with the same pads and catches", m2);
     app_log("songs: new song %s (the last one stays in %s)", name, was);
+    return 0;
+}
+/* Build 6.4: a song taken off the list goes into the Deleted folder in the home folder (not removed: it can be put
+   back by moving it out again). Never the song that's open; the other songs keep their numbers. */
+int app_song_delete(const char *file, char *msg, size_t n)
+{
+    char dir[1024], from[1100], to[1300], nm[96];
+    struct stat sb;
+    int k;
+    if (!file || !*file || strchr(file, '/')) { snprintf(msg, n, "No such song"); return 1; }
+    if (!strcmp(file, app.file)) { snprintf(msg, n, "That's the song you're in: open another first"); return 1; }
+    snprintf(from, sizeof from, "%s/%s", g_home, file);
+    if (stat(from, &sb) || !S_ISREG(sb.st_mode)) { snprintf(msg, n, "It isn't there any more"); return 1; }
+    snprintf(dir, sizeof dir, "%s/Deleted", g_home);
+    if (mkdir(dir, 0755) && errno != EEXIST) { snprintf(msg, n, "Couldn't make the Deleted folder"); app_log("songs: mkdir %s: %s", dir, strerror(errno)); return 1; }
+    snprintf(to, sizeof to, "%s/%s", dir, file);
+    for (k = 2; !stat(to, &sb) && k < 1000; k++) {   /* one deleted before with this name: keep both */
+        size_t fl = strlen(file);
+        snprintf(to, sizeof to, "%s/%.*s (%d).json", dir, (int)(fl > 5 ? fl - 5 : fl), file, k);
+    }
+    if (rename(from, to)) { snprintf(msg, n, "Couldn't move it to Deleted"); app_log("songs: rename %s: %s", from, strerror(errno)); return 1; }
+    sync();
+    app_song_name(file, nm, sizeof nm);
+    snprintf(msg, n, "%s moved to the Deleted folder", nm);
+    app_log("songs: %s moved to %s", from, to);
     return 0;
 }
 int app_song_open(const char *file, char *msg, size_t n)
@@ -1230,7 +1255,7 @@ static void press(int b, double t)
     if (A.menu) { menu_press(b, t); return; }
     if (b == B_SELECT) { A.menu = 1; A.menu_sel = 0; return; }
     if (b == B_L1) { A.pick = 1; A.pick_sel = -1; A.pick_t0 = t; scr_close_popup(); return; }
-    if (b == B_R1 && A.cur != S_COMPOSE && A.cur != S_BAND && A.cur != S_CHORDS) return;   /* Compose's options; Band's parts or its energy and strip; Chords' radial */
+    if (b == B_R1 && A.cur != S_COMPOSE && A.cur != S_BAND && A.cur != S_CHORDS) return;   /* Compose's options; Band's parts or its energy and strip; Chords' other four */
     scr_press(A.cur, b, t);
     if (scr_goto >= 0) { int to = scr_goto; scr_goto = -1; go(to, t); }   /* Pad sound's "Edit notes", and back */
 }
@@ -1515,9 +1540,10 @@ static void shots(const char *dir)
            X. Buttons as pressed and let go of: "+b" down, "-b" up, "." a little sound made */
         {
             static const struct { const char *keys, *name; int pick; } CHS[] = {
-                { "+1+r-1-r+S-S+u-u+l-l+X", "chords", 0 }, { "+1+r+d", "chords-radial", 0 }, { "+2-2", "chords-settings", 0 },
+                { "+Y-Y+u+X", "chords", 0 }, { "+u+r+A", "chords-joystick", 0 }, { "+2-2", "chords-settings", 0 },
                 { "", "picker-chords", 1 }, { "+X", "chords-large", 0 }, { "+S-S+A-A+Y-Y+S-S", "chords-take", 0 },
-                { "+2-2+r-r+r-r+d-d+d-d+d-d+r-r+r-r+d-d+r-r+d-d+r-r+r-r+r-r+r-r+r-r+r-r+B-B+1+r+d-1-r-d+r", "chords-busy", 0 } };
+                { "+2-2+r-r+r-r+d-d+d-d+d-d+d-d+r-r+r-r+d-d+r-r+d-d+r-r+r-r+r-r+r-r+r-r+r-r+B-B+d+r+Y", "chords-busy", 0 },
+                { "+1+A", "chords-shift", 0 }, { "+L+r-r+r-r", "chords-sound", 0 }, { "+L-L+X+A+r+B", "chords-notes", 0 } };   /* (Notes last: it stays on) */
             for (s = 0; s < (int)(sizeof CHS / sizeof CHS[0]); s++) {
                 FILE *f;
                 const char *q;

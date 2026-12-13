@@ -258,6 +258,21 @@ static void build55(const char *text, size_t len)
     loud = play(bar * 2);
     CHECK(loud > 0.003, "the section plays its drums (level %.3f)", loud);
     md_player_stop(P);
+    /* Build 6.4: the drum machine's own volume, on its recorded bars too */
+    {
+        double half, none;
+        CHECK(md_song_set_drum_vol(S, 0.5f) == 1 && md_song_drum_vol(S) == 0.5f, "the drum machine's volume set to 50%%");
+        md_player_section(P, sec, 0);
+        half = play(bar * 2);
+        md_player_stop(P);
+        md_song_set_drum_vol(S, 0);
+        play(bar * 2);   /* let the last bars' tails die away */
+        md_player_section(P, sec, 0);
+        none = play(bar * 2);
+        md_player_stop(P);
+        CHECK(half < loud * 0.8 && half > loud * 0.2 && none < loud * 0.05, "its recorded bars play quieter at 50%% (%.3f) and silent at 0 (%.4f)", half, none);
+        CHECK(md_song_set_drum_vol(S, 1.234f) == 1 && fabsf(md_song_drum_vol(S) - 1.25f) < 0.001f, "to the nearest 5%% (1.25)");
+    }
     /* the style, saved */
     md_song_drums(S, &style, &kit);
     CHECK(md_song_set_drums(S, (style + 3) % md_drum_styles(), 2) == 1, "the drum style changed to %s, heavy kit", md_drum_style_name((style + 3) % md_drum_styles()));
@@ -269,6 +284,7 @@ static void build55(const char *text, size_t len)
         md_song_drums(S2, &st2, &k2);
         md_song_info(S2, &i2);
         CHECK(st2 == (style + 3) % md_drum_styles() && k2 == 2 && strchr(i2.sections, sec), "it loads back with the style, the kit and section %c", sec);
+        CHECK(fabsf(md_song_drum_vol(S2) - 1.25f) < 0.001f, "and the drum machine's volume (%.2f)", md_song_drum_vol(S2));
         md_song_free(S2);
     } else CHECK(0, "the save loads back (%s)", err);
     free(t2);
@@ -573,6 +589,19 @@ static void build63(const char *text, size_t len)
     play(bar * 48);
     from = state().step; play(bar * 4);
     CHECK(band_lane_notes(B, from, MD_LAY_LEAD) + band_lane_notes(B, from, MD_LAY_RISE) > 4, "surprise and memory at 100%%, 52 bars: the melodies still play");
+    /* Build 6.4: a band catch goes to Catches only, even with an empty pad */
+    {
+        int nc = md_song_catches(S), ci, k, filled0 = 0, filled1 = 0, pad = -7, first = -1;
+        MdPadInfo pi;
+        md_song_empty_pad(S, 15); md_player_pad_cleared(P, 15);
+        for (k = 0; k < 16; k++) filled0 += md_song_pad(S, k, &pi) != 0;
+        ci = md_player_band_catch(P, S, 2, "Band test", NULL, err, sizeof err);
+        for (k = 0; k < 16; k++) { filled1 += md_song_pad(S, k, &pi) != 0; if (first < 0 && !md_song_pad(S, k, &pi)) first = k; }
+        CHECK(ci >= 0 && md_song_catches(S) == nc + 1 && filled1 == filled0, "a band catch goes to Catches (%d to %d), not onto the empty pad (%d pads filled, was %d)",
+              nc, md_song_catches(S), filled1, filled0);
+        ci = md_player_band_catch(P, S, 2, "Band test 2", &pad, err, sizeof err);
+        CHECK(ci >= 0 && first >= 0 && pad == first, "asked for a pad (the tool md_play), it still takes the empty one (pad %d)", pad + 1);
+    }
     md_player_band(P, 0);
     md_player_free(P); md_destroy(E); P = NULL; E = NULL;
     /* saved with the song */

@@ -1,4 +1,4 @@
-# MD Build 6.3: Music Director on the RG280V
+# MD Build 6.4: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -7,25 +7,28 @@ backup file (`.json`); that's the only link it needs.
 - **Pads** play your 16 pads, coming in on the loop. You can move pads, change each pad's sound, and **record what
   you play into a section of the song** (L2).
 - **Band** makes up music in your song's key, scale and tempo (sections, fills, instruments that take turns). You set
-  its energy, groove, feel, fills and each part's level; **R2 catches the last bars it played** as a new catch. **X on
+  its energy, groove, feel, fills and each part's level; **R2 catches the last bars it played** into Catches. **X on
   a part opens its sound** (instrument, EQ, tone, drive, reverb, echo, pan) and the band's effects. **B opens Band
   style** (new in Build 6.3): blend in a style, have the band follow the chords you play, and set how much it
   surprises and how often old tunes come back.
 - **Drums** (new in Build 5.5) is a drum machine: Start, verse A and B, fills and an ending, in 13 styles and any kit,
-  keeping time with the pads and the band. Recording a section records the drums too.
+  at its own volume, keeping time with the pads and the band. Recording a section records the drums too.
 - **Catches** shows your catches, starred first. Play one alone, keep or leave out its layers, put it on a pad.
 - **Song** plays the song from the top or from any block, or loops a section; edit the song line and a section's bars
   (play from a bar, repeat, delete, swap single pads, turnarounds), with undo. **Master** (L2, new in Build 6.0) shapes
-  the whole song's sound and saves a mastered copy as a WAV file; **Songs** (R2) opens another song or starts a new one.
+  the whole song's sound and saves a mastered copy as a WAV file; **Songs** (R2) opens another song, starts a new one
+  or deletes one.
 - **Compose** writes bass, lead, drums, pad, arp and guitar a step at a time on the face buttons, up to 16 bars, and
   saves the result as a new catch. Copy and paste bars, pick each bar's chord, or start from a catch (Build 5.7).
   **Edit notes** (new in Build 5.6, on a pad's sound screen) opens a pad's catch in Compose: set its loop, change
   its notes, and write it back over the pad, with the original kept.
-- **Chords** (new in Build 5.9) plays whole chords of a key on eight buttons, with no music theory needed: the D-pad
-  and Y, X, A, B are I, ii, iii, IV, V, vi, vii° and I an octave up. Hold R1 for a ring of changes (7th, 9th, sus4,
-  minor/major ...), L2 for inversions, R2 + Up/Down for the octave. **Start records** the chords you play into
-  Compose's own chords, a bar each, so a jammed progression becomes a song's backing. With the band playing, the
-  band follows the chords you play and loops them when you stop (Build 6.3; Band style, B on Band).
+- **Chords** (new in Build 5.9, new controls in Build 6.4) plays whole chords of a key with no music theory needed,
+  as a pocket chord synth does: Y, X, A, B are I, ii, iii, IV, and with R1 held V, vi, vii° and I an octave up. The
+  **D-pad is the joystick**: hold a direction for a change (7th, 9th, sus4, minor/major ...). **L2 tapped swaps to
+  Notes**, where the same buttons play the scale's notes one at a time; **L2 held + the D-pad changes the sound** (all
+  the band's voices and all 128 sampled instruments). R2 + Up/Down is the octave. **Start records** a take, to keep as
+  a catch or give its chords to Compose. With the band playing, the band follows the chords you play and loops them
+  when you stop (Build 6.3; Band style, B on Band).
 - **Media** plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and the song if you like.
 - **Settings** has the Pads volume, **Sound out** (new in Build 5.5), text size, slide length, saving, a button test
   and quit.
@@ -36,7 +39,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 6.3** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.4** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -100,6 +103,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | B | close |
 | Songs | Up/Down, A | open a song: the one open is saved first. Each song is a backup file in Home; a file not made on the handheld is never written over (its changes save as a copy, Song 1) |
 | | A on "New song" | a new, empty song line with the same pads and catches, saved as the next "Song N" |
+| | X on a song, then A | delete it (Build 6.4): its file moves to the **Deleted** folder in Home, so it can be put back by moving it out again. Not the song that's open. A backup that came from elsewhere (the phone) asks twice. The other songs keep their numbers. B keeps it |
 | Section's bars | Left/Right | pick a bar (L2/R2: 8 bars at a time). The row shows how many pads play in it |
 | | A on "Edit pads bar by bar" | the section's grid (below), at that bar |
 | | A on "Play from this bar" | play the section once from that bar |
@@ -145,7 +149,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | Left/Right, Up/Down (after R1) | pick Energy, Groove, Feel, Fills, Acoustic or Brain, and change it: the energy slider in 5% steps (Calm, Build, Battle, Full assault are the phone's names); Straight, Laid back, Pushing, Swung, Shuffle; the phone's feel and fills sliders; how often the band has acoustic moments (never, rare, some, often, in 5% steps); the band brain on or off (A too) |
 | | X (after R1) | the band's effects (the Band effects screen, below) |
 | | Y | the next energy: 20%, 45%, 72%, 95% |
-| | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes on the shelf, and on the first empty pad if there is one, as the phone's Catch button |
+| | R2 | catch the last 4 bars (L2 changes this: 1, 2, 4, 8 or 16). The catch goes in **Catches**, picked there, and not on a pad (Build 6.4): listen to it, choose its layers, then put it on a pad from Catches |
 | | B | **Band style** (below) |
 | Band style | Up/Down | pick a row. Everything is heard at once and saved with the song |
 | | Left/Right on "Blend with" | the style to mix in: Rock, Metal, Funk, Bossa nova, Country, Blues, Ambient, Electro |
@@ -172,20 +176,21 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | A on "Defaults" | the starting effects (reverb 35%, echo 25%, repeats 35%, drive 60%, pumping 60%, width 60%, warmth 50%, gated reverb on) |
 | | A on "Put back" | the effects as they were when the song loaded |
 | | A or R2 on "Auto mix" (L2 goes back) | its style: Balanced, Lead (out front), Heavy, Club, Wide, Warm, Game (under the game), Faders (just my faders), then Off. It's saved with the song |
+| Drums | Up/Down, Left/Right | the rows: **Tempo** (L2/R2 by 5), **Style**, **Kit**, **Volume** (new in Build 6.4: the drum machine's own level, 0% to 150% in 5% steps, L2/R2 held to keep going; it's apart from the band's drums, also sets the drums recorded into sections from the drum machine, and is saved with the song), **Intro**, **Auto fill** |
 | Settings | Up/Down, Left/Right, A | **Tempo** (Left/Right by 1, L2/R2 by 5, held to keep going; also on Drums), Pads volume, text, slides, save changes, button test, quit |
-| Chords | Up, Right, Down, Left | chords I, ii, iii, IV of the key and scale (the tiles show which, in this key). A press plays it at once; holding keeps it sounding, letting go lets it fade (or as the play mode says) |
-| | Y, X, A, B | chords V, vi, vii° and I an octave up |
-| | R1 held | the ring of changes, drawn as the screen picker: Up swap major/minor, Up-right dominant 7th, Right 7th (maj7 on a major chord, m7 on a minor one), Down-right 9th, Down sus4, Down-left 6th (sus2 on a minor chord), Left diminished, Up-left augmented. Only presses choose, so letting go of half a diagonal first doesn't change it |
-| | R1 held + a direction, then let go of R1 | that change stays on for every chord (its name shows under CHANGE) until changed |
-| | R1 held + a direction + Y, X, A or B | that button's chord with the change, at once (the change isn't kept unless you then let go of R1) |
-| | R1 tapped on its own | plain chords again |
-| | L2 | the inversion: root position, 1st, 2nd (when Voice leading is off; when it's on, it picks the inversion closest to the last chord) |
+| Chords | Y, X, A, B | chords I, ii, iii, IV of the key and scale (the tiles show which, in this key). A press plays it at once; holding keeps it sounding, letting go lets it fade (or as the play mode says) |
+| | R1 held + Y, X, A, B | chords V, vi, vii° and I an octave up (the tiles change while R1 is held) |
+| | D-pad held (the joystick) | the chord changed while it's held, the diagonals too: Up swap major/minor, Up-right dominant 7th, Right 7th (maj7 on a major chord, m7 on a minor one), Down-right 9th, Down sus4, Down-left 6th (sus2 on a minor chord), Left diminished, Up-left augmented. Let go: the plain chord. Hold it before the button, or move it while a chord sounds and the chord plays again changed. The joystick's eight tiles light while held |
+| | L2 tapped | swap between **Chords** and **Notes**. In Notes, Y, X, A, B (and R1 + them) play the scale's notes one at a time from the key's root (1st to 8th; the pentatonic scales have five notes, the blues six), each held on while its button is held, so notes overlap. The D-pad held then gives Right a sharp, Left a flat, Up an octave up, Down an octave down (and the diagonals both). The band leaves its chord alone for single notes |
+| | L2 held + Up/Down | the sound: Pad, Guitar, Acoustic, Lead, Bass, Arp (the band's own voices) |
+| | L2 held + Left/Right | that sound's instrument: its synth ones, then all 128 sampled ones (held to keep going). The name shows on the screen |
 | | R2 held + Up/Down | an octave up or down (-2 to +2) |
+| | R2 held + Left/Right | the inversion: root position, 1st, 2nd (when Voice leading is off; when it's on, it picks the inversion closest to the last chord). R2 with the D-pad never changes the chord |
 | | R2 tapped on its own | the Chord settings (below); also Select → Chord settings |
-| | Start | record a take, or stop. Every note is kept as played (in time with the clock if the pads, band or drums are going). Stopping opens the take: **Play it round**, **Keep it** (a catch named "Chords N", on the first empty pad), **Its chords into Compose** (a bar each, as before; Compose's L2 undoes it), **Record another take**, **Throw it away**. Leaving the screen while recording keeps the take. While a section is being recorded (L2 on Pads), a take goes into that section where you played it |
-| Chord settings | Up/Down, Left/Right | **Key** (12), **Scale** (major, minor, harmonic minor, dorian, mixolydian, lydian, major and minor pentatonic, blues, phrygian; the pentatonic scales and the blues use their parent scale's chords), **Octave**, **Sound** (Pad, Guitar, Acoustic, Lead, Bass, Arp: the band's own voices), **Instrument** (that sound's synth ones, then the sampled ones), **Play mode** (Play, Strum slow, medium or fast, Arp up, down, up-down or random, Repeat, Drone), **Arp and repeat speed** (1/8 or 1/16, in time with the song's BPM), **Voice leading** (on or off) |
+| | Start | record a take, or stop. Every note is kept as played (in time with the clock if the pads, band or drums are going), chords or notes. Stopping opens the take: **Play it round**, **Keep it** (a catch named "Chords N", on the first empty pad), **Its chords into Compose** (a bar each, as before; Compose's L2 undoes it), **Record another take**, **Throw it away**. Leaving the screen while recording keeps the take. While a section is being recorded (L2 on Pads), a take goes into that section where you played it |
+| Chord settings | Up/Down, Left/Right | **Key** (12), **Scale** (major, minor, harmonic minor, dorian, mixolydian, lydian, major and minor pentatonic, blues, phrygian; the pentatonic scales and the blues use their parent scale's chords), **Octave**, **Buttons play** (Chords or Notes, as L2 tapped), **Sound** (Pad, Guitar, Acoustic, Lead, Bass, Arp: the band's own voices), **Instrument** (that sound's synth ones, then the sampled ones), **Play mode** (Play, Strum slow, medium or fast, Arp up, down, up-down or random, Repeat, Drone), **Arp and repeat speed** (1/8 or 1/16, in time with the song's BPM), **Voice leading** (on or off) |
 | | A on "Back to the song's key" | key and scale as the song's (they start as the song's) |
-| | Y | hear chord I |
+| | Y | hear chord I (or the 1st note) |
 | | B or R2 | back to Chords |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
@@ -245,6 +250,22 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 6.4: Chords like a pocket chord synth, and the batch
+
+Terry's batch after Build 6.3:
+
+- **Chords has new controls**, as the HiChord has: the face buttons play I to IV (R1 held: V to I an octave up), and
+  the D-pad is the joystick, changing the chord while it's held (7th, sus4, diminished ...). The ring R1 opened is
+  gone. **Notes mode** (L2 tapped): the same buttons play the scale's notes one at a time, held notes ringing on, with
+  the D-pad for sharps, flats and octaves. **L2 held + the D-pad changes the sound** without opening the settings:
+  the band's voices and all 128 sampled instruments, named on the screen. Inversions moved to R2 + Left/Right.
+- **Band catches go to Catches** (R2 on Band), picked there, and no longer straight onto a pad, so you can listen to
+  them and pick their layers first.
+- **The drum machine has its own Volume** (a row on Drums, 0% to 150%), apart from the band's drums. It also sets
+  the drum machine's bars recorded into sections, and is saved with the song (`drums.vol`, which the phone keeps).
+- **Delete a song** on the Songs list (R2 on Song): X, then A. The file moves to a **Deleted** folder in Home rather
+  than being removed. Not the song that's open; a backup from the phone asks twice.
 
 ## Build 6.3: Band style
 

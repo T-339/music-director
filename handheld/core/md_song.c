@@ -90,6 +90,7 @@ struct MdSong {
     unsigned changes;          /* changes made on the handheld since loading */
     /* SONG.drums */
     int dr_on, dr_style, dr_kit, dr_intro, dr_fills, dr_end, dr_phrase, dr_own;
+    float dr_vol;              /* the drum machine's own volume (SONG.drums.vol, 0-1.5; Build 6.4) */
     int sec_part[MAXSEC];      /* DR.secPart, -1 where not set */
     Edit *edits; int nedits;
     int mine[NPART];           /* DR.mine[part] is set */
@@ -840,7 +841,7 @@ MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
         const MdJson *dr = md_json_get(song, "drums"), *sp, *ed, *mine, *k;
         const char *own;
         int st_i;
-        s->dr_on = 1; s->dr_intro = 1; s->dr_fills = 1; s->dr_end = 1; s->dr_phrase = 0; s->dr_own = OWN_KEEP; s->dr_kit = -1;
+        s->dr_on = 1; s->dr_intro = 1; s->dr_fills = 1; s->dr_end = 1; s->dr_phrase = 0; s->dr_own = OWN_KEEP; s->dr_kit = -1; s->dr_vol = 1;
         for (i = 0; i < MAXSEC; i++) s->sec_part[i] = -1;
         if (md_json_is(dr, MDJ_OBJ)) {
             if (md_json_get(dr, "on")) s->dr_on = md_json_truthy(md_json_get(dr, "on"));
@@ -853,6 +854,9 @@ MdSong *md_song_load(const char *text, size_t len, char *err, size_t errlen)
             st_i = find_name(style_keys, NSTYLE, md_json_str(md_json_get(dr, "style")));
             s->dr_style = st_i >= 0 ? st_i : 0;
             s->dr_kit = kit_of(md_json_str(md_json_get(dr, "kit")));
+            if (md_json_is(md_json_get(dr, "vol"), MDJ_NUM)) s->dr_vol = fnum(dr, "vol", 1);
+            if (!(s->dr_vol >= 0)) s->dr_vol = 1;
+            if (s->dr_vol > 1.5f) s->dr_vol = 1.5f;
             sp = md_json_get(dr, "secPart");
             for (k = sp ? sp->child : NULL; k; k = k->next) {
                 int a, p = part_index(md_json_str(k));
@@ -1342,6 +1346,13 @@ static int mute_own_drums(const MdSong *S, const Item *it)
     return S->dr_own == OWN_ARR || (S->dr_own == OWN_KEEP && (it->part == P_FA || it->part == P_FB));
 }
 
+/* a drum machine hit, at the drum machine's own volume */
+static void play_dm(MdPlayer *p, const Ev *e, double t, int kit)
+{
+    Ev h = *e;
+    h.v *= p->s->dr_vol;
+    if (h.v > 0.001f) play_event(p, &h, t, 0, NULL, kit);
+}
 static void drum_step(MdPlayer *p, const Item *it, double t, int s)
 {
     const MdSong *S = p->s;
@@ -1371,7 +1382,7 @@ static void drum_step(MdPlayer *p, const Item *it, double t, int s)
         }
         tt = human_t(p, t, feel_lane(MD_LAY_DRUMS, e->kind), s);
         if (st->shuffle > 0 && s % 4 == 2 && !S->mine[it->part]) tt += step_len(p) * st->shuffle;
-        play_event(p, e, tt, 0, NULL, kit);
+        play_dm(p, e, tt, kit);
     }
 }
 
@@ -1407,7 +1418,7 @@ static void song_step(MdPlayer *p, double t)
                 const Ev *h = &e->ev.ev[j];
                 double tt = human_t(p, t, feel_lane(MD_LAY_DRUMS, h->kind), s);
                 if (e->style_shuffle_x1000 && s % 4 == 2) tt += step_len(p) * e->style_shuffle_x1000 / 1000.0;
-                play_event(p, h, tt, 0, NULL, e->kit);
+                play_dm(p, h, tt, e->kit);
             }
             continue;
         }
@@ -1857,6 +1868,7 @@ const char *md_drum_style_name(int i) { return i >= 0 && i < NSTYLE ? STYLES[i].
 int md_drum_style_bpm(int i) { return i >= 0 && i < NSTYLE ? STYLES[i].bpm : 0; }
 int md_drum_style_kit(int i) { return i >= 0 && i < NSTYLE ? STYLES[i].kit : MD_KIT_GATED; }
 void md_song_drums(const MdSong *s, int *style, int *kit) { if (style) *style = s->dr_style; if (kit) *kit = s->dr_kit; }
+float md_song_drum_vol(const MdSong *s) { return s->dr_vol; }
 static void kit_key(int k, char *o, size_t n)
 {
     static const char *const names[5] = { "gated", "tight", "heavy", "brushes", "industrial" };
@@ -1867,6 +1879,7 @@ static MdJson *song_json(MdSong *s);
 static MdJson *obj_item(MdJson *o, const char *key);
 static MdJson *obj_put(MdJson *o, const char *key, MdJsonType t);
 static int put_str(MdJson *o, const char *key, const char *v);
+static int put_num(MdJson *o, const char *key, const char *text);
 int md_song_set_drums(MdSong *s, int style, int kit)
 {
     MdJson *song, *dr;
@@ -1880,6 +1893,24 @@ int md_song_set_drums(MdSong *s, int style, int kit)
     else { kit_key(kit, kn, sizeof kn); if (put_str(dr, "kit", kn)) return -1; }
     if (style != s->dr_style) { s->dr_style = style; if (build_parts(s)) return -1; }
     s->dr_kit = kit;
+    s->song_changed = 1; s->changes++;
+    return 1;
+}
+
+/* the drum machine's own volume, 0 to 1.5, saved as SONG.drums.vol (Build 6.4) */
+int md_song_set_drum_vol(MdSong *s, float v)
+{
+    MdJson *song, *dr;
+    char t[16];
+    v = floorf(v * 20 + 0.5f) / 20;
+    if (v < 0) v = 0;
+    if (v > 1.5f) v = 1.5f;
+    if (fabsf(v - s->dr_vol) < 0.001f) return 0;
+    if (!(song = song_json(s))) return -1;
+    if (!md_json_is(dr = obj_item(song, "drums"), MDJ_OBJ) && !(dr = obj_put(song, "drums", MDJ_OBJ))) return -1;
+    snprintf(t, sizeof t, "%.2f", v);
+    if (put_num(dr, "vol", t)) return -1;
+    s->dr_vol = v;
     s->song_changed = 1; s->changes++;
     return 1;
 }
@@ -2028,6 +2059,7 @@ void md_player_sound(MdPlayer *p, const MdSong *s)
     md_band_set(p->band, &b);
 }
 
+static int add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int *pad, int to_pad);
 int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int *pad, char *err, size_t errlen)
 {
     size_t n;
@@ -2036,7 +2068,7 @@ int md_player_band_catch(MdPlayer *p, MdSong *s, int bars, const char *name, int
     if (pad) *pad = -1;
     if (!p->running) { snprintf(err, errlen, "Start the band first"); return -1; }
     if (!(j = md_band_catch(p->band, bars, p->bar, name, &n, err, errlen))) return -1;
-    ci = md_song_add_catch(s, p, j, n, pad);
+    ci = add_catch(s, p, j, n, pad, pad != NULL);
     free(j);
     if (ci < 0) snprintf(err, errlen, "Couldn't keep the catch (out of memory)");
     return ci;
@@ -4865,7 +4897,8 @@ void md_song_scratch_drop(MdSong *s)
     s->scratch = -1;
 }
 
-int md_song_add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int *pad)
+int md_song_add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int *pad) { return add_catch(s, p, json, len, pad, 1); }
+static int add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int *pad, int to_pad)
 {
     MdJson *j = NULL, *own = NULL;
     Clip c;
@@ -4882,8 +4915,8 @@ int md_song_add_catch(MdSong *s, MdPlayer *p, const char *json, size_t len, int 
     j = NULL;
     s->changes++;
     /* Object.assign(PADS[free], { clipId, lane: null, playing: false, queued: null, fx: null, snd: null }) */
-    for (k = 0; k < NPAD && s->pads[k].clip >= 0; k++) {}
-    if (k < NPAD && (own = md_json_new(MDJ_OBJ, NULL)) && obj_put(own, "fx", MDJ_NULL) && obj_put(own, "snd", MDJ_NULL)) {
+    for (k = 0; to_pad && k < NPAD && s->pads[k].clip >= 0; k++) {}
+    if (to_pad && k < NPAD && (own = md_json_new(MDJ_OBJ, NULL)) && obj_put(own, "fx", MDJ_NULL) && obj_put(own, "snd", MDJ_NULL)) {
         s->pads[k].clip = ci; s->pads[k].lane = -1;
         pad_own_set(s, k, own);
         if (p) { p->pads[k].playing = 0; p->pads[k].queued = 0; }

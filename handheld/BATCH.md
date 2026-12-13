@@ -6,6 +6,12 @@ straight away instead.
 
 ## Waiting
 
+Nothing waiting.
+
+## Done
+
+### Build 6.4 (13 December)
+
 1. **Band catches shouldn't go on a pad** (Terry, 13 December, on Build 6.3). A catch from the Band screen should go
    to Catches only, to be worked on there first (picking out a part, keeping or leaving out layers, Edit notes), not
    straight onto a pad. Known: R2 on Band calls `md_player_band_catch`, which passes `pad` to `md_song_add_catch`.
@@ -16,6 +22,10 @@ straight away instead.
    and Compose's says pad in its name); the Chords take kept while a section records (it goes into the section from a
    pad, or from its catch when every pad is full, so it can go from the catch); opening Catches on the new catch, or
    a quick way there; the README, BRIEFING and the test that checks a band catch lands on a pad.
+   **Done in Build 6.4:** R2 on Band puts the catch in Catches only (`md_player_band_catch` with no pad), and picks
+   it there; the toast says "Caught the last 4 bars: in Catches, picked". The Chords take's Keep and Compose's Save
+   to a free pad are unchanged (both are chosen on purpose); the take kept while a section records still goes in.
+
 2. **A volume control for the drum machine** (Terry, 13 December, on Build 6.3). Drums has Tempo, Style, Kit, Intro
    and Auto fill, but no level. Known: the drum machine plays its hits through the band's path as the Drums layer
    (`dm_step` → `drum_step` → `play_event` with `md_route_band`, lane drums), so the Band screen's Drums fader
@@ -25,6 +35,11 @@ straight away instead.
    (it takes over from the band's drums while it plays); whether Auto mix should leave it alone; its level when
    recorded into a section (the section's `dm: true` bars play through the same path, so the same level should hold
    there); where to save it (with `st.drums` beside the style and kit); and the hints and README.
+   **Done in Build 6.4:** a Volume row on Drums (0% to 150% in 5% steps, L2/R2 held to keep going), the drum
+   machine's own level, apart from the band's drums and Auto mix. It scales every hit the drum machine plays,
+   the song's drum arrangement and the drum machine's bars recorded into sections too. Saved with the song as
+   `drums.vol` (beside the style and kit; the phone keeps it).
+
 3. **Delete songs from the Songs list** (Terry, 13 December, on Build 6.3). Songs (R2 on Song) lists every song, and
    offers open and New song, but nothing removes one. Known: the list is every `.json` backup in Home (`app_songs`):
    the handheld's own (`music-director-backup-handheld.json` is Song 1, `music-director-song-N.json` the rest) and any
@@ -36,6 +51,11 @@ straight away instead.
    at least a stronger "Sure?"); moving the file to a Deleted folder in Home instead of removing it, so a mistake can
    be undone from the PC; what happens to the numbering when Song 2 of 3 goes (keep the names, New song takes the next
    free number); the list's hints; the README.
+   **Done in Build 6.4:** X on a song, then A, moves its file to a Deleted folder in Home (a second one with the same
+   name is kept as "(2)"). The song that's open can't be deleted ("open another first"); a backup not made on the
+   handheld asks twice ("A phone backup: delete it?", then "Sure? From the phone"). The names stay; New song takes
+   the next free number. The list's hints say X delete, and B keeps it.
+
 4. **Chords screen: new controls (HiChord style), single notes, and a choice of sounds** (Terry, 13 December, on
    Build 6.3). Known: the eight buttons (D-pad and Y, X, A, B) always play whole chords, I to vii° and I an octave up.
    R1 held opens a ring of changes (Up swap major/minor, Up-right dominant 7th, Right 7th, Down-right 9th, Down sus4,
@@ -44,7 +64,7 @@ straight away instead.
    already a choice of sounds, but it's tucked away in Chord settings: **Sound** picks one of six (Pad, Guitar,
    Acoustic, Lead, Bass, Arp), **Instrument** that sound's instrument (the synth ones, then the sampled ones,
    `ch_opts`).
-   Terry's new layout (his follow-up), like the HiChord's joystick and buttons:
+   Terry's new layout (their follow-up), like the HiChord's joystick and buttons:
    - **The D-pad is the joystick**: held in a direction (diagonals too), it changes the chord, as R1's ring does now
      (Up swap major/minor, Up-right dominant 7th, and so on). Let go: the plain chord. The ring and R1 held for it go.
    - **The face buttons play the scale's degrees**: Y, X, A, B the first four (I, ii, iii, IV), and **holding R** shifts
@@ -69,8 +89,16 @@ straight away instead.
      Change them on the screen (Select + Left/Right, say) without opening settings.
    - the Chord settings rows that stay (key, scale, octave, play mode, rate, voice leading); the README's Chords table
      rewritten; the screen shots.
-
-## Done
+   **Done in Build 6.4:** Y, X, A, B play I to IV, with R1 held V to I hi; the D-pad is the joystick (a change while
+   held, diagonals too; moved while a chord sounds, it plays again changed once it settles, 60 ms, so a diagonal's
+   two presses count once). The ring and the locked change are gone. L2 tapped swaps Chords and Notes; Notes plays
+   the scale's notes (five for the pentatonic scales, six for the blues) from the key's root between C4 and B4, each
+   held on while its button is, with the D-pad held for a sharp, flat or octave. The band leaves its chord alone for
+   notes. L2 held + Up/Down changes the sound, + Left/Right its instrument (the synth ones, then all 128 sampled ones,
+   held to keep going), named on the screen. R2 + Up/Down is still the octave, and R2 + Left/Right now the inversion;
+   R2 with the D-pad never touches the joystick (Select opens the app's menu everywhere, so L2 does the sound,
+   not Select). Chord settings gained "Buttons play". The screen: the joystick's
+   eight tiles lit while held, four face tiles that change while R1 is held.
 
 ### Build 6.2 (13 December)
 
