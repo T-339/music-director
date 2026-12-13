@@ -15,6 +15,12 @@ straight away instead.
    the one sounding there) in Compose and Edit notes, on every part, with undo. Think about: which button (L2 is undo,
    R2 the length, R1 the options; perhaps hold R2 and press the note's button, or Select); with several notes at a
    step (Pad chords, drums), which one goes; and the screen marking the note that would go.
+2. **Edit pad: hold L2/R2 to turn a knob** (Terry, 13 December, on Build 6.1). Each press moves the picked knob one
+   step, so going from no reverb to lots takes many presses. Known: only the D-pad repeats when held (main.c skips
+   the system's key repeats for every other button), and L2/R2 turn the knobs and the volume on Edit pad. Needs:
+   holding L2 or R2 keeps turning, after a short wait, and speeds up the longer it's held. Think about: the same on
+   Part sound and Band effects (they turn knobs with L2/R2 too), and the Master; places where L2/R2 must not repeat
+   (Pads' L2 record, Compose's L2 undo and R2 length, the turnaround and other choices).
 
 ## Done
 
