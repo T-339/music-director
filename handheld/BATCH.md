@@ -6,10 +6,12 @@ straight away instead.
 
 ## Waiting
 
-1. **The "chords screen" doesn't record anywhere** (Terry, 13 December): "I can't loop or save anything to catches or
-   pads". Known: there's no screen called Chords, so this needs Terry to say which one. It could be Compose (the
-   Chords option; Compose saves with R1, Save to a free pad), or Band (the big chord letter; R2 catches the last
-   bars). Whichever it is: loop it, and save to Catches and to a pad.
+1. **The Chords screen doesn't record anywhere** (Terry, 13 December, on Build 5.9): "I can't loop or save anything
+   to catches or pads". Known: the Chords screen (hold L1, press X) is Build 5.9, made in another session as PR #5
+   (branch `claude/handheld-build-5-9-chords`, based on this branch at 41a51d0, open, not merged yet; it merges
+   cleanly). Its Start records each chord played as a bar of Compose's own chords, and nothing else: no loop, no
+   catch, no pad. Needs: PR #5 merged into this branch first (with Terry's OK), then from Chords: loop what was played
+   (play it back round), keep it as a catch, and put it on a pad, as Band's R2 and Compose's "Save to a free pad" do.
 2. **The drum machine won't let you set the tempo** (Terry). Known: the handheld has no tempo control anywhere. The
    tempo is the song's (`st.bpm`, 142 in Terry's song), shown in the top bar. Each drum style's "about N bpm" is only
    a label. Needs: a tempo setting (Drums, and probably Band and Settings), saved as `st.bpm`, heard at once by the
