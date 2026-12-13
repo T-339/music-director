@@ -49,13 +49,13 @@ straight away instead.
      (Up swap major/minor, Up-right dominant 7th, and so on). Let go: the plain chord. The ring and R1 held for it go.
    - **The face buttons play the scale's degrees**: Y, X, A, B the first four (I, ii, iii, IV), and **holding R** shifts
      them to the other four (V, vi, vii°, I an octave up). R1 is the natural "R", as it's free once the ring goes.
-   - **Single notes**: the same buttons play the scale's notes one at a time, in a Notes mode.
+   - **Chords mode and Notes mode** (Terry confirmed): set to Chords, each face button plays its degree's chord, as
+     the HiChord's buttons do, with the D-pad changing it. Set to Notes, the same buttons (and R for the other four)
+     play the scale's notes one at a time.
    - **Sounds**: a quick way to change the sound while playing, its name on the screen.
    Needs: the controls above. Chords and notes are recorded into a take as now. The screen redrawn: four face tiles
    that change while R is held, and the joystick's eight directions with the change each gives, lit while held.
    Think about:
-   - whether the face buttons play chords (as the HiChord does, with the D-pad changing them) and a Notes mode
-     switches them to single notes. That's the reading here; check with Terry.
    - how to switch between Chords and Notes (L2 tapped, say), and what L2's inversions move to.
    - R2 + Up/Down for the octave still, now the D-pad is the joystick: it works while R2 is held, but R2 + a diagonal
      must not change the chord.
