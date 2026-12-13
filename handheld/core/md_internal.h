@@ -212,8 +212,10 @@ struct MdEngine {
         float att, rel, gain;
         float *dl, *dr; int dlen, dpos;
         float gtab[1025], gx0, gstep_inv, gxmax;      /* target gain against level, lin_thr to gxmax */
-    } comp, lim;
+    } comp, lim, glue;
     float master;
+    /* the song's master stage (md_set_master): EQ, glue, loudness into the limiter, width; skipped while flat */
+    MdMaster mst; int mst_on, mst_inited; float mst_gain; MdFilter mlo[2], mmid[2], mhi[2];
 
     /* The handheld's own sound (md_set_output): a diffused reverb in place of the web app's four-loop one, samples
        read on a curve rather than straight lines, and the last stage before the speaker or headphones (md_output). */

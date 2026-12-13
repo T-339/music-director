@@ -102,6 +102,7 @@ struct MdSong {
     int nclips_cap;            /* room in clips */
     int song_changed;          /* sections were recorded on the handheld */
     int band_changed;          /* the band's energy, feel or levels were changed on the handheld (md_song_set_band) */
+    MdMaster master; int master_set;   /* st.master: the handheld's mastering (md_player_set_master); written once changed */
     int sound_changed;         /* the band's sounds or effects were changed (md_song_set_sound) */
     unsigned char lay_set[8];  /* which parts' shaping changed */
     int rec_loops;             /* st.recLoops: how many loops a recording takes (0: until stopped) */
@@ -612,6 +613,12 @@ static void load_settings(MdSong *s, const MdJson *st)
     s->set.bpm = s->bpm;
     s->set.filter = 0.5f;   /* state.filter: the game moves it; it rests at 0.5 */
     load_band(s, st);
+    md_master_default(&s->master);
+    if (md_json_is(x = md_json_get(st, "master"), MDJ_OBJ)) {
+        s->master.low = fnum(x, "low", 0); s->master.mid = fnum(x, "mid", 0); s->master.high = fnum(x, "high", 0);
+        s->master.glue = fnum(x, "glue", 0); s->master.loud = fnum(x, "loud", 0); s->master.width = fnum(x, "width", 1);
+        s->master_set = 1;
+    }
 }
 
 /* a value from data, which the backup holds as JSON text */
@@ -1430,6 +1437,7 @@ static void record_step(MdPlayer *p)
         if (!best) best = 16;
         p->rec_limit = S->rec_loops ? S->rec_loops * ((best + 8) / 16 > 1 ? (best + 8) / 16 : 1) : 0;
         p->rec_started = 1;
+        p->rec_from = abs;   /* from now: the step the take's first bar starts on */
     }
     if (p->rec_nbars >= p->rec_capb) {
         int c = p->rec_capb ? p->rec_capb * 2 : 64, *b = (int *)realloc(p->rec_bar, sizeof(int) * (size_t)c);
@@ -1836,6 +1844,15 @@ void md_player_band_levels(MdPlayer *p, const float *mix)
 }
 MdBand *md_player_band_get(MdPlayer *p) { return p->band; }
 
+void md_song_master(const MdSong *s, MdMaster *out) { *out = s->master; }
+void md_player_set_master(MdPlayer *p, MdSong *s, const MdMaster *m)
+{
+    if (!memcmp(&s->master, m, sizeof *m)) return;
+    s->master = *m; s->master_set = 1;
+    s->band_changed = 1; s->changes++;
+    if (p) md_set_master(p->e, m);
+}
+
 void md_player_set_bpm(MdPlayer *p, MdSong *s, float bpm)
 {
     if (bpm < 40) bpm = 40;
@@ -1987,6 +2004,7 @@ MdPlayer *md_player_new(MdEngine *e, const MdSong *s, uint32_t seed)
     if (player_fit(p) || !(p->band = md_band_new((seed ? seed : 1) * 2654435761u + 12345))) { free(p->list); free(p); return NULL; }
     md_band_set(p->band, &s->band);
     md_set_settings(e, &s->set);
+    md_set_master(e, &s->master);
     for (i = 0; i < 8; i++) md_set_layer_fx(e, (MdLayer)i, &s->lay_fx[i]);
     md_set_pad_volume(e, 1.0f);   /* st.padVol isn't read back by the web app after a reload, so it's 1 */
     md_route_band(e);
@@ -2119,16 +2137,17 @@ void md_song_swap_pads(MdSong *s, int a, int b)
 unsigned md_song_changes(const MdSong *s) { return s->changes; }
 
 /* assignPad: the catch goes on the first empty pad, with no settings of its own, and is kept on the shelf */
-int md_song_put_on_pad(MdSong *s, int c)
+int md_song_put_on_pad(MdSong *s, int c) { return md_song_put_layer_on_pad(s, c, -1); }
+int md_song_put_layer_on_pad(MdSong *s, int c, int lane)
 {
     int i;
     PadDef *d;
-    if ((c = cat_clip(s, c)) < 0) return -1;
+    if ((c = cat_clip(s, c)) < 0 || lane < -1 || lane >= NLANE) return -1;
     for (i = 0; i < NPAD && s->pads[i].clip >= 0; i++) {}
     if (i == NPAD) return -1;   /* "The pad grid is full: clear a pad first" */
     d = &s->pads[i];
     memset(d, 0, sizeof *d);
-    d->clip = c; d->lane = -1; md_pad_fx_default(&d->fx);
+    d->clip = c; d->lane = lane; md_pad_fx_default(&d->fx);
     d->snd.kit = d->snd.pad = d->snd.bass = d->snd.mel = -1;
     d->turn = s->turn_new ? TURN_END : TURN_OFF;
     s->pad_set[i] = 1; s->pad_fx_set[i] = 0; s->pad_fit_set[i] = 0;
@@ -2529,6 +2548,12 @@ static int save_band(const MdSong *s, MdJson *st)
     MdJson *feel = obj_item(st, "feel"), *mix = obj_item(st, "mix"), *br;
     int i;
     if (put_set(st, "inten", b->inten) || put_set(st, "acFreq", b->ac_freq) || put_set(st, "bpm", s->bpm)) return -1;
+    if (s->master_set) {   /* st.master (the handheld's; the phone keeps it as it is) */
+        MdJson *m = obj_item(st, "master");
+        if (!m || m->type != MDJ_OBJ) { if (!(m = obj_put(st, "master", MDJ_OBJ))) return -1; }
+        if (put_set(m, "low", s->master.low) || put_set(m, "mid", s->master.mid) || put_set(m, "high", s->master.high) ||
+            put_set(m, "glue", s->master.glue) || put_set(m, "loud", s->master.loud) || put_set(m, "width", s->master.width)) return -1;
+    }
     {   /* st.automix: on and the preset (its other settings as they were) */
         MdJson *am = obj_item(st, "automix");
         const MdJson *on;
@@ -3644,6 +3669,74 @@ int md_song_cells_swap(MdSong *s, char name, const MdCell *c, int n, int pad)
     }
     s->song_changed = 1; s->changes++;
     return done;
+}
+
+/* A pad put into a run of a section's bars, as if it had been playing from bar0 (the section keeps a copy of its catch,
+   as the grid's swap does). For a take played live on Chords while the section was recorded. */
+int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad)
+{
+    MdJson *jbars, *sec = sec_json(s, name), *clips, *copy;
+    Section *S;
+    const PadDef *d;
+    const char *one[NLANE];
+    const MdJson *src;
+    char lanes[NLANE][16], id[40];
+    int si = sec_index(s, name), i, k, nl, ci, len;
+    Clip nc;
+    RecEntry rx;
+    if (si < 0 || !sec || !(jbars = obj_item(sec, "bars")) || jbars->type != MDJ_ARR) return -1;
+    if (pad < 0 || pad >= NPAD || s->pads[pad].clip < 0) return -1;
+    S = &s->sec[si];
+    d = &s->pads[pad];
+    if (bar0 < 0) { nbars += bar0; bar0 = 0; }
+    if (bar0 + nbars > S->nbars) nbars = S->nbars - bar0;
+    if (nbars <= 0) return 0;
+    if (d->lane >= 0) { one[0] = md_layer_name((MdLayer)d->lane); nl = 1; } else nl = kept_lanes(&s->clips[d->clip], one);
+    for (k = 0; k < nl; k++) { strncpy(lanes[k], one[k], 15); lanes[k][15] = 0; }
+    if (!md_json_is(clips = obj_item(sec, "clips"), MDJ_OBJ) && !(clips = obj_put(sec, "clips", MDJ_OBJ))) return -1;
+    snap_id(s, clips, id);
+    if (!(copy = snap_clip(clip_json(s, d->clip), id, (const char (*)[16])lanes, nl))) return -1;
+    if (load_clip(copy, &nc)) { clip_free(&nc); md_json_free(copy); return -1; }
+    if (s->nclips >= s->nclips_cap) {
+        int cap = s->nclips_cap ? s->nclips_cap * 2 : 16;
+        Clip *g = (Clip *)realloc(s->clips, sizeof(Clip) * (size_t)cap);
+        if (!g) { clip_free(&nc); md_json_free(copy); return -1; }
+        memset(g + s->nclips_cap, 0, sizeof(Clip) * (size_t)(cap - s->nclips_cap));
+        s->clips = g; s->nclips_cap = cap;
+    }
+    md_json_append(clips, copy);
+    ci = s->nclips; s->clips[s->nclips++] = nc;
+    len = s->clips[d->clip].len > 0 ? s->clips[d->clip].len : 16;
+    src = md_json_get(clip_json(s, d->clip), "id");
+    memset(&rx, 0, sizeof rx);
+    rx.pad = pad; rx.clip = d->clip; rx.lane = d->lane; rx.has_fx = d->has_fx; rx.fx = d->fx; rx.fx_json = s->j_pad_fx[pad];
+    rx.has_snd = d->has_snd; rx.snd_json = s->j_pad_snd[pad];
+    for (i = 0; i < nbars; i++) {
+        Bar *bar = &S->bars[bar0 + i];
+        MdJson *jb = arr_nth(jbars, bar0 + i), *o, *f;
+        Entry *grown, *e;
+        int off = (i * 16) % len;
+        if (!jb) return -1;
+        /* { pad, fx, snd, clipId: the copy, src: c.id, lane, off } */
+        if (!(o = md_json_new(MDJ_OBJ, NULL)) || put_int(o, "pad", pad)) { md_json_free(o); return -1; }
+        if (rx.has_fx) { if (!(f = fx_json(&rx, "fx"))) { md_json_free(o); return -1; } md_json_append(o, f); }
+        else if (!obj_put(o, "fx", MDJ_NULL)) { md_json_free(o); return -1; }
+        if ((rx.has_snd && rx.snd_json) ? put_copy(o, "snd", rx.snd_json) : !obj_put(o, "snd", MDJ_NULL)) { md_json_free(o); return -1; }
+        if (put_str(o, "clipId", id) || (src ? put_copy(o, "src", src) : !obj_put(o, "src", MDJ_NULL)) ||
+            (d->lane >= 0 ? put_str(o, "lane", md_layer_name((MdLayer)d->lane)) : !obj_put(o, "lane", MDJ_NULL)) ||
+            put_int(o, "off", off)) { md_json_free(o); return -1; }
+        if (!(grown = (Entry *)realloc(bar->x, sizeof(Entry) * (size_t)(bar->n + 1)))) { md_json_free(o); return -1; }
+        bar->x = grown;
+        md_json_append(jb, o);
+        e = &bar->x[bar->n++];
+        memset(e, 0, sizeof *e);
+        e->clip = ci; e->clip_global = -1; e->style = -1;
+        e->lane = d->lane; e->off = off; e->turn = 0; e->pad = pad;
+        e->has_fx_key = 1; e->has_fx = d->has_fx; e->fx = d->fx; e->has_snd = d->has_snd; e->snd = d->snd;
+        e->owner = find_owner(s, e);
+    }
+    s->song_changed = 1; s->changes++;
+    return nbars;
 }
 
 int md_song_cells_turn(MdSong *s, char name, const MdCell *c, int n)

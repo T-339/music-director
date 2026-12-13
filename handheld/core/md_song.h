@@ -78,6 +78,8 @@ unsigned md_song_changes(const MdSong *s);                          /* goes up w
  * a turnaround at the end unless st.turnNew is off; the catch is kept on the shelf. Returns the pad, or -1 if
  * every pad has a catch on it. */
 int md_song_put_on_pad(MdSong *s, int catch_index);
+/* The editor's "Add this layer to pads": the same, with the pad playing just that layer (MdLayer; -1 for its kept layers). */
+int md_song_put_layer_on_pad(MdSong *s, int catch_index, int lane);
 /* "Empty this pad": the catch stays on the shelf. Call md_player_pad_cleared too. */
 void md_song_empty_pad(MdSong *s, int pad);
 /* The shelf's Delete: the catch goes from the shelf and the pads holding it are emptied (the song's sections keep their
@@ -299,6 +301,10 @@ int md_song_cells_delete(MdSong *s, char name, const MdCell *cells, int n);
 int md_song_cells_add(MdSong *s, char name, const MdCell *cells, int n);
 int md_song_cells_swap(MdSong *s, char name, const MdCell *cells, int n, int pad);
 int md_song_cells_turn(MdSong *s, char name, const MdCell *cells, int n);
+/* A pad put into nbars of a section's bars from bar0, its loop starting there (the section keeps a copy of its catch):
+ * a take played live on Chords while the section was recorded. Hold the lock; not while recording into it. Returns
+ * the bars it went into, or -1 (no such section or pad, or out of memory). */
+int md_song_section_put_pad(MdSong *s, char name, int bar0, int nbars, int pad);
 int md_song_cells_can_undo(const MdSong *s, char name);
 int md_song_cells_undo(MdSong *s, char name);
 
@@ -317,7 +323,7 @@ typedef struct {
     int recording;             /* 0 no, 1 waiting for a pad, 2 recording, 3 finished (call md_player_record_stop) */
     char rec_section;          /* the section being recorded into */
     int rec_bars, rec_limit;   /* bars recorded so far, and how many it will take (0: until stopped) */
-    int rec_from;              /* the clock step recording starts on */
+    int rec_from;              /* the clock step recording starts on (once started: its first bar's) */
     int listen_from;           /* the catch playing alone: the clock step its loop counts from */
     int band_on;               /* the band is playing (md_player_band) */
 } MdPlayerState;
@@ -355,6 +361,10 @@ void md_player_state(const MdPlayer *p, MdPlayerState *out);
 /* The tempo (st.bpm), 40 to 240: the song's clock, the band, the drum machine and the echo time follow it at once
  * (the step playing finishes first), and md_song_save writes it. p may be NULL. Hold the player's lock. */
 void md_player_set_bpm(MdPlayer *p, MdSong *s, float bpm);
+/* The song's master stage (md_set_master), saved as st.master: heard at once, and md_song_save writes it. p may be NULL.
+ * Hold the player's lock. md_song_master: as the song has it (md_master_default when it has none). */
+void md_song_master(const MdSong *s, MdMaster *out);
+void md_player_set_master(MdPlayer *p, MdSong *s, const MdMaster *m);
 
 /* The band (md_band.h: the composer and band brain), on the player's clock, so it plays in time with the pads. Start or
  * stop it (the clock starts with it; it stops with the band if nothing else plays). Playing the song or a section, a

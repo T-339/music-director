@@ -148,19 +148,23 @@ static struct {
 typedef struct { double on, off; float v, d; int m, tag, part; char inst[10]; } TkNote;   /* d: a set length in steps (arps), 0 held */
 typedef struct { double on; int root, minor; char name[16]; } TkChord;
 static struct {
-    int on, clock, have, kept, n, nc, zero, bars, looping;
+    int on, clock, have, kept, n, nc, zero, bars, looping, step0, played, pad;   /* step0: the clock's step at t0; played: bars played */
     double t0, ss, t_end;        /* engine time of the clock's step 0 (or the first note), seconds a step, when it stopped */
     char kept_name[32];
     TkNote ev[TKMAX];
     TkChord ch[128];
 } TK;
+/* takes played on Chords while a section was being recorded: they go into it when the recording stops */
+static struct { int on, pad, step, bars; char sec; } TKSEC[4];
 static void ch_leave(void);
 static void tk_add(int m, double steps, float v, double at);
 static void tk_off(int tag, double now);
 static void tk_drop(void);
-static double g_tnow;
+static void tk_finish(double t, int quiet);
+static double g_tnow;            /* the screen's time at the last poll (for toasts from where it isn't passed) */
 static void hold_tick(double t);
-static void hold_end(double t);            /* the screen's time at the last poll (for toasts from where it isn't passed) */
+static void hold_end(double t);
+static void bounce_tick(double t);
 static void ch_init(void);
 static void ch_tick(void);
 static void ch_context(char *o, size_t n);
@@ -216,11 +220,15 @@ int scr_rec_finish(char *msg, size_t n)
     char sec;
     MdPlayerState ps;
     MdTake *k;
+    int before = 0, from, j, put = 0;
     if (!app.player || !app.song) return 0;
+    if (TK.on) tk_finish(g_tnow, 1);   /* a take going on on Chords ends first, and goes in with it */
     app_lock();
     md_player_state(app.player, &ps);
     if (!ps.recording) { app_unlock(); return 0; }
-    sec = ps.rec_section;
+    sec = ps.rec_section; from = ps.rec_from;
+    md_song_info(app.song, &g_inf);
+    for (j = 0; g_inf.sections[j]; j++) if (g_inf.sections[j] == sec) before = g_inf.section_bars[j];
     k = md_player_record_take(app.player);   /* quick: the sound waits only for this and the swap below */
     app_unlock();
     r = 0;
@@ -229,16 +237,23 @@ int scr_rec_finish(char *msg, size_t n)
         if (md_song_take_prepare(app.song, k)) r = -1;   /* the slow part, while the sound goes on */
         app_lock();
         if (r > 0 && md_song_take_commit(app.song, app.player, k)) r = -1;
+        for (j = 0; j < 4 && r > 0; j++) if (TKSEC[j].on && TKSEC[j].sec == sec) {   /* Chords' takes, where they were played */
+            int b0 = before + (int)floor((TKSEC[j].step - from) / 16.0);
+            if (md_song_section_put_pad(app.song, sec, b0, TKSEC[j].bars, TKSEC[j].pad) > 0) put++;
+            app_log("record: Chords' take on pad %d into %c from bar %d (%d bars)", TKSEC[j].pad + 1, sec, b0 + 1, TKSEC[j].bars);
+        }
         md_song_info(app.song, &g_inf);
         md_player_state(app.player, &S.ps);
         app_unlock();
         md_take_free(k);
     }
     if (msg && n) {
-        if (r > 0) snprintf(msg, n, "Added %d bar%s to section %c", r, r == 1 ? "" : "s", sec);
+        if (r > 0 && put) snprintf(msg, n, "Added %d bar%s to section %c, with your Chords", r, r == 1 ? "" : "s", sec);
+        else if (r > 0) snprintf(msg, n, "Added %d bar%s to section %c", r, r == 1 ? "" : "s", sec);
         else if (r == 0) snprintf(msg, n, "Nothing recorded: no pads played");
         else snprintf(msg, n, "Couldn't keep the recording (out of memory)");
     }
+    for (j = 0; j < 4; j++) if (TKSEC[j].sec == sec) TKSEC[j].on = 0;
     app_log("record: %s %c: %d bars", r >= 0 ? "stopped" : "failed", sec, r);
     if (r > 0) { int i; for (i = 0; g_inf.order[i]; i++) if (g_inf.order[i] == sec) { S.song.sel = i; break; } }
     scr_ver++;
@@ -307,6 +322,7 @@ void scr_poll(double t)
     S.have = 1;
     ch_tick();   /* Chords' arpeggio, a little ahead */
     hold_tick(t);   /* a note button held in Compose */
+    bounce_tick(t);   /* the song being recorded to a file */
     if (app.song) { meters_take(t); am_tick(t); }
     if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
         static int was = -1;
@@ -3412,6 +3428,7 @@ static void press_compose(int b, double t)
     else if (b == B_START) comp_play(t);
 }
 
+static int catch_pop_rows(void);
 static void draw_catches(UiCanvas *c)
 {
     int bh = body_h(), i, k, rh = scr_row_h(), used, n = g_nc;
@@ -3446,7 +3463,8 @@ static void draw_catches(UiCanvas *c)
         scr_rows(c, r, n, S.cat.sel, 6, 6, 304, used);
         ui_wrap(c, 8, used + 14, 304, 2, F_B10S, C_DIM, "Starred first. Stars are saved with the song.");
     } else list_panel(c, r, n, S.cat.sel, 3, 3, 314, bh - 6);
-    hints(c, bh, S.pop ? UI_EM "A" UI_EN " change|" UI_EM "Y" UI_EN " listen|" UI_EM "X" UI_EN " star|" UI_EM "B" UI_EN " close"
+    hints(c, bh, S.pop && S.popsel < catch_pop_rows() - 4 ? UI_EM "A" UI_EN " keep or leave out|" UI_EM "R2" UI_EN " just this on a pad|" UI_EM "Y" UI_EN " listen|" UI_EM "B" UI_EN " close"
+                 : S.pop ? UI_EM "A" UI_EN " change|" UI_EM "Y" UI_EN " listen|" UI_EM "X" UI_EN " star|" UI_EM "B" UI_EN " close"
                        : S.have && S.ps.listening >= 0 ? UI_EM "A" UI_EN " open|" UI_EM "Y" UI_EN " stop listening|" UI_EM "X" UI_EN " star"
                                                          : UI_EM "A" UI_EN " open|" UI_EM "Y" UI_EN " listen|" UI_EM "X" UI_EN " star");
     free(r); free(lab); free(sub);
@@ -3537,8 +3555,118 @@ static void draw_song(UiCanvas *c)
     else if (S.pop == 6) hints(c, bh, UI_EM UI_TRL " " UI_TRR UI_EN " bar|" UI_EM "L2 R2" UI_EN " 8 bars|" UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " close");
     else if (S.sure == 2) hints(c, bh, UI_EM "Y" UI_EN " again: undo the last take|" UI_EM "B" UI_EN " keep it");
     else if (S.pop == 4) hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " open it|" UI_EM "B" UI_EN " close");
-    else hints(c, bh, S.song.area == 0 ? UI_EM "A" UI_EN " play|" UI_EM "X" UI_EN " add|" UI_EM "Y" UI_EN " take out|" UI_EM "R2" UI_EN " songs|" UI_EM "Start" UI_EN " song"
-                                       : UI_EM "A" UI_EN " loop|" UI_EM "X" UI_EN " its bars|" UI_EM "Y" UI_EN " undo take|" UI_EM "R2" UI_EN " songs|" UI_EM "Start" UI_EN " stop");
+    else if (S.pop == 3) hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " row|" UI_EM UI_TRL " " UI_TRR UI_EN " change|" UI_EM "A" UI_EN " do it|" UI_EM "Start" UI_EN " play|" UI_EM "B" UI_EN " close");
+    else hints(c, bh, S.song.area == 0 ? UI_EM "A" UI_EN " play|" UI_EM "X" UI_EN " add|" UI_EM "Y" UI_EN " out|" UI_EM "L2" UI_EN " master|" UI_EM "R2" UI_EN " songs|" UI_EM "Start" UI_EN " song"
+                                       : UI_EM "A" UI_EN " loop|" UI_EM "X" UI_EN " bars|" UI_EM "Y" UI_EN " undo|" UI_EM "L2" UI_EN " master|" UI_EM "R2" UI_EN " songs|" UI_EM "Start" UI_EN " stop");
+}
+
+/* Master (L2 on Song, pop 3): the whole song's sound, as a BR-80's mastering, and the song recorded to a file */
+enum { MS_STYLE, MS_LOW, MS_MID, MS_HIGH, MS_GLUE, MS_LOUD, MS_WIDTH, MS_PLAY, MS_FILE, MS_COUNT };
+static const char *const MS_NAME[7] = { "Flat", "Gentle", "Punchy", "Loud", "Warm", "Bright", "Wide" };
+static const MdMaster MS_PRESET[7] = {   /* low mid high (dB), glue, loudness, width */
+    { 0, 0, 0, 0, 0, 1 }, { 1, 0, 1, 0.3f, 0.3f, 1.05f }, { 2, -1, 1.5f, 0.6f, 0.5f, 1.1f }, { 2, 0, 2, 0.8f, 0.85f, 1.15f },
+    { 3, -1, -2, 0.4f, 0.4f, 1 }, { -1, 0, 3, 0.4f, 0.4f, 1.1f }, { 1, 0, 1.5f, 0.4f, 0.4f, 1.4f } };
+static int g_bounce_seen, g_bounce_tail; static double g_bounce_t;
+static int ms_style(const MdMaster *m)   /* the preset it matches, or -1 */
+{
+    int k;
+    for (k = 0; k < 7; k++) if (!memcmp(&MS_PRESET[k], m, sizeof *m)) return k;
+    return -1;
+}
+static void draw_master_pop(UiCanvas *c)
+{
+    static const char *const L[MS_COUNT] = { "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width", "Play the song", "Record the song to a file" };
+    Row r[MS_COUNT];
+    char v[MS_COUNT][48];
+    MdMaster m;
+    int k, bh = body_h(), w = 300, h, st;
+    double secs = 0;
+    md_song_master(app.song, &m);
+    st = ms_style(&m);
+    snprintf(v[MS_STYLE], 48, "%s " UI_LEFT UI_RIGHT, st >= 0 ? MS_NAME[st] : "your own");
+    snprintf(v[MS_LOW], 48, "%+.0f dB " UI_LEFT UI_RIGHT, m.low); snprintf(v[MS_MID], 48, "%+.0f dB " UI_LEFT UI_RIGHT, m.mid);
+    snprintf(v[MS_HIGH], 48, "%+.0f dB " UI_LEFT UI_RIGHT, m.high);
+    snprintf(v[MS_GLUE], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.glue * 100 + 0.5f)); snprintf(v[MS_LOUD], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.loud * 100 + 0.5f));
+    snprintf(v[MS_WIDTH], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.width * 100 + 0.5f));
+    snprintf(v[MS_PLAY], 48, "%s", S.have && S.ps.song_on ? "playing" : "from the top");
+    if (app_bouncing(&secs)) snprintf(v[MS_FILE], 48, "%d:%02d " UI_MID " A stops", (int)secs / 60, (int)secs % 60);
+    else snprintf(v[MS_FILE], 48, "to Music, as a WAV");
+    for (k = 0; k < MS_COUNT; k++) r[k] = row(L[k], v[k]);
+    r[MS_LOW].sub = "120 Hz"; r[MS_MID].sub = "1 kHz"; r[MS_HIGH].sub = "6 kHz"; r[MS_GLUE].sub = "holds it together";
+    r[MS_LOUD].sub = "into the limiter"; r[MS_WIDTH].sub = "100% as it is";
+    if (app_bouncing(NULL)) { r[MS_FILE].dot = 1; r[MS_FILE].col = C_RED; }
+    h = scr_box_title_h() + MS_COUNT * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Master");
+    scr_rows(c, r, MS_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
+}
+static void master_put(const MdMaster *m) { app_lock(); md_player_set_master(app.player, app.song, m); app_unlock(); scr_ver++; }
+static void master_play(double t)
+{
+    int on = S.have && S.ps.song_on;
+    if (!app.player) { scr_toast("No sound", t); return; }
+    app_lock();
+    if (on) md_player_stop(app.player); else md_player_song(app.player, 0);
+    md_player_state(app.player, &S.ps);
+    app_unlock();
+    S.song.loop = 0;
+    scr_toast(on ? "Stopped" : g_inf.order[0] ? "The song plays from the top" : "The song line is empty", t);
+}
+static void bounce_end(double t)
+{
+    char m[160];
+    app_bounce_stop(m, sizeof m);
+    g_bounce_seen = g_bounce_tail = 0;
+    scr_toast(m, t);
+    media_rescan();
+}
+static void press_master_pop(int b, double t)
+{
+    MdMaster m;
+    int d = b == B_RIGHT ? 1 : b == B_LEFT ? -1 : 0, st;
+    char m2[160], nm[48];
+    if (b == B_UP) { S.popsel = (S.popsel + MS_COUNT - 1) % MS_COUNT; return; }
+    if (b == B_DOWN) { S.popsel = (S.popsel + 1) % MS_COUNT; return; }
+    if (b == B_B || b == B_L2) { S.pop = 0; return; }
+    if (b == B_START) { master_play(t); return; }
+    md_song_master(app.song, &m);
+    switch (S.popsel) {
+    case MS_STYLE:
+        if (!d && b != B_A) return;
+        st = ms_style(&m);
+        st = st < 0 ? 0 : (st + (d ? d : 1) + 7) % 7;
+        m = MS_PRESET[st]; master_put(&m);
+        snprintf(m2, sizeof m2, "Master: %s", MS_NAME[st]); scr_toast(m2, t);
+        return;
+    case MS_LOW: if (d) { m.low = clampf(m.low + d, -12, 12); master_put(&m); } return;
+    case MS_MID: if (d) { m.mid = clampf(m.mid + d, -12, 12); master_put(&m); } return;
+    case MS_HIGH: if (d) { m.high = clampf(m.high + d, -12, 12); master_put(&m); } return;
+    case MS_GLUE: if (d) { m.glue = clampf(roundf(m.glue * 10 + d) / 10, 0, 1); master_put(&m); } return;
+    case MS_LOUD: if (d) { m.loud = clampf(roundf(m.loud * 10 + d) / 10, 0, 1); master_put(&m); } return;
+    case MS_WIDTH: if (d) { m.width = clampf(roundf(m.width * 10 + d) / 10, 0, 2); master_put(&m); } return;
+    case MS_PLAY: if (b == B_A) master_play(t); return;
+    case MS_FILE:
+        if (b != B_A) return;
+        if (app_bouncing(NULL)) { app_lock(); md_player_stop(app.player); app_unlock(); bounce_end(t); return; }
+        if (!g_inf.order[0]) { scr_toast("The song line is empty", t); return; }
+        app_song_name(app.file, nm, sizeof nm);
+        if (strchr(nm, '.')) *strchr(nm, '.') = 0;   /* (a phone backup's file name, without .json) */
+        if (app_bounce_start(nm, m2, sizeof m2)) { scr_toast(m2, t); return; }
+        app_lock(); md_player_song(app.player, 0); md_player_state(app.player, &S.ps); app_unlock();
+        S.song.loop = 0; g_bounce_seen = 0; g_bounce_tail = 0; g_bounce_t = t;
+        scr_toast("Recording the song to a file, from the top. It stops at the end", t);
+        return;
+    default: return;
+    }
+}
+/* once a frame: the song recorded to a file stops a few seconds after the song ends (for the echoes and reverb) */
+static void bounce_tick(double t)
+{
+    if (!app_bouncing(NULL)) return;
+    if (S.have && S.ps.song_on) { g_bounce_seen = 1; g_bounce_tail = 0; return; }
+    if (!g_bounce_seen && t - g_bounce_t < 2) return;   /* (the song hasn't started yet) */
+    if (!g_bounce_tail) { g_bounce_tail = 1; g_bounce_t = t; return; }
+    if (t - g_bounce_t >= 3) bounce_end(t);
 }
 
 /* Songs (R2 on Song, pop 4): each song a backup of its own; a new one keeps the pads and catches with an empty song line */
@@ -4337,6 +4465,22 @@ static void add_to_pads(double t)
     app_log("catches: \"%s\" put on pad %d", g_name[ci], pad + 1);
 }
 
+/* the editor's "Add this layer to pads": one layer of the catch on the first empty pad (to take the lead out of a band catch) */
+static void layer_to_pad(double t)
+{
+    MdCatchInfo q;
+    int ci = g_ord[S.cat.sel], k, row = 0, pad;
+    char m[96];
+    md_song_catch(app.song, ci, &q);
+    for (k = 0; k < 8; k++) if (q.layers >> k & 1) { if (row == S.popsel) break; row++; }
+    if (k == 8) return;
+    app_lock(); pad = md_song_put_layer_on_pad(app.song, ci, k); md_song_info(app.song, &g_inf); app_unlock();
+    if (pad < 0) { scr_toast("All 16 pads are full: delete one first (X on it, Delete pad)", t); return; }
+    {   char ln[16]; snprintf(ln, sizeof ln, "%s", LAYN[k]); ln[0] = (char)tolower((unsigned char)ln[0]);
+        snprintf(m, sizeof m, "Just the %s on pad %d", ln, pad + 1); }
+    scr_toast(m, t);
+    app_log("catches: just the %s of \"%s\" put on pad %d", LAYN[k], g_name[ci], pad + 1);
+}
 /* the shelf's Delete (js/17-shelf.js), after "Sure?": off the shelf, its pads emptied; the song's sections keep their copies */
 static void delete_catch(double t)
 {
@@ -4374,6 +4518,7 @@ static void press_catches(int b, double t)
         if (b == B_X || (b == B_A && S.popsel == n - 4)) star(t);
         else if (b == B_Y || (b == B_A && S.popsel == n - 2)) listen(t);
         else if (b == B_A && S.popsel < n - 4) keep_layer(t);
+        else if (b == B_R2 && S.popsel < n - 4) layer_to_pad(t);
         else if (b == B_A && S.popsel == n - 3) add_to_pads(t);
         else if (b == B_A) delete_catch(t);
         return;
@@ -4550,6 +4695,8 @@ static void press_song(int b, double t)
     if (S.pop >= 7) { press_cells(b, t); return; }
     if (S.pop == 6) { press_sec_pop(b, t); return; }
     if (S.pop == 4) { press_songs_pop(b, t); return; }
+    if (S.pop == 3) { press_master_pop(b, t); return; }
+    if (b == B_L2) { S.pop = 3; S.popsel = 0; return; }
     if (b == B_R2) { if (S.have && S.ps.recording) { scr_toast("Stop recording first (L2 on Pads)", t); return; } songs_open(); return; }
     if (S.pop == 5) {   /* "+ A": in after the picked block, or at the end of an empty line; the ready-made lines; clear */
         int nr = add_rows();
@@ -5074,7 +5221,7 @@ static void tk_keep(double t)   /* a catch on the shelf, and on the first free p
     free(j);
     if (ci < 0) { scr_toast("Couldn't keep it (out of memory?)", t); return; }
     real_init();
-    TK.kept = 1; snprintf(TK.kept_name, sizeof TK.kept_name, "%s", name);
+    TK.kept = 1; TK.pad = pad; snprintf(TK.kept_name, sizeof TK.kept_name, "%s", name);
     if (pad >= 0) snprintf(m, sizeof m, "Kept as \"%s\", on pad %d", name, pad + 1);
     else snprintf(m, sizeof m, "Kept as \"%s\" in Catches (no free pad)", name);
     scr_toast(m, t);
@@ -5120,10 +5267,27 @@ static void tk_finish(double t, int quiet)   /* recording stops: the take's leng
     if (last >= 0 && (last - 2) / 16 + 1 > bars) bars = (last - 2) / 16 + 1;   /* but a note well into a bar keeps it */
     if (bars < 1) bars = 1;
     if (bars > 16) { bars = 16; cut = 1; }
+    TK.played = bars;
     for (k = 0; k < 4 && BB[k] < bars; k++) {}
     TK.bars = BB[k];
-    TK.have = 1; TK.kept = 0;
+    TK.have = 1; TK.kept = 0; TK.pad = -1;
     app_log("chords: take of %d notes, %d chords, %d bars (%s)", TK.n, TK.nc, TK.bars, TK.clock ? "with the clock" : "free time");
+    if (TK.clock && app.player) {   /* a section being recorded: the take goes into it too, from where it was played */
+        MdPlayerState ps;
+        app_lock(); md_player_state(app.player, &ps); app_unlock();
+        if (ps.recording >= 2) {
+            int j;
+            tk_keep(t);
+            for (j = 0; j < 4 && TKSEC[j].on; j++) {}
+            if (TK.pad >= 0 && j < 4) {
+                TKSEC[j].on = 1; TKSEC[j].pad = TK.pad; TKSEC[j].step = TK.step0 + TK.zero; TKSEC[j].bars = TK.played; TKSEC[j].sec = ps.rec_section;
+                snprintf(m, sizeof m, "Kept on pad %d, and it goes into section %c when the recording stops", TK.pad + 1, ps.rec_section);
+            } else snprintf(m, sizeof m, TK.pad < 0 ? "Kept in Catches, but no free pad, so it can't go into section %c" : "Kept on pad %d (too many takes for section %c)", TK.pad + 1, ps.rec_section);
+            scr_toast(m, t);
+            app_log("chords: take for section %c, pad %d, from step %d, %d bars", ps.rec_section, TK.pad + 1, TK.step0 + TK.zero, TK.played);
+            return;
+        }
+    }
     if (quiet) return;
     S.pop = 17; S.popsel = 0; S.sure = 0;
     snprintf(m, sizeof m, "A take of %d bar%s%s", TK.bars, TK.bars == 1 ? "" : "s", cut ? " (the first 16)" : "");
@@ -5138,7 +5302,7 @@ static void tk_start(double t)
     app_lock(); md_player_state(app.player, &ps); app_unlock();
     TK.ss = 60.0 / (app.bpm > 20 ? app.bpm : 100) / 4.0;
     TK.clock = ps.running;
-    if (TK.clock) TK.t0 = ps.next_time - (ps.step & 15) * TK.ss;   /* a bar line of the pads, drums and band */
+    if (TK.clock) { TK.t0 = ps.next_time - (ps.step & 15) * TK.ss; TK.step0 = ps.step - (ps.step & 15); }   /* a bar line of the pads, drums and band */
     TK.on = 1;
     scr_toast(TK.clock ? "Recording, in time with what's playing. Start stops it" : "Recording: play, then Start to stop", t);
 }
@@ -5203,7 +5367,8 @@ static void ch_leave(void)
     memset(CH.held, 0, sizeof CH.held);
     if (TK.on) {   /* recording: it stops, and the take is kept (nothing played is lost) */
         tk_finish(g_tnow, 1);
-        if (TK.have) { tk_keep(g_tnow); tk_drop(); }
+        if (TK.have && !TK.kept) tk_keep(g_tnow);
+        if (TK.have) tk_drop();
     } else tk_loop_stop();
     if (S.pop == 17) S.pop = 0;
 }
@@ -5528,6 +5693,7 @@ void scr_draw_popups(UiCanvas *c, int s, double t)
     if (s == S_PADS && S.pop == 4) draw_rec_pop(c);
     if (s == S_SONG && S.pop == 5) draw_add_pop(c);
     if (s == S_SONG && S.pop == 4) draw_songs_pop(c);
+    if (s == S_SONG && S.pop == 3) draw_master_pop(c);
     if (s == S_SONG && S.pop == 6) draw_sec_pop(c);
     if (s == S_SONG && S.pop == 8) draw_cells_pop(c);
     if (s == S_SONG && S.pop == 9) draw_swap_pop(c);

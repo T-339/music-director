@@ -1646,7 +1646,7 @@ void md_destroy(MdEngine *e)
     int k;
     if (!e) return;
     for (k = 0; k < 4; k++) { free(e->verb.line[k]); free(e->gate_verb.line[k]); free(e->verb.line_r[k]); free(e->gate_verb.line_r[k]); }
-    free(e->comp.dl); free(e->comp.dr); free(e->lim.dl); free(e->lim.dr);
+    free(e->comp.dl); free(e->comp.dr); free(e->lim.dl); free(e->lim.dr); free(e->glue.dl); free(e->glue.dr);
     free(e->room.mem); free(e->gate_room.mem); free(e->outst.comp.dl); free(e->outst.comp.dr);
     for (k = 0; k < MD_NGRAPH; k++) free(e->g[k].dly_line);
     free(e->ks_pool); free(e->voices);
@@ -1926,6 +1926,47 @@ static int dest_layer(int d)
     return d == DEST_DUCK ? MD_LAY_BASS : d == DEST_DUCKPAD ? MD_LAY_PAD : d == DEST_GUITARIN ? MD_LAY_GUITAR : d;
 }
 
+void md_master_default(MdMaster *m) { memset(m, 0, sizeof *m); m->width = 1; }
+void md_set_master(MdEngine *e, const MdMaster *m)
+{
+    MdMaster x = *m;
+    int c;
+    x.low = x.low < -12 ? -12 : x.low > 12 ? 12 : x.low; x.mid = x.mid < -12 ? -12 : x.mid > 12 ? 12 : x.mid;
+    x.high = x.high < -12 ? -12 : x.high > 12 ? 12 : x.high;
+    x.glue = x.glue < 0 ? 0 : x.glue > 1 ? 1 : x.glue; x.loud = x.loud < 0 ? 0 : x.loud > 1 ? 1 : x.loud;
+    x.width = x.width < 0 ? 0 : x.width > 2 ? 2 : x.width;
+    for (c = 0; c < 2; c++) {
+        if (x.low != e->mst.low || !e->mst_inited) { md_filter_init(&e->mlo[c], FT_LOWSHELF, 120, 1.0f); e->mlo[c].gain_db = x.low; md_filter_coefs(&e->mlo[c], 120, e->sr); }
+        if (x.mid != e->mst.mid || !e->mst_inited) { md_filter_init(&e->mmid[c], FT_PEAKING, 1000, 0.8f); e->mmid[c].gain_db = x.mid; md_filter_coefs(&e->mmid[c], 1000, e->sr); }
+        if (x.high != e->mst.high || !e->mst_inited) { md_filter_init(&e->mhi[c], FT_HIGHSHELF, 6000, 1.0f); e->mhi[c].gain_db = x.high; md_filter_coefs(&e->mhi[c], 6000, e->sr); }
+    }
+    if (x.glue > 0 && (x.glue != e->mst.glue || !e->glue.dl)) {   /* threshold -6 to -24 dB, ratio 1.5 to 4: from a touch to firm */
+        struct MdComp g;
+        memset(&g, 0, sizeof g);
+        if (!comp_init(&g, e->sr, -6 - 18 * x.glue, 8, 1.5f + 2.5f * x.glue, 0.02f, 0.3f)) {
+            if (e->glue.dl) { g.gain = e->glue.gain; }
+            free(e->glue.dl); free(e->glue.dr);
+            e->glue = g;
+        } else { free(g.dl); free(g.dr); x.glue = e->mst.glue; }
+    }
+    e->mst = x; e->mst_inited = 1;
+    e->mst_gain = powf(10.0f, x.loud * 9.0f / 20.0f);
+    e->mst_on = x.low != 0 || x.mid != 0 || x.high != 0 || x.glue > 0 || x.loud > 0 || x.width != 1;
+}
+static void master_block(MdEngine *e, float *L, float *R, int n)
+{
+    const MdMaster *m = &e->mst;
+    int i;
+    if (m->low != 0) { filter_block(&e->mlo[0], L, L, n); filter_block(&e->mlo[1], R, R, n); }
+    if (m->mid != 0) { filter_block(&e->mmid[0], L, L, n); filter_block(&e->mmid[1], R, R, n); }
+    if (m->high != 0) { filter_block(&e->mhi[0], L, L, n); filter_block(&e->mhi[1], R, R, n); }
+    if (m->glue > 0 && e->glue.dl) comp_block(&e->glue, L, R, n, 1.0f);
+    if (m->width != 1 || e->mst_gain != 1) {
+        float w = m->width, g = e->mst_gain;
+        for (i = 0; i < n; i++) { float mm = (L[i] + R[i]) * 0.5f, ss = (L[i] - R[i]) * 0.5f * w; L[i] = (mm + ss) * g; R[i] = (mm - ss) * g; }
+    }
+}
+
 static void render_block(MdEngine *e, float *out, int n)
 {
     int i, k, band_any, pad_any, verb_on, gate_on;
@@ -1965,7 +2006,8 @@ static void render_block(MdEngine *e, float *out, int n)
     band_any = comp_path(e, &e->comp, &gb->quiet, band_any, L, R, n);
     if (!band_any) for (i = 0; i < n; i++) L[i] = R[i] = 0.0f;
     if (pad_any) { add_in(L, PL, n); add_in(R, PR, n); }
-    /* -> limiter */
+    /* -> the master stage (when it isn't flat) -> limiter */
+    if (e->mst_on) master_block(e, L, R, n);
     comp_block(&e->lim, L, R, n, 1.0f);
     for (i = 0; i < n; i++) { out[2 * i] = L[i]; out[2 * i + 1] = R[i]; }
 

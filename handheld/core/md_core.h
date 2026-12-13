@@ -152,6 +152,13 @@ void md_stats(const MdEngine *e, MdStats *out);
    the bass it can't play taken out, levelled and louder). md_create starts with both 0, the web app's sound, which the
    comparison tests check against. */
 void md_set_output(MdEngine *e, int handheld, int speaker);
+/* The song's master stage, on the whole mix before the limiter (the handheld's mastering, as a BR-80's): EQ (low shelf
+ * at 120 Hz, a peak at 1 kHz, a high shelf at 6 kHz, -12..12 dB each), glue (0..1: a bus compressor, from gentle to
+ * firm), loudness (0..1: up to 9 dB more into the limiter) and width (0..2: 1 as it is, 0 mono). All at 0 (width 1),
+ * it is left out and the sound is as before. */
+typedef struct { float low, mid, high, glue, loud, width; } MdMaster;
+void md_master_default(MdMaster *m);
+void md_set_master(MdEngine *e, const MdMaster *m);
 /* The last stage: frames of rendered stereo (md_render's, plus anything mixed in after it) to 16-bit samples. */
 void md_output(MdEngine *e, const float *in, int16_t *out, int frames);
 /* Filters in fixed point (1, the default: much faster on the RG280V) or floating point (0). One switch for the whole

@@ -1075,7 +1075,20 @@ done:
             T2 = t6 ? md_song_load(t6, n6, err, sizeof err) : NULL;
             if (T2) md_song_info(T2, &a);
             CHECK(T2 && a.bpm == 97, "saved and loaded: 97 bpm");
-            md_song_free(T2); free(t6); md_song_free(T);
+            md_song_free(T2); free(t6);
+            {   /* the master stage (st.master): none at first; set, saved, loaded */
+                MdMaster m0, m1;
+                md_song_master(T, &m0);
+                CHECK(m0.low == 0 && m0.glue == 0 && m0.loud == 0 && m0.width == 1, "no master stage at first (flat)");
+                m1 = m0; m1.low = 3; m1.high = -2; m1.glue = 0.5f; m1.loud = 0.25f; m1.width = 1.25f;
+                md_player_set_master(NULL, T, &m1);
+                t6 = md_song_save(T, text, len, 10, &n6, err, sizeof err);
+                T2 = t6 ? md_song_load(t6, n6, err, sizeof err) : NULL;
+                if (T2) md_song_master(T2, &m0);
+                CHECK(T2 && m0.low == 3 && m0.high == -2 && m0.glue == 0.5f && m0.loud == 0.25f && m0.width == 1.25f, "the master stage saved and loaded");
+                md_song_free(T2); free(t6);
+            }
+            md_song_free(T);
         }
     }
     free(text);

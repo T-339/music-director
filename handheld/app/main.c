@@ -487,6 +487,24 @@ typedef struct {
     Uint64 last;
 } Live;
 static Live g_live;
+/* the song recorded to a file (Master on Song, like a BR-80's bounce): the mix as made, before the speaker shaping and
+   the Media track, goes into a ring here on the sound thread, and the screen's thread writes it to a WAV file */
+#define BRING (1u << 17)                 /* frames: 4 seconds at 32 kHz */
+static struct { int16_t ring[2 * BRING]; volatile unsigned w, r; volatile int on, lost; FILE *f; unsigned long frames; char path[1100]; } BO;
+static void bounce_take(const float *buf, int n)   /* on the sound thread */
+{
+    unsigned w = BO.w, r = BO.r;
+    int i;
+    if (!BO.on) return;
+    if (BRING - (w - r) < (unsigned)n) { BO.lost = 1; return; }
+    for (i = 0; i < 2 * n; i++) {   /* a soft ceiling from -1 dB, so the file never clips (as md_output does for the sound out) */
+        float y = buf[i], ay = fabsf(y), x;
+        if (ay > 0.891f) y = (y < 0 ? -1.0f : 1.0f) * (0.891f + 0.1f * tanhf((ay - 0.891f) / 0.1f));
+        x = y * 32767.0f;
+        BO.ring[(2 * w + (unsigned)i) % (2 * BRING)] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+    }
+    BO.w = w + (unsigned)n;
+}
 static MdEngine *live_engine(void) { return g_live.e; }
 static void output_apply(int force);
 static SDL_AudioDeviceID g_dev;
@@ -519,6 +537,7 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         int n = frames - done > 512 ? 512 : frames - done;
         if (app.player) md_player_run(app.player, md_time(a->e) + (double)n / a->freq + 0.25);
         md_render(a->e, a->buf, n);
+        bounce_take(a->buf, n);   /* the song being recorded to a file */
         media_mix(a->buf, n);   /* the Media screen's track: one more channel, decoded on its own thread */
         md_output(a->e, a->buf, (int16_t *)out + 2 * done, n);   /* the last stage: speaker shaping, soft ceiling, dither */
         done += n;
@@ -533,6 +552,73 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
         a->load_avg = a->load_avg * 0.9 + load * 0.1;
         a->callbacks++;
     }
+}
+
+static void wav_header(FILE *f, unsigned long frames, int rate)
+{
+    unsigned long data = frames * 4;
+    unsigned char h[44];
+    memcpy(h, "RIFF", 4); h[4] = (unsigned char)((data + 36) & 255); h[5] = (unsigned char)((data + 36) >> 8 & 255); h[6] = (unsigned char)((data + 36) >> 16 & 255); h[7] = (unsigned char)((data + 36) >> 24 & 255);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    h[16] = 16; h[17] = h[18] = h[19] = 0; h[20] = 1; h[21] = 0; h[22] = 2; h[23] = 0;
+    h[24] = (unsigned char)(rate & 255); h[25] = (unsigned char)(rate >> 8 & 255); h[26] = (unsigned char)(rate >> 16 & 255); h[27] = 0;
+    h[28] = (unsigned char)(rate * 4 & 255); h[29] = (unsigned char)(rate * 4 >> 8 & 255); h[30] = (unsigned char)(rate * 4 >> 16 & 255); h[31] = 0;
+    h[32] = 4; h[33] = 0; h[34] = 16; h[35] = 0;
+    memcpy(h + 36, "data", 4); h[40] = (unsigned char)(data & 255); h[41] = (unsigned char)(data >> 8 & 255); h[42] = (unsigned char)(data >> 16 & 255); h[43] = (unsigned char)(data >> 24 & 255);
+    fseek(f, 0, SEEK_SET);
+    fwrite(h, 1, 44, f);
+    fseek(f, 0, SEEK_END);
+}
+int app_bounce_start(const char *name, char *msg, size_t n)
+{
+    char dir[1024], stamp[32];
+    time_t now = time(NULL);
+    struct tm *tm = localtime(&now);
+    if (BO.f) { snprintf(msg, n, "Already recording to a file"); return 1; }
+    if (!g_dev || !g_live.e) { snprintf(msg, n, "No sound"); return 1; }
+    snprintf(dir, sizeof dir, "%s/Music", g_home);
+    mkdir(dir, 0755);
+    if (tm) strftime(stamp, sizeof stamp, "%Y-%m-%d %H.%M", tm); else snprintf(stamp, sizeof stamp, "now");
+    snprintf(BO.path, sizeof BO.path, "%s/%s %s.wav", dir, name, stamp);
+    if (!(BO.f = fopen(BO.path, "wb"))) { snprintf(msg, n, "Couldn't make the file (card full?)"); app_log("bounce: couldn't open %s: %s", BO.path, strerror(errno)); return 1; }
+    wav_header(BO.f, 0, g_live.freq);
+    BO.frames = 0; BO.lost = 0;
+    app_lock(); BO.r = BO.w = 0; BO.on = 1; app_unlock();
+    snprintf(msg, n, "Recording the song to a file");
+    app_log("bounce: recording to %s", BO.path);
+    return 0;
+}
+void app_bounce_poll(void)   /* the screen's thread: what's in the ring, into the file */
+{
+    unsigned w, r;
+    if (!BO.f) return;
+    w = BO.w; r = BO.r;
+    while (r != w) {
+        unsigned at = r % BRING, k = w - r;
+        if (k > BRING - at) k = BRING - at;
+        if (fwrite(&BO.ring[2 * at], 4, k, BO.f) != k) BO.lost = 2;
+        r += k; BO.frames += k;
+    }
+    BO.r = r;
+}
+int app_bouncing(double *secs) { if (secs) *secs = BO.f && g_live.freq ? (double)BO.frames / g_live.freq : 0; return BO.f != NULL; }
+int app_bounce_stop(char *msg, size_t n)
+{
+    const char *nm;
+    double secs;
+    if (!BO.f) { snprintf(msg, n, "Not recording to a file"); return 1; }
+    app_lock(); BO.on = 0; app_unlock();
+    app_bounce_poll();
+    secs = g_live.freq ? (double)BO.frames / g_live.freq : 0;
+    wav_header(BO.f, BO.frames, g_live.freq);
+    if (fflush(BO.f) || fsync(fileno(BO.f)) || BO.lost == 2) BO.lost = 2;
+    fclose(BO.f); BO.f = NULL;
+    nm = strrchr(BO.path, '/');
+    if (BO.lost == 2) snprintf(msg, n, "The file couldn't all be written (card full?)");
+    else snprintf(msg, n, "%d:%02d saved as Music/%.80s%s", (int)secs / 60, (int)secs % 60, nm ? nm + 1 : BO.path, BO.lost ? " (a gap: the card was slow)" : "");
+    app_log("bounce: %.1f s to %s%s", secs, BO.path, BO.lost == 2 ? " (write failed)" : BO.lost ? " (the ring overflowed once)" : "");
+    sync();
+    return BO.lost == 2;
 }
 
 void app_lock(void) { if (g_dev) SDL_LockAudioDevice(g_dev); }
@@ -1565,6 +1651,7 @@ int main(int argc, char **argv)
             press(b, t);
         }
         power_watch(t);
+        app_bounce_poll();
         auto_press(t);
         if (test_secs && t > atof(test_secs)) A.quit = 1;
         if (t - A.load_t > 0.25) { A.load_shown = (int)(100 * g_live.load_avg + 0.5); A.load_t = t; }
@@ -1601,6 +1688,7 @@ int main(int argc, char **argv)
         }
     }
     band_to_song();
+    if (app_bouncing(NULL)) { char m[160]; app_bounce_stop(m, sizeof m); }   /* a song being recorded to a file is finished */
     if (app.song && md_song_changes(app.song)) { char m[160]; app_save(m, sizeof m); app_log("quit: %s", m); }
     app_log("quit: sound gaps %d in all", g_live.gaps);
     watch_start();   /* the rest should take well under a second */

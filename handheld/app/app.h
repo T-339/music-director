@@ -46,7 +46,13 @@ typedef struct { char file[96]; long mtime; int own, num; } AppSong;
 int app_songs(AppSong *out, int max);                          /* the handheld's songs first, in order */
 void app_song_name(const char *file, char *o, size_t n);       /* "Song 2", or the file's name */
 int app_song_new(char *msg, size_t n);    /* saves this song, then a new one with the same pads and catches, an empty song line */
-int app_song_open(const char *file, char *msg, size_t n);   /* saves this song, then opens that one. 0 when done */
+int app_song_open(const char *file, char *msg, size_t n);
+/* The song recorded to a WAV file in the home folder's Music (the Media screen plays it): what's made from start to
+ * stop, before the speaker shaping. start: 0 when recording; stop: 0 when saved (msg says where). */
+int app_bounce_start(const char *name, char *msg, size_t n);
+int app_bounce_stop(char *msg, size_t n);
+int app_bouncing(double *secs);
+void app_bounce_poll(void);   /* saves this song, then opens that one. 0 when done */
 void app_quit(void);
 /* Get a sampled sound (MD_GM + n, MD_GMD + n) ready in the background; its stand-in plays until then.
  * Returns 1 if it is ready already. */
