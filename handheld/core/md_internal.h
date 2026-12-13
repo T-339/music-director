@@ -120,6 +120,7 @@ typedef struct MdVoice {
     int fdet_on; float fdet_base; MdParam fdet;   /* the first filter's frequency, and its detune in cents */
     double rel_t;            /* a recording's note: when it lets go (from then on it may end once it is silent) */
     int choke; double t_on;  /* exclusive class (an open hi-hat cut off by the next closed one), and its start */
+    int tag;                 /* md_note_tag's number when it started (0: none), for md_release_tag */
 } MdVoice;
 
 /* One sound path: layer channels, sidechain ducks, guitar drive and cabinet, echo, and the sends into the
@@ -185,6 +186,7 @@ struct MdEngine {
     float ctx_dry; float ctx_dry_lp;       /* md_note_dry */
     int ctx_pan_on; float ctx_pan;          /* md_note_pan */
     float ctx_send;                        /* md_note_sends */
+    int ctx_tag;                           /* md_note_tag */
     MdStrip strips[MD_MAX_STRIPS];
     MdStrip lay_strip[8]; int lay_fx_on[8];   /* the band's layer strips' settings (st.layFx; buildLayerStrips) */
 

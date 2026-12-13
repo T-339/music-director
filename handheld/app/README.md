@@ -1,4 +1,4 @@
-# MD Build 5.6: Music Director on the RG280V
+# MD Build 5.9: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -18,6 +18,10 @@ backup file (`.json`); that's the only link it needs.
   saves the result as a new catch. Copy and paste bars, pick each bar's chord, or start from a catch (Build 5.7).
   **Edit notes** (new in Build 5.6, on a pad's sound screen) opens a pad's catch in Compose: set its loop, change
   its notes, and write it back over the pad, with the original kept.
+- **Chords** (new in Build 5.9) plays whole chords of a key on eight buttons, with no music theory needed: the D-pad
+  and Y, X, A, B are I, ii, iii, IV, V, vi, vii° and I an octave up. Hold R1 for a ring of changes (7th, 9th, sus4,
+  minor/major ...), L2 for inversions, R2 + Up/Down for the octave. **Start records** the chords you play into
+  Compose's own chords, a bar each, so a jammed progression becomes a song's backing.
 - **Media** plays music (MP3, FLAC, WAV, Ogg) and videos from the storage card, under the pads and the song if you like.
 - **Settings** has the Pads volume, **Sound out** (new in Build 5.5), text size, slide length, saving, a button test
   and quit.
@@ -28,12 +32,13 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 5.6** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 5.9** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
 
-Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goes back to the last screen.
+Hold **L1** for the screen picker, as in the screen tests. A quick tap of L1 goes back to the last screen. While L1 is
+held, **X** goes straight to **Chords** (it has no direction of its own).
 **Select** opens a small menu: save changes, sleep, quit. **Sleep** saves, then puts the handheld to sleep (screen off,
 sound stopped); a press of the power button wakes it where it was, the music carrying on from the same place.
 
@@ -141,6 +146,20 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | A on "Put back" | the effects as they were when the song loaded |
 | | A or R2 on "Auto mix" (L2 goes back) | its style: Balanced, Lead (out front), Heavy, Club, Wide, Warm, Game (under the game), Faders (just my faders), then Off. It's saved with the song |
 | Settings | Up/Down, Left/Right, A | Pads volume, text, slides, save changes, button test, quit |
+| Chords | Up, Right, Down, Left | chords I, ii, iii, IV of the key and scale (the tiles show which, in this key). A press plays it at once; holding keeps it sounding, letting go lets it fade (or as the play mode says) |
+| | Y, X, A, B | chords V, vi, vii° and I an octave up |
+| | R1 held | the ring of changes, drawn as the screen picker: Up swap major/minor, Up-right dominant 7th, Right 7th (maj7 on a major chord, m7 on a minor one), Down-right 9th, Down sus4, Down-left 6th (sus2 on a minor chord), Left diminished, Up-left augmented. Only presses choose, so letting go of half a diagonal first doesn't change it |
+| | R1 held + a direction, then let go of R1 | that change stays on for every chord (its name shows under CHANGE) until changed |
+| | R1 held + a direction + Y, X, A or B | that button's chord with the change, at once (the change isn't kept unless you then let go of R1) |
+| | R1 tapped on its own | plain chords again |
+| | L2 | the inversion: root position, 1st, 2nd (when Voice leading is off; when it's on, it picks the inversion closest to the last chord) |
+| | R2 held + Up/Down | an octave up or down (-2 to +2) |
+| | R2 tapped on its own | the Chord settings (below); also Select → Chord settings |
+| | Start | record, or stop: each chord you press becomes a bar of Compose's own chords (up to 16 bars; the bars left over at 1, 2, 4, 8 or 16 go round again). The screen shows REC and the bars so far. Compose's L2 (undo) takes the whole take back |
+| Chord settings | Up/Down, Left/Right | **Key** (12), **Scale** (major, minor, harmonic minor, dorian, mixolydian, lydian, major and minor pentatonic, blues, phrygian; the pentatonic scales and the blues use their parent scale's chords), **Octave**, **Sound** (Pad, Guitar, Acoustic, Lead, Bass, Arp: the band's own voices), **Instrument** (that sound's synth ones, then the sampled ones), **Play mode** (Play, Strum slow, medium or fast, Arp up, down, up-down or random, Repeat, Drone), **Arp and repeat speed** (1/8 or 1/16, in time with the song's BPM), **Voice leading** (on or off) |
+| | A on "Back to the song's key" | key and scale as the song's (they start as the song's) |
+| | Y | hear chord I |
+| | B or R2 | back to Chords |
 
 The Pads volume, text and slide settings are kept in `md-handheld.cfg` in Home.
 
@@ -199,6 +218,29 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 5.9: Chords
+
+Terry's idea, after the HiChord pocket synth: play whole chords of a key without needing music theory, and change them
+with a ring of choices, then keep what you jammed as a song's chords.
+
+- **Eight chords on eight buttons**, from the key and scale chosen on Chord settings (the song's to start with). The
+  tiles show each button's chord in this key and its numeral (capitals for major, small letters for minor, ° for
+  diminished). The chord playing is lit, and its name is shown large with its numeral and inversion.
+- **Sound comes first.** A chord starts in the sound's next buffer after the press: it uses the band's own voices
+  (the pad, the guitar strummed, the acoustic, the lead, the bass's root, the arp), each chord's notes marked so that
+  letting go of its button fades just those (`md_note_tag`, `md_release_tag`, new in md-core). A quick tap still
+  sounds for a tenth of a second. Playing a new chord lets the last one go.
+- **Play modes**: Play (all at once; a guitar always strums, quickly), Strum slow, medium or fast, Arp up, down,
+  up-down or random, Repeat (the whole chord again and again), all at 1/8 or 1/16 of the song's tempo, and Drone (the
+  chord keeps sounding after you let go, until the next chord, or its own button again).
+- **Voice leading** (on to start with) picks the inversion nearest the last chord, so the chords move smoothly; turn
+  it off to choose the inversion with L2.
+- **Recording** (Start): each chord you press is a bar of Compose's own chords (`CP.chords` "your own"), so the
+  progression is there for writing a bass or a lead over it in Compose. Compose's chords are major or minor, so a
+  7th or sus chord goes in as its major or minor triad (Am7 as Am, Csus4 as C). The whole take is one undo in Compose.
+- Leaving the screen stops the chords. Chords plays through the band's part levels (Band's columns), so a part
+  turned right down on Band is quiet here too.
 
 ## Build 5.8.1: the power button, second try
 

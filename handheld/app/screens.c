@@ -63,8 +63,8 @@ static void seg(UiCanvas *c, int x, int y, int w, int h, int lit, uint32_t col, 
 enum { L_LEAD, L_RISE, L_GUITAR, L_ARP, L_ACOUSTIC, L_PAD, L_BASS, L_DRUMS, L_COUNT };
 static const uint32_t LC[L_COUNT] = { 0xFFEC6A55, 0xFFE8907F, 0xFFF29A35, 0xFF6FC7B4, 0xFFD9B27A, 0xFFC79BD0, 0xFFA9C45C, 0xFFEBDDB8 };
 static const char *LN[L_COUNT] = { "Lead", "Rising", "Guitar", "Arp", "Acoustic", "Pad", "Bass", "Drums" };
-static const char *TNAME[S_COUNT] = { "PADS", "BAND", "CATCHES", "SONG", "COMPOSE", "DRUMS", "SETTINGS", "MEDIA" };
-static const char *TTITLE[S_COUNT] = { "Pads", "Band", "Catches", "Song", "Compose", "Drums", "Settings", "Media" };
+static const char *TNAME[S_COUNT] = { "PADS", "BAND", "CATCHES", "SONG", "COMPOSE", "DRUMS", "SETTINGS", "MEDIA", "CHORDS" };
+static const char *TTITLE[S_COUNT] = { "Pads", "Band", "Catches", "Song", "Compose", "Drums", "Settings", "Media", "Chords" };
 const char *scr_title(int s) { return TTITLE[(s + S_COUNT) % S_COUNT]; }
 static const char *BTN4[4] = { "B", "Y", "X", "A" };   /* the face buttons, lowest note first */
 #define NPART 6                  /* Compose's parts */
@@ -120,6 +120,33 @@ static struct {
 typedef struct { int lay, rel, m, d, drum; } ClipNote;
 static struct { int n, len, off, one; ClipNote *ev; char what[48]; } CLIP;
 
+/* the Chords screen (Build 5.9): its settings, the chord sounding, R1's radial, recording into Compose */
+enum { CX_SWAP, CX_DOM7, CX_7TH, CX_9TH, CX_SUS4, CX_6TH, CX_DIM, CX_AUG, CX_COUNT };   /* the radial's changes */
+enum { PM_PLAY, PM_SLOW, PM_MED, PM_FAST, PM_UP, PM_DOWN, PM_UPDOWN, PM_RANDOM, PM_REPEAT, PM_DRONE, PM_COUNT };   /* play modes */
+#define NCPART 6                 /* its sounds: pad, guitar, acoustic, lead, bass, arp */
+typedef struct { int root, n, iv[5], deg, hi; char name[16], roman[16]; } Chord;   /* root 0-11, intervals from it */
+static struct {
+    int inited, key, scale, oct, inv, vl, part, mode, rate;   /* the settings (key and scale start as the song's) */
+    char inst[NCPART][10];       /* each sound's instrument, as the phone names it ("organ", "gm:48") */
+    int lock;                    /* the change locked on (CX_*), -1 none */
+    int r1, r1_pick; double r1_t0;   /* R1 held (the radial), the direction picked (-1 none) */
+    int r2, r2_used; double r2_t0;   /* R2 held; a D-pad press used it (the octave) */
+    int held[B_COUNT];
+    int btn, btn_idx;            /* the button whose chord is sounding, and its chord (0-7), -1 none */
+    int tag, tagn;               /* its notes' tag (md_note_tag), and the last tag given */
+    int arp, arp_i, arp_last; double arp_t;   /* an arpeggio or repeat going: its next note and when (engine time) */
+    double t_on; float rel_tc; int rel_wait;  /* when the chord started (engine time); let go of too soon: let go at t_on + 0.1 */
+    int notes[5], nnotes, prev[5], nprev;     /* the chord's notes; the last chord's (voice leading) */
+    Chord cur; int cur_inv, have_cur;
+    int rec, rec_n, rec_saved;   /* recording into Compose: chords so far */
+    int set_row;                 /* the settings panel's row, kept for next time */
+} CH;
+static void ch_leave(void);
+static void ch_init(void);
+static void ch_tick(void);
+static void ch_context(char *o, size_t n);
+static void ch_stop(float tc);
+
 void scr_toast(const char *msg, double t) { snprintf(S.toast, sizeof S.toast, "%s", msg); S.toast_t = t; scr_ver++; }
 /* things that throw work away need a second press within 2.5 s (the phone's "Sure? Tap again") */
 static int confirmed(int code, double t)
@@ -129,7 +156,7 @@ static int confirmed(int code, double t)
     return 0;
 }
 int scr_toast_on(double t) { return S.toast[0] && t - S.toast_t < 1.6; }
-int scr_popup_open(void) { return S.pop != 0; }
+int scr_popup_open(void) { return S.pop != 0 || CH.r1; }
 int scr_buttons_test(void) { return S.pop == 3; }
 void scr_fit_cancel(void)   /* a fitting being listened to ends without keeping it (the pad gets its own back) */
 {
@@ -141,6 +168,7 @@ void scr_close_popup(void)   /* also puts back a pad being moved, and ends a fit
 {
     if (S.pop == 10) scr_fit_cancel();
     if (S.pop) { S.pop = 0; scr_ver++; }
+    if (CH.r1) { CH.r1 = 0; CH.r1_pick = -1; scr_ver++; }
     S.sure = 0;
     if (S.move) { S.move = 0; S.sel = S.move_from; scr_ver++; }
 }
@@ -202,8 +230,8 @@ static void media_poll(double t);
 static void band_init(void);
 static char *snd_field(MdSound *o, int lay, int which);
 /* a sampled sound chosen in Compose is got ready once it has stayed chosen a moment (not each one on the way past) */
-static int g_want_code[NPART + 1];   /* one for each of Compose's parts, and the band's */
-static double g_want_t[NPART + 1];
+static int g_want_code[NPART + 2];   /* one for each of Compose's parts, the band's and Chords' */
+static double g_want_t[NPART + 2];
 static void comp_want(int code, double t) { g_want_code[S.comp.part % NPART] = code >= MD_GM ? code : 0; g_want_t[S.comp.part % NPART] = t; }
 /* a level as the meters show it: 0..1 from -30 dB to -3 dB (parts mostly peak between -25 and -5 dB) */
 static float meter_norm(float x)
@@ -252,11 +280,12 @@ static void am_tick(double t);
 void scr_poll(double t)
 {
     media_poll(t);
-    { int p; for (p = 0; p <= NPART; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
+    { int p; for (p = 0; p <= NPART + 1; p++) if (g_want_code[p] && t - g_want_t[p] >= 0.6) { app_gm_want(g_want_code[p]); g_want_code[p] = 0; } }
     S.have = 0;
     if (!app.player) return;
     app_lock(); md_player_state(app.player, &S.ps); md_player_dm_state(app.player, &S.dm.st); S.heard = app_heard_step(&S.ps); app_unlock();
     S.have = 1;
+    ch_tick();   /* Chords' arpeggio, a little ahead */
     if (app.song) { meters_take(t); am_tick(t); }
     if (app.gm) {   /* Compose's sampled sound says "(loading)" until it's ready */
         static int was = -1;
@@ -294,6 +323,7 @@ long scr_top_key(void)
             16 * (S.have && S.ps.band_on) + 32 * (bi.layers >> l & 1));
     }
     if (S.have && S.ps.running) k = k * 4099 + (unsigned long)floor(S.heard / 4);   /* the bar and beat */
+    k = k * 211 + (unsigned long)(CH.key * 16 + CH.scale);   /* Chords' own key */
     return (long)((k * 7 + (unsigned long)g_inf.key) & 0x3FFFFFFFul);
 }
 
@@ -477,7 +507,7 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
     char ctx[96], pct[16];
     int k, lit = (load + 5) / 10;
     const char *name = in_padsound(cur) ? "EDIT PAD" : in_partsound(cur) ? "PART SOUND" : cur == S_BAND && S.pop == 13 ? "EFFECTS"
-                     : cur == S_COMPOSE && scr_comp_editing() ? "EDIT NOTES" : TNAME[cur];
+                     : cur == S_COMPOSE && scr_comp_editing() ? "EDIT NOTES" : cur == S_CHORDS && S.pop == 16 ? "CHORD SET" : TNAME[cur];
     ui_fill(c, 0, 0, 320, 17, C_GOLD);
     ui_fill(c, 0, 17, 320, 2, C_MAROON);
     ui_round(c, 3, 2, 70, 13, 2, C_MAROON);
@@ -504,6 +534,7 @@ void scr_draw_top(UiCanvas *c, int cur, int load)
     else if (in_padsound(cur)) pad_context(ctx, sizeof ctx);
     else if (in_partsound(cur)) part_context(ctx, sizeof ctx);
     else if (cur == S_COMPOSE && scr_comp_editing()) edit_context(ctx, sizeof ctx);
+    else if (cur == S_CHORDS) ch_context(ctx, sizeof ctx);
     else {
         char kn[32];
         key_name(kn, sizeof kn);
@@ -2501,11 +2532,15 @@ static void ed_leave(void)
 /* the app changed screens: from Edit notes (left, or L1 back), Pads opens on Edit pad, where Edit notes came from */
 void scr_arrived(int from, int to)
 {
+    if (from == S_CHORDS && to != S_CHORDS) ch_leave();
+    if (to == S_CHORDS) { int code; ch_init(); code = md_gm_code(CH.inst[CH.part]); if (code >= MD_GM) app_gm_want(code); }
+    {
     int pad = g_ps_back >= 0 ? g_ps_back : ED.on ? ED.pad : -1;
     g_ps_back = -1;
     if (from != S_COMPOSE || to != S_PADS || pad < 0 || !app.song) return;
     S.sel = pad; S.pop = 1; S.popsel = PS_BTN + 2; S.sure = 0;   /* (on its Edit notes button) */
     scr_ver++;
+    }
 }
 
 /* ---- Copy and paste (Build 5.7): bars of one part, or of every part, from the cursor's bar, pasted at the cursor's bar
@@ -4433,6 +4468,564 @@ static void press_settings(int b, double t)
 }
 
 
+/* ------------------------------------------------------------------ Chords (Build 5.9): whole chords from the key on
+   eight buttons, as on a pocket chord synth. The D-pad (Up, Right, Down, Left) and Y, X, A, B play I, ii, iii, IV, V,
+   vi, vii° and I an octave up of the chosen key and scale; R1's radial changes them (7th, sus4 ...), L2 the inversion,
+   R2 + Up/Down the octave, Start records each chord into Compose's own chords, a bar each. The sound is the band's
+   own voices (md_player_play_at), each chord's notes tagged so letting go of its button lets go of them
+   (md_release_tag). */
+
+#define NCSCALE 10
+static const char *const CSC_NAME[NCSCALE] = { "Major", "Minor", "Harmonic minor", "Dorian", "Mixolydian", "Lydian",
+                                               "Major pentatonic", "Minor pentatonic", "Blues", "Phrygian" };
+static const char *const CSC_SAY[NCSCALE] = { "major", "minor", "harmonic minor", "dorian", "mixolydian", "lydian",
+                                              "major pent.", "minor pent.", "blues", "phrygian" };
+/* the seven notes the chords are stacked from (the pentatonic scales and the blues take their parent scale's chords) */
+static const int CSC[NCSCALE][7] = { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 }, { 0, 2, 3, 5, 7, 9, 10 },
+                                     { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 6, 7, 9, 11 }, { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2, 3, 5, 7, 8, 10 },
+                                     { 0, 2, 3, 5, 7, 8, 10 }, { 0, 1, 3, 5, 7, 8, 10 } };
+/* the radial's changes, each where its D-pad direction points */
+static const char *const CX_NAME[CX_COUNT] = { "Maj/min", "Dom 7", "7th", "9th", "Sus4", "6th/sus2", "Dim", "Aug" };
+static const char *const CX_SHORT[CX_COUNT] = { "maj/min", "dom 7", "7th", "9th", "sus4", "6th", "dim", "aug" };
+static const int CX_DX[CX_COUNT] = { 0, 1, 1, 1, 0, -1, -1, -1 }, CX_DY[CX_COUNT] = { -1, -1, 0, 1, 1, 1, 0, -1 };
+/* the eight chord buttons, in the order of their chords */
+static const int CB_BTN[8] = { B_UP, B_RIGHT, B_DOWN, B_LEFT, B_Y, B_X, B_A, B_B };
+static const char *const CB_LAB[8] = { UI_TRU, UI_TRR, UI_TRD, UI_TRL, "Y", "X", "A", "B" };
+static const char *const PM_NAME[PM_COUNT] = { "Play", "Strum slow", "Strum medium", "Strum fast", "Arp up", "Arp down", "Arp up-down",
+                                               "Arp random", "Repeat", "Drone" };
+static const char *const CPART_NAME[NCPART] = { "Pad", "Guitar", "Acoustic", "Lead", "Bass", "Arp" };
+static const int CPART_LAY[NCPART] = { MD_LAY_PAD, MD_LAY_GUITAR, MD_LAY_ACOUSTIC, MD_LAY_LEAD, MD_LAY_BASS, MD_LAY_ARP };
+static const float CPART_REL[NCPART] = { 0.22f, 0.12f, 0.15f, 0.08f, 0.06f, 0.08f };   /* how fast a chord fades once let go */
+static const char *const INV_NAME[4] = { "root position", "1st inversion", "2nd inversion", "3rd inversion" };
+
+static void ch_context(char *o, size_t n) { ch_init(); snprintf(o, n, "%.0f BPM " UI_MID " %s %s", app.bpm, SHARP[CH.key % 12], CSC_SAY[CH.scale % NCSCALE]); }
+static int ch_btn_index(int b) { int k; for (k = 0; k < 8; k++) if (CB_BTN[k] == b) return k; return -1; }
+
+/* the song's scale as one of the Chords screen's */
+static int ch_song_scale(void)
+{
+    static const char *const K[] = { "ionian", "major", "aeolian", "minor", "harmonic", "dorian", "mixolydian", "lydian", "phrygian" };
+    static const int V[] = { 0, 0, 1, 1, 2, 3, 4, 5, 9 };
+    int k;
+    for (k = 0; k < (int)(sizeof K / sizeof K[0]); k++) if (!strcmp(g_inf.scale, K[k])) return V[k];
+    return 1;
+}
+static void ch_init(void)
+{
+    if (CH.inited) return;
+    CH.inited = 1;
+    CH.key = app.song ? ((g_inf.key % 12) + 12) % 12 : 9; CH.scale = app.song ? ch_song_scale() : 1;
+    CH.lock = -1; CH.r1_pick = -1; CH.btn = -1; CH.btn_idx = -1; CH.vl = 1; CH.rate = 0; CH.mode = PM_PLAY;
+    snprintf(CH.inst[0], sizeof CH.inst[0], "organ"); snprintf(CH.inst[1], sizeof CH.inst[1], "nylon");
+    snprintf(CH.inst[2], sizeof CH.inst[2], "pluck"); snprintf(CH.inst[3], sizeof CH.inst[3], "brass");
+    snprintf(CH.inst[4], sizeof CH.inst[4], "pick"); snprintf(CH.inst[5], sizeof CH.inst[5], "pluck");
+}
+
+/* a part's sounds for Chords: Band's lists (part_opts), but the guitar strums (its own few, then the sampled guitars) */
+static const SndOpt GTR_STRUM[] = { { "nylon", "Nylon strum" }, { "pluck", "Steel strum" }, { "twang", "Twangy strum" }, { "guitar", "Overdriven strum" } };
+static int ch_opts(int part)
+{
+    int n = 0, k;
+    if (CPART_LAY[part] != MD_LAY_GUITAR) return part_opts(CPART_LAY[part], 0);
+    for (k = 0; k < NOPT(GTR_STRUM); k++) { snprintf(g_okey[n], sizeof g_okey[n], "%s", GTR_STRUM[k].key); g_oname[n] = GTR_STRUM[k].name; g_ogroup[n++] = 0; }
+    for (k = 0; k < NOPT(GMP_GTR); k++) { snprintf(g_okey[n], sizeof g_okey[n], "gm:%d", GMP_GTR[k]); g_oname[n] = snd_label(g_okey[n]); g_ogroup[n++] = 1; }
+    g_nfirst = n;
+    return n;
+}
+static const char *ch_inst_name(void)
+{
+    int n = ch_opts(CH.part), k;
+    for (k = 0; k < n; k++) if (!strcmp(g_okey[k], CH.inst[CH.part])) return g_oname[k];
+    return snd_label(CH.inst[CH.part]);
+}
+static void ch_want(double t)   /* a sampled sound is got ready once it has stayed chosen a moment */
+{
+    int code = md_gm_code(CH.inst[CH.part]);
+    g_want_code[NPART + 1] = code >= MD_GM ? code : 0; g_want_t[NPART + 1] = t;
+}
+
+/* chord idx (0-7) of the key and scale, with a change (CX_*, -1 none) */
+static void ch_make(int idx, int change, Chord *o)
+{
+    static const char *const RN[7] = { "I", "II", "III", "IV", "V", "VI", "VII" };
+    static const char *const rn[7] = { "i", "ii", "iii", "iv", "v", "vi", "vii" };
+    const int *sc = CSC[CH.scale % NCSCALE];
+    int d = idx % 7, t = (sc[(d + 2) % 7] - sc[d] + 12) % 12, f = (sc[(d + 4) % 7] - sc[d] + 12) % 12, k, has3 = 0, has4 = 0, has6 = 0, has8 = 0, has7th = 0;
+    const char *suf = "";
+    memset(o, 0, sizeof *o);
+    o->root = (CH.key + sc[d]) % 12; o->deg = d; o->hi = idx == 7;
+#define IV3(a, b, c) (o->n = 3, o->iv[0] = (a), o->iv[1] = (b), o->iv[2] = (c))
+#define IV4(a, b, c, e) (o->n = 4, o->iv[0] = (a), o->iv[1] = (b), o->iv[2] = (c), o->iv[3] = (e))
+    if (change == CX_SWAP) { t = t == 4 ? 3 : 4; f = 7; change = -1; }
+    switch (change) {
+    case CX_DOM7: IV4(0, 4, 7, 10); suf = "7"; break;
+    case CX_7TH:
+        if (t == 4) { IV4(0, 4, 7, 11); suf = "maj7"; }
+        else if (f == 6) { IV4(0, 3, 6, 10); suf = "m7b5"; }
+        else { IV4(0, 3, 7, 10); suf = "m7"; }
+        break;
+    case CX_9TH:
+        if (t == 4) { IV4(0, 4, 7, 11); suf = "maj9"; }
+        else if (f == 6) { IV4(0, 3, 6, 10); suf = "m9b5"; }
+        else { IV4(0, 3, 7, 10); suf = "m9"; }
+        o->iv[o->n++] = 14;
+        break;
+    case CX_SUS4: IV3(0, 5, 7); suf = "sus4"; break;
+    case CX_6TH:
+        if (t == 4) { IV4(0, 4, 7, 9); suf = "6"; }
+        else { IV3(0, 2, 7); suf = "sus2"; }
+        break;
+    case CX_DIM: IV3(0, 3, 6); suf = "dim"; break;
+    case CX_AUG: IV3(0, 4, 8); suf = "aug"; break;
+    default:
+        IV3(0, t, f);
+        suf = t == 4 && f == 8 ? "aug" : t == 3 && f == 6 ? "dim" : t == 3 ? "m" : t == 4 ? "" : "?";
+        break;
+    }
+#undef IV3
+#undef IV4
+    for (k = 0; k < o->n; k++) { int v = o->iv[k] % 12; has3 |= v == 3; has4 |= v == 4; has6 |= v == 6; has8 |= v == 8; has7th |= v == 10 || v == 11; }
+    snprintf(o->name, sizeof o->name, "%s%s", SHARP[o->root], suf);
+    /* the numeral: capitals for a major third, small for a minor one (a sus chord keeps the scale's) */
+    snprintf(o->roman, sizeof o->roman, "%s%s%s", (has4 || (!has3 && t == 4)) ? RN[d] : rn[d],
+             has3 && has6 && !has7th ? UI_DEG : has3 && has6 ? UI_DEG "7" : has4 && has8 ? "+" : "", o->hi ? " hi" : "");
+}
+static int ch_change_now(void) { return CH.r1 && CH.r1_pick >= 0 ? CH.r1_pick : CH.lock; }
+static int ch_minor(const Chord *c) { int k, m3 = 0, M3 = 0; for (k = 0; k < c->n; k++) { m3 |= c->iv[k] == 3; M3 |= c->iv[k] == 4; } return m3 && !M3; }
+static int cmp_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+/* the notes to play (MIDI, lowest first): the key's root sits between F3 and E4; the inversion, or the one nearest the
+   last chord (voice leading); *inv says which it is */
+static int ch_voice(const Chord *c, int *out, int *inv, int remember)
+{
+    int kr = 53 + (CH.key - 5 + 12) % 12, r = kr + CSC[CH.scale % NCSCALE][c->deg] + (c->hi ? 12 : 0) + 12 * CH.oct, n = c->n, i, k;
+    int base[5], best[5], bi = 0;
+    for (k = 0; k < n; k++) base[k] = r + c->iv[k];
+    if (CH.vl && CH.nprev) {
+        double bc = 1e9, centre = 0;
+        int sh;
+        for (k = 0; k < n; k++) centre += base[k];
+        centre /= n;
+        for (i = 0; i < n; i++) for (sh = -12; sh <= 12; sh += 12) {
+            int a[5], j, l;
+            double cost = 0, mean = 0;
+            for (k = 0; k < n; k++) a[k] = base[k] + (k < i ? 12 : 0) + sh;
+            qsort(a, (size_t)n, sizeof a[0], cmp_int);
+            if (a[0] < 36 || a[n - 1] > 91) continue;
+            for (j = 0; j < n; j++) { int m = 99; for (l = 0; l < CH.nprev; l++) { int dd = abs(a[j] - CH.prev[l]); if (dd < m) m = dd; } cost += m; mean += a[j]; }
+            for (l = 0; l < CH.nprev; l++) { int m = 99; for (j = 0; j < n; j++) { int dd = abs(a[j] - CH.prev[l]); if (dd < m) m = dd; } cost += m; }
+            cost += fabs(mean / n - centre) * 0.35 + (sh ? 0.5 : 0);   /* stay near where the chord sits, so it doesn't drift away */
+            if (cost < bc) { bc = cost; bi = i; memcpy(best, a, sizeof a); }
+        }
+        if (bc > 1e8) { bi = 0; memcpy(best, base, sizeof base); }
+    } else {
+        bi = CH.inv < n ? CH.inv : n - 1;
+        for (k = 0; k < n; k++) best[k] = base[k] + (k < bi ? 12 : 0);
+        qsort(best, (size_t)n, sizeof best[0], cmp_int);
+    }
+    memcpy(out, best, sizeof best[0] * (size_t)n);
+    if (inv) *inv = bi;
+    if (remember) { memcpy(CH.prev, best, sizeof best[0] * (size_t)n); CH.nprev = n; }
+    return n;
+}
+
+/* one note of the chosen sound, as a catch event */
+static void ch_event(int m, double d, float v, char *o, size_t n)
+{
+    const char *k = CH.inst[CH.part];
+    switch (CH.part) {
+    case 0: snprintf(o, n, "{\"lane\":\"pad\",\"kind\":\"pad\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%.9s\"}", m, d, v, k); break;
+    case 1: snprintf(o, n, "{\"lane\":\"guitar\",\"kind\":\"strum\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"ivs\":[0],\"inst\":\"%.9s\"}", m, d, v, k); break;
+    case 2: snprintf(o, n, "{\"lane\":\"acoustic\",\"kind\":\"pluck\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%.9s\"}", m, d, v, k); break;
+    case 4: snprintf(o, n, "{\"lane\":\"bass\",\"kind\":\"bass\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"style\":\"%.9s\"}", m, d, v, k); break;
+    case 5: snprintf(o, n, "{\"lane\":\"arp\",\"kind\":\"arp\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%.9s\"}", m, d, v, k); break;
+    default: snprintf(o, n, "{\"lane\":\"lead\",\"kind\":\"mel\",\"m\":%d,\"d\":%.4g,\"v\":%.2g,\"inst\":\"%.9s\"}", m, d, v, k); break;
+    }
+}
+static void ch_note(MdPlayer *p, int m, double steps, double at)
+{
+    char ev[200];
+    float v = CH.part == 0 ? 0.85f : CH.part == 4 ? 1.0f : CH.nnotes > 3 ? 0.62f : 0.72f;
+    if (CH.part == 4) m -= 24;   /* the bass, two octaves down (it plays only the root, but in arps and repeats) */
+    ch_event(m, steps, v, ev, sizeof ev);
+    md_player_play_at(p, ev, strlen(ev), at);
+}
+static double ch_step_s(void) { return 60.0 / (app.bpm > 20 ? app.bpm : 100) / 4.0 * (CH.rate ? 1 : 2); }   /* 1/16 or 1/8 */
+
+/* the next arpeggio or repeat notes, a little ahead (called once a frame, and when a chord starts) */
+static void ch_tick(void)
+{
+    MdEngine *E;
+    double now, st;
+    int guard = 0;
+    if (!app.player || !CH.tag) return;
+    if (CH.rel_wait) {   /* a quick tap: the chord sounds for a tenth of a second at least */
+        app_lock(); now = md_time(md_player_engine(app.player)); app_unlock();
+        if (now >= CH.t_on + 0.1) { CH.rel_wait = 0; ch_stop(CH.rel_tc); }
+        return;
+    }
+    if (!CH.arp) return;
+    st = ch_step_s();
+    app_lock();
+    E = md_player_engine(app.player);
+    now = md_time(E);
+    md_note_tag(E, CH.tag);
+    while (CH.arp_t < now + 0.15 && guard++ < 16) {
+        double at = CH.arp_t > now + 0.002 ? CH.arp_t : now + 0.002, len = (CH.rate ? 1.0 : 2.0) * (CH.mode == PM_REPEAT ? 0.7 : 0.9);
+        int n = CH.nnotes, k;
+        if (CH.mode == PM_REPEAT) for (k = 0; k < n; k++) ch_note(app.player, CH.notes[k], len, at);
+        else {
+            int i = CH.arp_i, j = 0;
+            if (CH.mode == PM_UP) j = i % n;
+            else if (CH.mode == PM_DOWN) j = n - 1 - i % n;
+            else if (CH.mode == PM_UPDOWN) { int per = n > 1 ? 2 * n - 2 : 1, q = i % per; j = q < n ? q : per - q; }
+            else { j = n > 1 ? (CH.arp_last + 1 + rand() % (n - 1)) % n : 0; }
+            CH.arp_last = j;
+            ch_note(app.player, CH.notes[j], len, at);
+        }
+        CH.arp_i++;
+        CH.arp_t += st;
+    }
+    md_note_tag(E, 0);
+    app_unlock();
+}
+
+/* the chord sounding stops (letting go of its button), fading as fast as the sound's own release */
+static void ch_stop(float tc)
+{
+    if (CH.tag && app.player) { app_lock(); md_release_tag(md_player_engine(app.player), CH.tag, tc); app_unlock(); }
+    CH.tag = 0; CH.arp = 0; CH.btn = -1; CH.btn_idx = -1; CH.rel_wait = 0;
+    scr_ver++;
+}
+static void ch_let_go(float tc)   /* its button let go of: at once, or once it has sounded a tenth of a second */
+{
+    double now = 0;
+    if (CH.tag && app.player) { app_lock(); now = md_time(md_player_engine(app.player)); app_unlock(); }
+    if (CH.tag && now < CH.t_on + 0.1) { CH.rel_wait = 1; CH.rel_tc = tc; CH.btn = -1; CH.btn_idx = -1; scr_ver++; return; }
+    ch_stop(tc);
+}
+
+/* recording: each chord played goes into Compose's own chords, a bar each */
+static void ch_record(const Chord *c, double t)
+{
+    static const int BB[5] = { 1, 2, 4, 8, 16 };
+    int k;
+    if (!CH.rec || CH.rec_n >= 16) return;
+    if (CP.chords != OWN_CHORDS) CP.chords = OWN_CHORDS;
+    CP.own[CH.rec_n++] = c->root * 2 + ch_minor(c);
+    for (k = 0; k < 4 && BB[k] < CH.rec_n; k++) {}
+    CP.bars = BB[k];
+    for (k = CH.rec_n; k < CP.bars; k++) CP.own[k] = CP.own[k % CH.rec_n];   /* the bars left over go round again */
+    CP.has_own = 1; CP.saved = 0;
+    if (S.comp.cur >= CP.bars * 16) S.comp.cur = 0;
+    comp_update();
+    if (CH.rec_n == 16) {
+        CH.rec = 0;
+        scr_toast("16 bars, as many as Compose holds: recording stopped", t);
+        app_log("chords: recorded 16 chords into Compose");
+    }
+}
+static void ch_rec_toggle(double t)
+{
+    char m[120];
+    if (!app.song) { scr_toast("No song to record into", t); return; }
+    if (!CH.rec) {
+        CH.rec_saved = CP.saved;
+        comp_keep();   /* so Compose's undo (L2) takes the whole take back */
+        CH.rec = 1; CH.rec_n = 0;
+        scr_toast("Recording: each chord you play is a bar of Compose's chords", t);
+        return;
+    }
+    CH.rec = 0;
+    if (!CH.rec_n) {   /* nothing played: as if it never started */
+        if (CP.nu) { CP.nu--; free(CP.undo[CP.nu].ev); CP.undo[CP.nu].ev = NULL; }
+        CP.saved = CH.rec_saved;
+        scr_toast("Recording stopped: no chords played", t);
+        return;
+    }
+    snprintf(m, sizeof m, "%d chord%s in Compose's own chords (%d bars). L2 in Compose undoes it", CH.rec_n, CH.rec_n == 1 ? "" : "s", CP.bars);
+    scr_toast(m, t);
+    app_log("chords: recorded %d chords into Compose (%d bars)", CH.rec_n, CP.bars);
+}
+
+/* a chord button: its chord starts at once (within the sound's next buffer) */
+static void ch_play(int idx, int b, double t, int rec)
+{
+    static const double GAP[PM_COUNT] = { 0, 0.09, 0.045, 0.018, 0, 0, 0, 0, 0, 0 };
+    MdEngine *E;
+    double now, hold = 960, gap;
+    int k, n, inv;
+    Chord c;
+    if (!app.player) { scr_toast("No sound", t); return; }
+    ch_make(idx, ch_change_now(), &c);
+    n = ch_voice(&c, CH.notes, &inv, 1);
+    CH.cur = c; CH.cur_inv = inv; CH.have_cur = 1; CH.nnotes = n;
+    CH.btn = b; CH.btn_idx = idx;
+    gap = GAP[CH.mode];
+    if (CH.part == 1 && gap == 0) gap = 0.015;   /* a guitar always strums, if quickly */
+    app_lock();
+    E = md_player_engine(app.player);
+    if (CH.tag) md_release_tag(E, CH.tag, 0.03f);   /* the last chord gives way */
+    if (++CH.tagn <= 0) CH.tagn = 1;
+    CH.tag = CH.tagn;
+    now = md_time(E) + 0.005;
+    CH.t_on = now; CH.rel_wait = 0;
+    CH.arp = 0;
+    if (CH.mode >= PM_UP && CH.mode <= PM_REPEAT) {
+        CH.arp = 1; CH.arp_t = now; CH.arp_i = 0; CH.arp_last = -1;
+    } else {
+        md_note_tag(E, CH.tag);
+        if (CH.part == 4) ch_note(app.player, CSC[CH.scale % NCSCALE][c.deg] + 53 + (CH.key - 5 + 12) % 12 + (c.hi ? 12 : 0) + 12 * CH.oct, hold, now);
+        else for (k = 0; k < n; k++) ch_note(app.player, CH.notes[k], hold, now + k * gap);
+        md_note_tag(E, 0);
+    }
+    app_unlock();
+    if (CH.arp) ch_tick();
+    if (rec) ch_record(&c, t);
+    scr_ver++;
+}
+
+/* L2's inversion or R2's octave changed: the chord that's sounding is played again so it's heard */
+static void ch_replay(double t)
+{
+    if (CH.btn >= 0 && CH.btn_idx >= 0) ch_play(CH.btn_idx, CH.btn, t, 0);
+}
+
+/* leaving the screen: everything stops (a drone too) */
+static void ch_leave(void)
+{
+    if (CH.tag) ch_stop(0.08f);
+    CH.r1 = CH.r2 = 0;
+    memset(CH.held, 0, sizeof CH.held);
+    if (CH.rec) { CH.rec = 0; if (!CH.rec_n && CP.nu) { CP.nu--; free(CP.undo[CP.nu].ev); CP.undo[CP.nu].ev = NULL; CP.saved = CH.rec_saved; } }
+}
+
+/* ---- the settings panel (pop 16) ---- */
+enum { CS_KEY, CS_SCALE, CS_OCT, CS_SOUND, CS_INST, CS_MODE, CS_RATE, CS_VL, CS_SONG, CS_COUNT };
+static void draw_chset(UiCanvas *c)
+{
+    Row r[CS_COUNT];
+    char v[CS_COUNT][64];
+    int bh = body_h(), i;
+    for (i = 0; i < CS_COUNT; i++) v[i][0] = 0;
+    snprintf(v[CS_KEY], 64, "%s " UI_LEFT UI_RIGHT, SHARP[CH.key % 12]);
+    snprintf(v[CS_SCALE], 64, "%s " UI_LEFT UI_RIGHT, CSC_NAME[CH.scale % NCSCALE]);
+    snprintf(v[CS_OCT], 64, "%s%d " UI_LEFT UI_RIGHT, CH.oct > 0 ? "+" : "", CH.oct);
+    snprintf(v[CS_SOUND], 64, "%s " UI_LEFT UI_RIGHT, CPART_NAME[CH.part]);
+    snprintf(v[CS_INST], 64, "%.40s%s " UI_LEFT UI_RIGHT, ch_inst_name(), md_gm_code(CH.inst[CH.part]) >= MD_GM && app.gm && !md_gm_ready(md_gm_code(CH.inst[CH.part])) ? " (loading)" : "");
+    snprintf(v[CS_MODE], 64, "%s " UI_LEFT UI_RIGHT, PM_NAME[CH.mode]);
+    snprintf(v[CS_RATE], 64, "%s " UI_LEFT UI_RIGHT, CH.rate ? "1/16" : "1/8");
+    snprintf(v[CS_VL], 64, "%s " UI_LEFT UI_RIGHT, CH.vl ? "On" : "Off");
+    if (app.song) { char kn[32]; key_name(kn, sizeof kn); snprintf(v[CS_SONG], 64, "%s", kn); }
+    else snprintf(v[CS_SONG], 64, "no song");
+    r[CS_KEY] = row("Key", v[CS_KEY]); r[CS_SCALE] = row("Scale", v[CS_SCALE]); r[CS_OCT] = row("Octave", v[CS_OCT]);
+    r[CS_SOUND] = row("Sound", v[CS_SOUND]); r[CS_INST] = row("Instrument", v[CS_INST]); r[CS_MODE] = row("Play mode", v[CS_MODE]);
+    r[CS_RATE] = row("Arp and repeat speed", v[CS_RATE]); r[CS_VL] = row("Voice leading", v[CS_VL]);
+    r[CS_SONG] = row("Back to the song's key", v[CS_SONG]);
+    r[CS_VL].sub = "closest inversion";
+    list_panel(c, r, CS_COUNT, S.popsel, 3, 2, 314, bh - 4);
+    hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " row|" UI_EM UI_TRL " " UI_TRR UI_EN " change|" UI_EM "Y" UI_EN " try it|" UI_EM "A" UI_EN " song's key|" UI_EM "B" UI_EN " back");
+}
+static void press_chset(int b, double t)
+{
+    int d = b == B_RIGHT ? 1 : b == B_LEFT ? -1 : 0, n, k, cur = 0;
+    if (b == B_B || b == B_R2) { S.pop = 0; return; }
+    if (b == B_UP) { S.popsel = CH.set_row = (S.popsel + CS_COUNT - 1) % CS_COUNT; return; }
+    if (b == B_DOWN) { S.popsel = CH.set_row = (S.popsel + 1) % CS_COUNT; return; }
+    if (b == B_Y) { ch_play(0, B_Y, t, 0); return; }   /* (let go of Y and it stops, as on the screen) */
+    if (b == B_A && S.popsel == CS_SONG && app.song) {
+        CH.key = ((g_inf.key % 12) + 12) % 12; CH.scale = ch_song_scale(); CH.nprev = 0;
+        scr_toast("The song's key and scale", t);
+        return;
+    }
+    if (!d) return;
+    switch (S.popsel) {
+    case CS_KEY: CH.key = (CH.key + d + 12) % 12; CH.nprev = 0; break;
+    case CS_SCALE: CH.scale = (CH.scale + d + NCSCALE) % NCSCALE; CH.nprev = 0; break;
+    case CS_OCT: CH.oct = clamp(CH.oct + d, -2, 2); CH.nprev = 0; break;
+    case CS_SOUND: if (CH.tag) ch_stop(0.05f); CH.part = (CH.part + d + NCPART) % NCPART; ch_want(t); break;
+    case CS_INST:
+        n = ch_opts(CH.part);
+        for (k = 0; k < n; k++) if (!strcmp(g_okey[k], CH.inst[CH.part])) cur = k;
+        snprintf(CH.inst[CH.part], sizeof CH.inst[CH.part], "%s", g_okey[(cur + d + n) % n]);
+        ch_want(t);
+        break;
+    case CS_MODE: if (CH.tag) ch_stop(0.05f); CH.mode = (CH.mode + d + PM_COUNT) % PM_COUNT; break;
+    case CS_RATE: CH.rate = !CH.rate; break;
+    case CS_VL: CH.vl = !CH.vl; CH.nprev = 0; break;
+    default: break;
+    }
+}
+void scr_chords_settings(void) { ch_init(); S.pop = 16; S.popsel = CH.set_row; scr_ver++; }
+
+/* ---- the screen ---- */
+/* a chord button's tile: its button, its numeral, and its chord in this key (lit while it sounds) */
+static void ch_tile(UiCanvas *c, int x, int y, int w, int h, int idx, int lit)
+{
+    Chord ch;
+    int f, tw, bw;
+    const char *lab = CB_LAB[idx];
+    ch_make(idx, ch_change_now(), &ch);
+    if (lit) ui_round(c, x, y, w, h, 3, C_AMBER); else panel(c, x, y, w, h, C_PANEL);
+    bw = 11;
+    ui_round(c, x + 3, y + 3, bw, 11, idx >= 4 ? 4 : 3, C_BADGE);
+    ui_text(c, x + 3 + (bw - ui_text_w(F_B8B, lab) + 1) / 2, y + 3 + dy(F_B8B, 11), F_B8B, C_GOLD, lab);
+    ui_text_fit(c, x + 17, y + 3 + dy(F_B9B, 11), w - 20, F_B9B, lit ? C_DARK : C_DIM, ch.roman);
+    f = ui_text_w(F_B13B, ch.name) <= w - 6 ? F_B13B : F_B11B;
+    tw = ui_text_w(f, ch.name);
+    if (tw > w - 6) tw = w - 6;
+    ui_text_fit(c, x + (w - tw) / 2, y + h - ui_lh(f) - 1, w - 6, f, lit ? C_DARK : C_CREAM, ch.name);
+}
+static void draw_chords(UiCanvas *c, double t)
+{
+    int bh = body_h(), k, tw = 46, th2 = 30, gp = 3, cy0 = 84, lx = 78, rx = 242;
+    char l1[96], l2[120];
+    (void)t;
+    ch_init();
+    if (S.pop == 16) { draw_chset(c); return; }
+    /* the chord: its name large, its numeral and inversion under it */
+    panel(c, 3, 2, 314, 76, C_PANEL);
+    if (CH.have_cur) {
+        Chord now = CH.cur;
+        dtx_c(c, 60, 200, 6, F_B26B, 32, CH.btn >= 0 ? C_CREAM : C_DIM, now.name);
+        snprintf(l1, sizeof l1, "%s " UI_MID " %s", now.roman, INV_NAME[CH.cur_inv & 3]);
+    } else {
+        dtx_c(c, 60, 200, 6, F_B26B, 32, C_DIM, "Chords");
+        snprintf(l1, sizeof l1, "Press a button for a chord of %s %s", SHARP[CH.key % 12], CSC_SAY[CH.scale % NCSCALE]);
+    }
+    dtx_c(c, 60, 200, 40, F_B10S, 12, C_DIM, l1);
+    snprintf(l2, sizeof l2, "%s " UI_MID " %.24s " UI_MID " %s", CPART_NAME[CH.part], ch_inst_name(), PM_NAME[CH.mode]);
+    dtx_c(c, 10, 300, 58, F_B10S, 14, C_GOLD, l2);
+    {   /* the change locked on (left), the octave and inversion setting (right) */
+        const char *lk = CH.lock >= 0 ? CX_NAME[CH.lock] : "Plain";
+        int w = ui_text_w(F_B10B, lk) + 10;
+        panel_label(c, 9, 5, "CHANGE");
+        if (CH.lock >= 0) ui_round(c, 8, 18, w, 15, 3, C_MAROON); else ui_frame(c, 8, 18, w, 15, 1, C_EDGE);
+        dtx(c, 13, 18, F_B10B, 15, CH.lock >= 0 ? C_CREAM : C_DIM, lk);
+        if (CH.r1 && CH.r1_pick >= 0) dtx(c, 9, 35, F_B9B, 11, C_AMBER, CX_SHORT[CH.r1_pick]);
+        panel_label(c, 266, 5, "OCTAVE");
+        snprintf(l1, sizeof l1, "%s%d", CH.oct > 0 ? "+" : "", CH.oct);
+        dtx_r(c, 311, 18, F_B13B, 15, C_CREAM, l1);
+        if (CH.vl) dtx_r(c, 311, 35, F_B9B, 11, C_DIM, "voice leading");
+        else { snprintf(l1, sizeof l1, "inv. %d", CH.inv); dtx_r(c, 311, 35, F_B9B, 11, C_DIM, l1); }
+    }
+    if (CH.rec) {   /* recording: a red chip and the bars so far */
+        snprintf(l1, sizeof l1, UI_DOT " REC " UI_MID " %d bar%s", CH.rec_n, CH.rec_n == 1 ? "" : "s");
+        k = ui_text_w(F_B10B, l1) + 10;
+        ui_round(c, 160 - k / 2, cy0 - 3 + 0, k, 13, 3, C_RED);
+        dtx(c, 165 - k / 2, cy0 - 3, F_B10B, 13, C_DARK, l1);
+    }
+    /* the D-pad's four chords as a cross, the face buttons' as a diamond */
+    for (k = 0; k < 8; k++) {
+        static const int DX[8] = { 0, 1, 0, -1, -1, 0, 1, 0 }, DY[8] = { -1, 0, 1, 0, 0, -1, 0, 1 };
+        int cx = k < 4 ? lx : rx, x = cx - tw / 2 + DX[k] * (tw + gp), y = cy0 + 14 + (DY[k] + 1) * (th2 + gp);
+        ch_tile(c, x, y, tw, th2, k, CH.btn_idx == k);
+    }
+    dtx_c(c, lx - tw / 2, tw, cy0 + 14 + th2 + gp + 9, F_B9B, 11, C_FAINT, "D-PAD");
+    dtx_c(c, rx - tw / 2, tw, cy0 + 14 + th2 + gp + 9, F_B9B, 11, C_FAINT, "FACE");
+    hints(c, bh, UI_EM UI_PAD "ABXY" UI_EN " chords|" UI_EM "R1" UI_EN " change|" UI_EM "L2" UI_EN " inversion|" UI_EM "R2" UI_EN " octave/set|"
+                 UI_EM "Start" UI_EN " record");
+}
+/* the radial (R1 held): the eight changes around the chord, as the screen picker */
+static void draw_ch_radial(UiCanvas *c)
+{
+    int i, f = F_B13B, cw = 0, chh = 26, gx = 8, gy = 18, cx = 160, cy = (240 - scr_top_h()) / 2, top = -scr_top_h();
+    Chord ch;
+    char nm[24];
+    for (i = 0; i < CX_COUNT; i++) { int w = ui_text_w(f, CX_NAME[i]); if (w > cw) cw = w; }
+    cw += 20;
+    if (3 * cw + 2 * gx > 312) cw = (312 - 2 * gx) / 3;
+    ui_fill(c, 0, top, 320, 240, 0xD0140E0Cu);
+    for (i = 0; i < CX_COUNT; i++) {
+        int x = cx - cw / 2 + CX_DX[i] * (cw + gx), y = cy - chh / 2 + CX_DY[i] * (chh + gy), sel = i == CH.r1_pick;
+        int tw = ui_text_w(f, CX_NAME[i]);
+        ui_round(c, x, y, cw, chh, 3, C_EDGE);
+        ui_round(c, x + 1, y + 1, cw - 2, chh - 2, 2, sel ? C_MAROON : i == CH.lock ? C_ACTIVE : C_PANEL);
+        ui_text_fit(c, x + (cw - (tw < cw - 8 ? tw : cw - 8)) / 2, y + (chh - ui_lh(f)) / 2, cw - 8, f, C_CREAM, CX_NAME[i]);
+        if (i == CH.lock) ui_fill(c, x + cw / 2 - 8, y + chh - 5, 16, 2, C_AMBER);   /* the one locked on now */
+        if (sel) ui_rframe(c, x, y, cw, chh, 2, C_CREAM);
+    }
+    /* the middle: the chord with the change picked (the last chord played, or I) */
+    ch_make(CH.have_cur ? (CH.cur.hi ? 7 : CH.cur.deg) : 0, CH.r1_pick >= 0 ? CH.r1_pick : CH.lock, &ch);
+    snprintf(nm, sizeof nm, "%s", ch.name);
+    ui_text(c, cx - ui_text_w(F_B15B, nm) / 2, cy - ui_lh(F_B15B) + 2, F_B15B, C_CREAM, nm);
+    ui_text(c, cx - ui_text_w(F_B10S, ch.roman) / 2, cy + 3, F_B10S, C_DIM, ch.roman);
+    {   /* how it works, under the tiles */
+        const char *l1 = CH.r1_pick >= 0 ? "Let go of R1: it stays on every chord" : "Hold a direction, then let go of R1",
+                   *l2 = CH.r1_pick >= 0 ? "ABXY now: play it with this change" : "Tap R1 alone: plain chords again";
+        int y = cy + chh / 2 + chh + gy + 8;
+        ui_text(c, cx - ui_text_w(F_B10B, l1) / 2, y, F_B10B, C_CREAM, l1);
+        ui_text(c, cx - ui_text_w(F_B10S, l2) / 2, y + 13, F_B10S, C_DIM, l2);
+    }
+}
+
+static void ch_pick_dir(void)   /* only presses choose: letting go of half a diagonal first doesn't change it */
+{
+    int dx = CH.held[B_RIGHT] - CH.held[B_LEFT], dy = CH.held[B_DOWN] - CH.held[B_UP], k;
+    if (!dx && !dy) return;
+    for (k = 0; k < CX_COUNT; k++) if (CX_DX[k] == dx && CX_DY[k] == dy) CH.r1_pick = k;
+}
+static void press_chords(int b, double t)
+{
+    int idx;
+    ch_init();
+    if (b >= 0 && b < B_COUNT) CH.held[b] = 1;
+    if (S.pop == 16) { press_chset(b, t); return; }
+    if (b == B_R1) { CH.r1 = 1; CH.r1_pick = -1; CH.r1_t0 = t; return; }
+    if (b == B_R2) { CH.r2 = 1; CH.r2_used = 0; CH.r2_t0 = t; return; }
+    if (b <= B_RIGHT && CH.r1) { ch_pick_dir(); return; }
+    if (b <= B_RIGHT && CH.r2) {
+        CH.r2_used = 1;
+        if (b == B_UP || b == B_DOWN) {
+            char m[40];
+            int o = clamp(CH.oct + (b == B_UP ? 1 : -1), -2, 2);
+            if (o == CH.oct) { scr_toast(b == B_UP ? "As high as it goes (+2)" : "As low as it goes (-2)", t); return; }
+            CH.oct = o; CH.nprev = 0;
+            snprintf(m, sizeof m, "Octave %s%d", o > 0 ? "+" : "", o); scr_toast(m, t);
+            ch_replay(t);
+        }
+        return;
+    }
+    if ((idx = ch_btn_index(b)) >= 0) {
+        if (CH.mode == PM_DRONE && CH.tag && CH.btn_idx == idx && !(CH.r1 && CH.r1_pick >= 0)) { ch_stop(0.25f); return; }   /* the drone's own button again: off */
+        ch_play(idx, b, t, 1);
+        return;
+    }
+    if (b == B_L2) {
+        if (CH.vl) { scr_toast("Voice leading picks the inversion (R2 for settings to turn it off)", t); return; }
+        CH.inv = (CH.inv + 1) % 3;
+        if (CH.btn >= 0) ch_replay(t); else { char m[40]; snprintf(m, sizeof m, "Chords in %s", INV_NAME[CH.inv]); scr_toast(m, t); }
+        return;
+    }
+    if (b == B_START) { ch_rec_toggle(t); return; }
+}
+static void release_chords(int b, double t)
+{
+    if (b < 0 || b >= B_COUNT) return;
+    CH.held[b] = 0;
+    if (b == B_R1 && CH.r1) {
+        CH.r1 = 0;
+        if (CH.r1_pick >= 0) {
+            char m[80];
+            CH.lock = CH.r1_pick;
+            snprintf(m, sizeof m, "%s on every chord. Tap R1 for plain chords", CX_NAME[CH.lock]); scr_toast(m, t);
+        } else if (t - CH.r1_t0 < 0.4 && CH.lock >= 0) { CH.lock = -1; scr_toast("Plain chords", t); }
+        CH.r1_pick = -1;
+        scr_ver++;
+        return;
+    }
+    if (b == B_R2 && CH.r2) {
+        CH.r2 = 0;
+        if (!CH.r2_used && t - CH.r2_t0 < 0.5) scr_chords_settings();
+        scr_ver++;
+        return;
+    }
+    if (b == CH.btn && CH.mode != PM_DRONE) ch_let_go(CPART_REL[CH.part]);
+}
+int scr_no_repeat(int s) { return s == S_CHORDS && S.pop != 16; }
+int scr_chords_radial(void) { return CH.r1; }
+
+
 void scr_draw(UiCanvas *c, int s, double t)
 {
     tick(t);
@@ -4452,6 +5045,7 @@ void scr_draw(UiCanvas *c, int s, double t)
     case S_DRUMS: draw_drums(c, t); break;
     case S_SETTINGS: draw_settings(c, t); break;
     case S_MEDIA: draw_media(c, t); break;
+    case S_CHORDS: draw_chords(c, t); break;
     default: break;
     }
 }
@@ -4483,6 +5077,7 @@ void scr_draw_popups(UiCanvas *c, int s, double t)
     if (s == S_SONG && S.pop == 9) draw_swap_pop(c);
     if (s == S_COMPOSE && S.pop == 11) draw_comp_pop(c);
     if (s == S_COMPOSE && S.pop == 15 && ED.on) draw_ed_pop(c);
+    if (s == S_CHORDS && CH.r1 && S.pop != 16) draw_ch_radial(c);
     if (scr_toast_on(t)) {
         int w = ui_text_w(th.body, S.toast) + 12, h = ui_lh(th.body) + 4;
         if (w > 312) w = 312;
@@ -4503,6 +5098,7 @@ void scr_press(int s, int b, double t)
     case S_DRUMS: press_drums(b, t); break;
     case S_SETTINGS: press_settings(b, t); break;
     case S_MEDIA: press_media(b, t); break;
+    case S_CHORDS: press_chords(b, t); break;
     default: break;
     }
     scr_ver++;
@@ -4510,7 +5106,7 @@ void scr_press(int s, int b, double t)
 
 void scr_release(int s, int b, double t)
 {
-    (void)t;
+    if (s == S_CHORDS) { release_chords(b, t); return; }
     if (s == S_SETTINGS && S.pop == 3 && b >= 0 && b < B_COUNT) { S.btn_held[b] = 0; scr_ver++; }
 }
 

@@ -7,7 +7,8 @@
 #include "ui_draw.h"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_COUNT };
-enum { S_PADS, S_BAND, S_CATCHES, S_SONG, S_COMPOSE, S_DRUMS, S_SETTINGS, S_MEDIA, S_COUNT };
+enum { S_PADS, S_BAND, S_CATCHES, S_SONG, S_COMPOSE, S_DRUMS, S_SETTINGS, S_MEDIA, S_CHORDS, S_COUNT };   /* Chords (Build 5.9) has no
+                                                                                                    place in the picker: X there */
 const char *scr_title(int s);   /* "Pads", "Band", ... */
 
 /* The text size setting: style 0 pixel, 1 smooth; size 0 small, 1 medium, 2 large */
@@ -97,5 +98,10 @@ int scr_comp_editing(void);   /* Compose has a pad's notes open (Edit notes on P
 void scr_edit_end(void);      /* ... and stops, unwritten (the pictures for checking) */
 extern int scr_goto;          /* a screen a button asked to go to (-1: none); the app goes there and sets it back */
 const char *scr_part_name(int p);
+/* Chords (Build 5.9): its settings panel (the Select menu's "Chord settings"); 1 when the D-pad's key repeats should be
+   left out (each press plays a chord); R1's radial is open */
+void scr_chords_settings(void);
+int scr_no_repeat(int s);
+int scr_chords_radial(void);
 
 #endif

@@ -13,7 +13,7 @@ font is drawn without smoothing, so only 0 or 255).
 
 Characters: printable ASCII, plus a few symbols the screens use, on the codes below 32 (see ui_draw.h):
   1 left-pointing triangle, 2 right-pointing triangle, 3-6 arrows up, down, left, right,
-  7 star, 8 hollow star, 9 dot, 11 middle dot, 12 ellipsis.
+  7 star, 8 hollow star, 9 dot, 11 middle dot, 12 ellipsis, 16 the D-pad, 17-20 triangles, 21 the degree sign.
 The symbols come from the smooth font in both styles (the pixel font doesn't have them).
 
 Needs Pillow (pip install pillow).
@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 SYMBOLS = {1: '◂', 2: '▸', 3: '↑', 4: '↓', 5: '←', 6: '→',
            7: '★', 8: '☆', 9: '●', 11: '·', 12: '…',
-           16: '✚', 17: '▲', 18: '▼', 19: '◀', 20: '▶'}
+           16: '✚', 17: '▲', 18: '▼', 19: '◀', 20: '▶', 21: '°'}
 
 # (C name, style, pixel size). The sizes for each text size setting are chosen in ui_draw.c.
 PIXEL_SIZES = [10, 13, 16, 20, 24]
