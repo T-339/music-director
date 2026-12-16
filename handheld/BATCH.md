@@ -6,7 +6,30 @@ straight away instead.
 
 ## Waiting
 
-Nothing waiting.
+1. **Master without the drums starting** (Terry, 16 December, on Build 6.4). Terry wants the option to master (play
+   the song, and save a mastered copy) without the drum machine coming in. Known: Master's "Play the song" and "Save a
+   mastered copy" both call `md_player_song`, which plays the song line with the song's **drum arrangement**
+   (`SONG.drums.on`, on unless a save says otherwise): the drum machine's style and kit (Drums) played over each
+   section, with fills and an intro and ending (`drum_step` with `dr_on`). That's what sounds like the drum machine
+   starting. The handheld has no way to turn it off (the phone's Song tab has one; md-core reads `drums.on` but has
+   no setter). Drums recorded into a section from the drum machine (`dm` bars) are part of that section and are a
+   different thing. Needs: a "Drums under the song" on/off (say a row on Master, and on Song too), heard at once,
+   saved as `drums.on` so the phone agrees. Think about: whether off should also mute the drum machine's recorded
+   bars in sections (probably not: they're what you played), or offer that as a third choice; the drum arrangement
+   taking over from a section's own drums (`own`: keep, arrangement, both), which the phone also sets; that the
+   mastered copy's name or the row should say the drums were off; the README.
+2. **Quantise in Compose (and Edit notes)** (Terry, 16 December, on Build 6.4). An option to pull notes into time.
+   Known: Edit notes is Compose working on a pad's catch, so one option serves both. Notes are kept in whole
+   sixteenths (`MdNote.rel`, `d` in steps), so nothing is between steps: step entry is always on the grid, and takes
+   from Chords are already rounded to the nearest sixteenth (`tk_step`). Quantising here means pulling notes onto a
+   coarser grid: eighths, quarters (beats), or half bars, and evening out lengths (to the grid, or to fill up to the
+   next note). Needs: a Quantise row in Compose options (R1), picking the grid, then A to do it, with undo (L2), on
+   this part or every part. Think about: what gets moved (this part, this bar, or the whole piece); strength (all the
+   way, or halfway, so a feel survives); two notes landing on the same step (a melody part keeps one; Pad and drums
+   can stack); drums (quantising the hats would kill a shuffle or a flam: perhaps skip drums, or offer them
+   separately); swing as the opposite (pushing every second eighth late); lengths that would overlap the next
+   note; whether a finer grid is wanted later (triplets or 32nds need the steps changed in md-core, a bigger job);
+   Chords takes kept in free time, which might want quantising as they're kept; the README.
 
 ## Done
 
