@@ -4,7 +4,7 @@ who: Terry
 ai: Claude Code
 date: 2026-12-16
 status: trying it
-files: handheld/lite/planning/01-what-terry-is-after.md, handheld/lite/planning/02-market-notes.md, handheld/lite/planning/03-brief.md
+files: handheld/lite/planning/01-what-terry-is-after.md, handheld/lite/planning/02-market-notes.md, handheld/lite/planning/03-panel.md, handheld/lite/planning/04-brief.md, handheld/lite/planning/05-build-plan.md
 idea-board:
 ---
 
