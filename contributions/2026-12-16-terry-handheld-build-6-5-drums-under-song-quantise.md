@@ -56,4 +56,6 @@ Terry's two batch items, in one build:
 ## Open questions
 - On Terry's song, sections A and B both have drums recorded from the drum machine, so turning the switch off only
   takes out the intro bar and the ending. Should off also have a choice to mute the sections' recorded drums?
+  **Terry (16 December):** no, on/off is fine.
 - Is "drums quantised too" the right start, or should drums be left alone unless asked?
+  **Terry (16 December):** drums quantised too is right.

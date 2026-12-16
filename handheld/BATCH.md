@@ -30,6 +30,7 @@ Nothing waiting.
    starts). The mastered copy is named "... no drums" when they're off. Sections' recorded drum machine bars still
    play. On Terry's song (A and B both have recorded drums) it takes out the drum intro bar and the ending; the
    sections' own drums carry on.
+   **Terry (16 December):** on/off is enough; no choice to mute the sections' recorded drums.
 
 2. **Quantise in Compose (and Edit notes)** (Terry, 16 December, on Build 6.4). An option to pull notes into time.
    Known: Edit notes is Compose working on a pad's catch, so one option serves both. Notes are kept in whole
@@ -52,6 +53,7 @@ Nothing waiting.
    they are or to the grid), Drums (quantised too, or left as they are), then A on Quantise now. Every
    part's notes starting in the range move; two notes of a melody part on one step keep the one that was nearer
    (Pad chords and drums stack). L2 undoes it. Not yet: swing, triplets.
+   **Terry (16 December):** drums quantised too is the right start.
 
 ### Build 6.4 (13 December)
 
