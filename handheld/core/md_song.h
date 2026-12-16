@@ -363,6 +363,8 @@ int md_drum_style_bpm(int style);
 int md_drum_style_kit(int style);
 void md_song_drums(const MdSong *s, int *style, int *kit);
 int md_song_set_drums(MdSong *s, int style, int kit);   /* 1 if it changed, -1 out of memory */
+int md_song_drums_on(const MdSong *s);    /* the drum arrangement under the song (SONG.drums.on) */
+int md_song_set_drums_on(MdSong *s, int on);   /* off at once, on from the next play; 1 if it changed, -1 out of memory */
 float md_song_drum_vol(const MdSong *s);   /* the drum machine's own volume, 0-1.5 (1 = as made) */
 int md_song_set_drum_vol(MdSong *s, float v);   /* to the nearest 5%; 1 if it changed, -1 out of memory */
 void md_player_state(const MdPlayer *p, MdPlayerState *out);

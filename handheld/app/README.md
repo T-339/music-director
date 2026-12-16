@@ -1,4 +1,4 @@
-# MD Build 6.4: Music Director on the RG280V
+# MD Build 6.5: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -39,7 +39,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 6.4** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.5** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -98,6 +98,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | Master | Up/Down | pick a row. The two things to do come first, then the settings |
 | | A on "Play the song" | play the song from the top (or stop it), to hear the master |
 | | A on "Save a mastered copy" | the song with the master baked in, as a WAV in **Music** on the card ("Song 1 mastered Loud 2026-12-13 17.04.46.wav": the song, the style, the date and time, so no copy is written over). The song plays through once from the top while it saves (it can't go faster than playing yet); the row counts the time ("0:05 of 0:13") and it stops by itself at the end, reverb tail included. A again stops it sooner. The row then says when the last copy was saved. Media plays it back |
+| | Left/Right or A on "Drums under the song" | on or off (new in Build 6.5): the drum part the song plays over its sections in the Drums style, with its intro bar and ending. Off takes it out at once (on comes back from the next play), for playing and for the mastered copy (named "... no drums"). Drums recorded into a section from the drum machine are part of the section and still play. Saved with the song, as the phone's Song tab saves it |
 | | Left/Right on "Style" | ready-made settings: Flat (none), Gentle, Punchy, Loud, Warm, Bright, Wide |
 | | Left/Right on the rest | **Low**, **Middle**, **High** (±12 dB at 120 Hz, 1 kHz and 6 kHz), **Glue** (a gentle compressor that holds the mix together), **Loudness** (louder into the limiter), **Width** (0% mono to 200%). Heard at once, saved with the song |
 | | B | close |
@@ -128,7 +129,9 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | L2 | undo |
 | | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
 | | R1 | the options (below) |
-| Compose options | Left/Right or A | **Part** (bass, lead, drums, pad, arp, guitar), **Notes** (chord or scale), **Length** (1, 2, 4, 8 or 16 bars), **Go to bar**, **Chords** (ready-made ones, your own, or any pad's), **This bar's chord** (the key's chords first, then all 24), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Copy from this bar** (1, 2, 4 or 8 bars, this part or every part; A copies), **Paste at this bar** (A), **Clear this bar**, **Clear this part** (twice), **Start from a catch** (pick one; A, twice if not saved), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Compose options | Left/Right or A | **Part** (bass, lead, drums, pad, arp, guitar), **Notes** (chord or scale), **Length** (1, 2, 4, 8 or 16 bars), **Go to bar**, **Chords** (ready-made ones, your own, or any pad's), **This bar's chord** (the key's chords first, then all 24), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Copy from this bar** (1, 2, 4 or 8 bars, this part or every part; A copies), **Paste at this bar** (A), **Quantise** (A: below), **Clear this bar**, **Clear this part** (twice), **Start from a catch** (pick one; A, twice if not saved), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Quantise (Compose and Edit notes options) | Up/Down, Left/Right | new in Build 6.5: **From bar** and **To bar** (the range: in Compose the whole piece to start with, in Edit notes the loop's bars), **Grid** (1/8, 1/4 a beat, 1/2 bar, a bar), **Strength** (all the way, or halfway so some feel stays), **Lengths** (as they are, or to the grid), **Drums** (quantised too, or left as they are, for shuffles and flams) |
+| | A | quantise every note of every part that starts inside the range. Where two notes of a melody part land on one step, the one that was nearer stays (chords and drums can stack). L2 afterwards undoes it. B goes back to the options |
 | Media | Up/Down | pick a file (music, then videos, by folder) |
 | | A | play it; on the one playing, pause or carry on. A track that ends goes on to the next music file |
 | | Y | stop |
@@ -250,6 +253,16 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## Build 6.5: master without the drums, and quantise
+
+- **Drums under the song** on or off, on Master (L2 on Song). The song plays a drum part over its sections in the
+  Drums style, with an intro bar before it and an ending: off takes that out, for playing the song and for the
+  mastered copy ("... no drums" in its name). Drums recorded into a section from the drum machine belong to the
+  section and still play. Saved with the song as `drums.on`.
+- **Quantise** in Compose and in Edit notes (R1, Quantise): pick a range of bars, a grid (1/8 to a bar), all the
+  way or halfway, lengths kept or to the grid, drums in or out, then A. Every part inside the range is pulled into
+  time; L2 undoes it.
 
 ## Build 6.4: Chords like a pocket chord synth, and the batch
 
@@ -462,7 +475,7 @@ and then I want to be able to edit the notes in between, and then from there tha
   the cursor, ◀▶ moves it a beat. The loop is at least a beat long.
 - **Start** hears the loop as the pad plays it (its one layer or its kept layers, its sound settings and strip); every
   change is heard straight away. If the pad was playing it stops, so it isn't heard twice.
-- **L2** undoes (24 steps, loop changes too). R1, **Clear this step** takes out this layer's notes that start here.
+- **L2** undoes (24 steps, loop changes too). R1, **Clear this step** takes out this layer's notes that start here. R1, **Quantise** pulls notes into time (from the loop's bars to start with; see Quantise above).
 - **Write over pad N** (A twice) puts the edited version on the pad as a new catch, "<name> (edited)", with the pad's
   sound settings. The original stays in Catches, and **Put original back** on Pad sound returns to it (edit an edited
   catch again and it still goes back to the first). You stay in the editor, on the new catch, and can write again.

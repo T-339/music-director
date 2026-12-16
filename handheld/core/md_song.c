@@ -1897,6 +1897,21 @@ int md_song_set_drums(MdSong *s, int style, int kit)
     return 1;
 }
 
+/* the drum arrangement under the song (SONG.drums.on, as the phone's Song tab sets it; Build 6.5). Off stops it at
+   once; on is planned from the next time the song or a section starts */
+int md_song_drums_on(const MdSong *s) { return s->dr_on; }
+int md_song_set_drums_on(MdSong *s, int on)
+{
+    MdJson *song, *dr;
+    on = !!on;
+    if (on == s->dr_on) return 0;
+    if (!(song = song_json(s))) return -1;
+    if (!md_json_is(dr = obj_item(song, "drums"), MDJ_OBJ) && !(dr = obj_put(song, "drums", MDJ_OBJ))) return -1;
+    if (!obj_put(dr, "on", on ? MDJ_TRUE : MDJ_FALSE)) return -1;
+    s->dr_on = on;
+    s->song_changed = 1; s->changes++;
+    return 1;
+}
 /* the drum machine's own volume, 0 to 1.5, saved as SONG.drums.vol (Build 6.4) */
 int md_song_set_drum_vol(MdSong *s, float v)
 {

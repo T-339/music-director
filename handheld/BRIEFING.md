@@ -481,6 +481,16 @@ the drum machine's recorded bars quieter at 50% and silent at 0; the volume to t
 under ASan: Chords in both modes with the joystick, R1, L2's sound and R2's inversion, a take recorded and kept, a
 band catch, the drums volume, and songs deleted (an own one, then a phone backup asked twice), and the MIPS build's
 pictures under QEMU the same as the PC's (but for the backup's file name and Home).*
+***MD Build 6.5 (16 December): master without the drums, and quantise.** Terry's two batch items. Master has
+"Drums under the song" on or off (`md_song_set_drums_on`, saved as `drums.on`): the song's drum arrangement and its
+intro and ending; sections' recorded drum machine bars still play. Compose and Edit notes have Quantise (pop 19, `QZ`,
+`q_apply` in screens.c): a range of bars, a grid of 1/8 to a bar, all the way or halfway, lengths, drums in or out;
+every part in the range, doubled-up melody notes thinned, L2 undoes. Checked: `make test` 75/75, `make test-api`
+193/193 (the song's drums meter 0.612 to 0.000 with the drums off, and the intro and ending bars gone), md_song_test
+194/194 on Terry's song (its sections' own drums play on), the phone's code loading a save with `drums.on` false (no
+page errors), under ASan: bass notes on steps 0, 3, 5, 7 quantised to beats (0, 4, 8; one doubled up taken out), again
+("already in time"), undone, and Edit notes quantised to a bar with lengths; and the MIPS build's pictures under QEMU
+the same as the PC's (but for the backup's file name and Home).*
 
 **Phase 4: the media player (two or three sessions).**
 - Music first: MP3, FLAC, WAV and Ogg from the storage card. A decoder thread fills a ring buffer a few seconds

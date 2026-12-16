@@ -6,6 +6,12 @@ straight away instead.
 
 ## Waiting
 
+Nothing waiting.
+
+## Done
+
+### Build 6.5 (16 December)
+
 1. **Master without the drums starting** (Terry, 16 December, on Build 6.4). Terry wants the option to master (play
    the song, and save a mastered copy) without the drum machine coming in. Known: Master's "Play the song" and "Save a
    mastered copy" both call `md_player_song`, which plays the song line with the song's **drum arrangement**
@@ -19,6 +25,12 @@ straight away instead.
    taking over from a section's own drums (`own`: keep, arrangement, both), which the phone also sets; that the
    mastered copy's name or the row should say the drums were off; the README.
    **Terry (16 December):** a plain on/off is fine.
+   **Done in Build 6.5:** a "Drums under the song" row on Master (on or off, saved as `drums.on`;
+   `md_song_set_drums_on`). Off is heard at once, on from the next play (the drum part is planned when the song
+   starts). The mastered copy is named "... no drums" when they're off. Sections' recorded drum machine bars still
+   play. On Terry's song (A and B both have recorded drums) it takes out the drum intro bar and the ending; the
+   sections' own drums carry on.
+
 2. **Quantise in Compose (and Edit notes)** (Terry, 16 December, on Build 6.4). An option to pull notes into time.
    Known: Edit notes is Compose working on a pad's catch, so one option serves both. Notes are kept in whole
    sixteenths (`MdNote.rel`, `d` in steps), so nothing is between steps: step entry is always on the grid, and takes
@@ -35,8 +47,11 @@ straight away instead.
    defaulting to the loop in Edit notes and the whole piece in Compose), pick the grid, and every note of every part
    inside it is pulled into time. Still to settle when it's built: whether drums are in "everything" (a shuffle or a
    flam would be flattened; perhaps they come along unless turned off), and how the range is shown on the screen.
-
-## Done
+   **Done in Build 6.5:** Quantise in Compose's and Edit notes' options: From bar, To bar (Compose: the whole piece;
+   Edit notes: the loop's bars), Grid (1/8, 1/4, 1/2 bar, a bar), Strength (all the way or halfway), Lengths (as
+   they are or to the grid), Drums (quantised too, or left as they are), then A on Quantise now. Every
+   part's notes starting in the range move; two notes of a melody part on one step keep the one that was nearer
+   (Pad chords and drums stack). L2 undoes it. Not yet: swing, triplets.
 
 ### Build 6.4 (13 December)
 

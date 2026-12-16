@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "6.4"
+#define BUILD "6.5"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -1508,7 +1508,8 @@ static void shots(const char *dir)
                 { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" }, { S_BAND, "1Xddrr", "band-automix" },
                 { S_BAND, "llX", "band-part-rising" },
                 { S_PADS, "XddrrA", "edit-notes" }, { S_PADS, "XddrrA1ddd", "edit-options" },
-                { S_COMPOSE, "1dddddddd", "compose-copy" }, { S_COMPOSE, "1ddddddddddddrA", "compose-from" },
+                { S_COMPOSE, "1dddddddd", "compose-copy" }, { S_COMPOSE, "1dddddddddddddrA", "compose-from" },
+                { S_COMPOSE, "1ddddddddddA", "compose-quantise" }, { S_PADS, "XddrrA1ddddddddA", "edit-quantise" },
                 { S_COMPOSE, "1rrr1", "compose-pad" }, { S_COMPOSE, "1l1BuBYd", "compose-drums" }, { S_CATCHES, "dA", "catch-layer" },
                 { S_SONG, "L", "master" }, { S_SONG, "R", "songs" }, { S_CATCHES, "AuA", "catch-delete" }, { S_BAND, "B", "band-style" } };
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {

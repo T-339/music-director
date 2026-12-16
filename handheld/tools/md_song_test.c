@@ -273,6 +273,31 @@ static void build55(const char *text, size_t len)
         CHECK(half < loud * 0.8 && half > loud * 0.2 && none < loud * 0.05, "its recorded bars play quieter at 50%% (%.3f) and silent at 0 (%.4f)", half, none);
         CHECK(md_song_set_drum_vol(S, 1.234f) == 1 && fabsf(md_song_drum_vol(S) - 1.25f) < 0.001f, "to the nearest 5%% (1.25)");
     }
+    /* Build 6.5: the drums under the song, off (Master's row): the band path's drums meter, bars 2 to 5 of the song */
+    {
+        float with = 0, without = 0;
+        int pass, k2;
+        md_song_set_drum_vol(S, 1);
+        md_song_info(S, &inf);
+        for (pass = 0; pass < 2; pass++) {
+            float mt[MD_METERS], *peak = pass ? &without : &with;
+            if (pass) CHECK(md_song_set_drums_on(S, 0) == 1 && !md_song_drums_on(S) && md_song_set_drums_on(S, 0) == 0, "the drums under the song turned off");
+            md_player_song(P, 0);
+            play(bar * 2);
+            md_player_meters(P, mt);
+            for (k2 = 0; k2 < 16; k2++) { play(bar / 4); md_player_meters(P, mt); if (mt[MD_METER_LAY + MD_LAY_DRUMS] > *peak) *peak = mt[MD_METER_LAY + MD_LAY_DRUMS]; }
+            md_player_stop(P); play(bar * 2);
+        }
+        {
+            MdSongInfo off;
+            md_song_info(S, &off);
+            CHECK(inf.song_bars > off.song_bars, "the song loses the drums' intro and ending (%d bars, was %d)", off.song_bars, inf.song_bars);
+        }
+        if (without > 0.01f)   /* (sections with drums of their own, recorded from the drum machine, play on, as they should) */
+            CHECK(1, "the song (%s): its sections' own recorded drums play on (%.3f), so nothing more to hear", inf.order, without);
+        else CHECK(inf.order[0] && with > 0.01f, "the song (%s) plays without them (drums %.3f, were %.3f)", inf.order, without, with);
+        md_song_set_drum_vol(S, 1.25f);
+    }
     /* the style, saved */
     md_song_drums(S, &style, &kit);
     CHECK(md_song_set_drums(S, (style + 3) % md_drum_styles(), 2) == 1, "the drum style changed to %s, heavy kit", md_drum_style_name((style + 3) % md_drum_styles()));
@@ -285,6 +310,7 @@ static void build55(const char *text, size_t len)
         md_song_info(S2, &i2);
         CHECK(st2 == (style + 3) % md_drum_styles() && k2 == 2 && strchr(i2.sections, sec), "it loads back with the style, the kit and section %c", sec);
         CHECK(fabsf(md_song_drum_vol(S2) - 1.25f) < 0.001f, "and the drum machine's volume (%.2f)", md_song_drum_vol(S2));
+        CHECK(!md_song_drums_on(S2), "and the drums under the song left off");
         md_song_free(S2);
     } else CHECK(0, "the save loads back (%s)", err);
     free(t2);

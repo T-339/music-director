@@ -3008,7 +3008,9 @@ static void draw_edit(UiCanvas *c, double t)
 }
 
 /* Edit notes' options (R1) */
-enum { EO_LANE, EO_NOTES, EO_GOTO, EO_LSTART, EO_LEND, EO_CLRSTEP, EO_COPY, EO_PASTE, EO_SAVE, EO_LEAVE, EO_COUNT };
+enum { EO_LANE, EO_NOTES, EO_GOTO, EO_LSTART, EO_LEND, EO_CLRSTEP, EO_COPY, EO_PASTE, EO_QUANT, EO_SAVE, EO_LEAVE, EO_COUNT };
+static void q_open(int ed);
+static void press_q_pop(int b, double t);
 static void ed_end_text(char *o, size_t n)
 {
     int end = ED.ls + ED.ll;
@@ -3018,7 +3020,7 @@ static void ed_end_text(char *o, size_t n)
 }
 static void draw_ed_pop(UiCanvas *c)
 {
-    static const char *const L[EO_COUNT] = { "Layer", "Notes", "Go to bar", "Loop starts", "Loop ends", "Clear this step", "Copy from this bar", "Paste at this bar", "", "" };
+    static const char *const L[EO_COUNT] = { "Layer", "Notes", "Go to bar", "Loop starts", "Loop ends", "Clear this step", "Copy from this bar", "Paste at this bar", "Quantise", "", "" };
     Row r[EO_COUNT];
     char v[EO_COUNT][64], save[48], title[40];
     int k, bh = body_h(), w = 300, h;
@@ -3031,6 +3033,7 @@ static void draw_ed_pop(UiCanvas *c)
     snprintf(v[EO_GOTO], 64, "bar %d of %d " UI_LEFT UI_RIGHT, S.comp.cur / 16 + 1, ED.sh.bars);
     copy_text(v[EO_COPY], 64, ED.cpy, 1);
     snprintf(v[EO_PASTE], 64, "%s", CLIP.n ? CLIP.what : "nothing copied yet");
+    snprintf(v[EO_QUANT], 64, "pull notes into time");
     for (k = 0; k < EO_COUNT; k++) if (v[k][0]) r[k].v = v[k];
     snprintf(save, sizeof save, "Write over pad %d", ED.pad + 1);
     r[EO_SAVE].l = S.sure == 40 ? "Sure? Press A again" : save;
@@ -3068,6 +3071,7 @@ static void press_ed_pop(int b, double t)
     case EO_GOTO: if (!d) d = 1; S.comp.cur = (S.comp.cur / 16 + d + ED.sh.bars) % ED.sh.bars * 16; break;
     case EO_COPY: if (b == B_A) { S.pop = 0; ed_copy(t); } else ED.cpy = (ED.cpy + d + 10) % 10; break;
     case EO_PASTE: if (b == B_A) { S.pop = 0; ed_paste(t); } break;
+    case EO_QUANT: if (b == B_A) q_open(1); break;
     case EO_LSTART: {
         int ns = d ? ED.ls + 4 * d : S.comp.cur, ne = end;
         if (ns < 0) ns = 0;
@@ -3258,6 +3262,7 @@ static void press_edit(int b, double t)
     if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (!ed_valid(t)) return;
     if (S.pop == 15) { press_ed_pop(b, t); return; }
+    if (S.pop == 19) { press_q_pop(b, t); return; }
     if (i >= 0 && S.comp.r2) { S.comp.r2_used = 1; ed_delete(i, t); return; }
     if (i >= 0) {
         MdNote e;
@@ -3399,7 +3404,7 @@ static void draw_compose(UiCanvas *c, double t)
 }
 
 /* the composition's options (R1) */
-enum { CO_PART, CO_NOTES, CO_BARS, CO_GOTO, CO_CHORDS, CO_BARCHORD, CO_WITH, CO_SOUND, CO_COPY, CO_PASTE, CO_CLRBAR, CO_CLRPART, CO_FROM, CO_SAVE, CO_NEW, CO_COUNT };
+enum { CO_PART, CO_NOTES, CO_BARS, CO_GOTO, CO_CHORDS, CO_BARCHORD, CO_WITH, CO_SOUND, CO_COPY, CO_PASTE, CO_QUANT, CO_CLRBAR, CO_CLRPART, CO_FROM, CO_SAVE, CO_NEW, CO_COUNT };
 static void chords_text(char *o, size_t n)
 {
     int b, root, minor;
@@ -3414,7 +3419,7 @@ static void chords_text(char *o, size_t n)
 static void draw_comp_pop(UiCanvas *c)
 {
     static const char *const L[CO_COUNT] = { "Part", "Notes", "Length", "Go to bar", "Chords", "This bar's chord", "Play along with", "Sound",
-                                             "Copy from this bar", "Paste at this bar", "Clear this bar", "Clear this part", "Start from a catch",
+                                             "Copy from this bar", "Paste at this bar", "Quantise", "Clear this bar", "Clear this part", "Start from a catch",
                                              "Save to a free pad", "Start again" };
     Row r[CO_COUNT];
     char v[CO_COUNT][64];
@@ -3432,6 +3437,7 @@ static void draw_comp_pop(UiCanvas *c)
     if (CP.snd[p] >= MD_GM) r[CO_SOUND].l = "Sampled";
     copy_text(v[CO_COPY], 64, CP.cpy, 0);
     snprintf(v[CO_PASTE], 64, "%s", CLIP.n ? CLIP.what : "nothing copied yet");
+    snprintf(v[CO_QUANT], 64, "pull notes into time");
     if (g_nc) { CP.from = (CP.from % g_nc + g_nc) % g_nc; snprintf(v[CO_FROM], 64, "%.48s " UI_LEFT UI_RIGHT, g_name[g_ord[CP.from]]); }
     else snprintf(v[CO_FROM], 64, "no catches yet");
     for (k = 0; k < CO_COUNT; k++) if (v[k][0]) r[k].v = v[k];
@@ -3516,6 +3522,7 @@ static void press_comp_pop(int b, double t)
     }
     case CO_COPY: if (b == B_A) { S.pop = 0; comp_copy(t); } else CP.cpy = (CP.cpy + d + 8) % 8; break;
     case CO_PASTE: if (b == B_A) { S.pop = 0; comp_paste(t); } break;
+    case CO_QUANT: if (b == B_A) q_open(0); break;
     case CO_CLRBAR: if (b == B_A) {
         int b0 = S.comp.cur / 16 * 16, j = 0;
         comp_keep();
@@ -3544,6 +3551,135 @@ static void press_comp_pop(int b, double t)
     }
 }
 
+/* ---- Quantise (Build 6.5): every note starting inside a range of bars pulled onto a grid, in Compose and Edit notes
+   (pop 19, from either's options). Notes are kept in sixteenths, so the grids are eighths and coarser. ---- */
+#define NQGRID 4
+static const int QG_STEPS[NQGRID] = { 2, 4, 8, 16 };
+static const char *const QG_NAME[NQGRID] = { "1/8", "1/4 (a beat)", "1/2 bar", "a bar" };
+enum { QR_FROM, QR_TO, QR_GRID, QR_STRENGTH, QR_LENGTHS, QR_DRUMS, QR_GO, QR_COUNT };
+static struct { int ed, from, to, grid, half, lens, drums, back; } QZ;   /* from, to: bars (to not included); back: the pop to go back to */
+typedef struct { int s, len, part, m, x, stack, drum, keep, orig; } QNote;
+static int q_bars(void) { return QZ.ed ? ED.sh.bars : CP.bars; }
+static void q_open(int ed)
+{
+    static int inited;
+    if (!inited) { inited = 1; QZ.drums = 1; }   /* (drums come along unless left out) */
+    QZ.ed = ed; QZ.back = ed ? 15 : 11;
+    if (ed) { QZ.from = ED.ls / 16; QZ.to = (ED.ls + ED.ll + 15) / 16; }   /* the loop's bars */
+    else { QZ.from = 0; QZ.to = CP.bars; }                                   /* the whole piece */
+    if (QZ.to > q_bars()) QZ.to = q_bars();
+    if (QZ.to <= QZ.from) QZ.to = QZ.from + 1;
+    if (QZ.grid < 0 || QZ.grid >= NQGRID) QZ.grid = 0;
+    S.pop = 19; S.popsel = QR_GO; S.sure = 0;
+}
+static int q_snap(int s, int g)
+{
+    int t = (int)floor((double)s / g + 0.5) * g, d = t - s;
+    if (QZ.half) d = d > 0 ? (d + 1) / 2 : -((-d + 1) / 2);   /* halfway there (a step at least), so some feel stays */
+    return s + d;
+}
+/* the notes quantised in place; how many moved, and how many went (two now on one step where only one can be) */
+static int q_apply(QNote *q, int n, int total, int *gone)
+{
+    int i, j, g = QG_STEPS[QZ.grid], moved = 0, lo = QZ.from * 16, hi = QZ.to * 16;
+    *gone = 0;
+    for (i = 0; i < n; i++) {
+        QNote *e = &q[i];
+        int t;
+        e->keep = 1; e->orig = e->s;
+        if (e->s < lo || e->s >= hi || (e->drum && !QZ.drums)) continue;
+        t = q_snap(e->s, g);
+        if (t >= total) t -= g;   /* (rounded past the end: the grid line before) */
+        if (t < 0) t = 0;
+        if (QZ.lens && !e->drum) {
+            int l = (int)floor((double)e->len / g + 0.5) * g;
+            if (l < g) l = g;
+            if (t + l > total) l = total - t;
+            if (l < 1) l = 1;
+            if (l != e->len) { e->len = l; if (t == e->s) moved++; }
+        }
+        if (t != e->s) { e->s = t; moved++; }
+    }
+    for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {   /* two on one step: the one that was nearer keeps it */
+        QNote *a = &q[i], *b = &q[j];
+        if (!a->keep || !b->keep || a->s != b->s || a->part != b->part || a->drum != b->drum) continue;
+        if (a->stack && (a->m != b->m || a->x != b->x)) continue;   /* a chord or two drums: both stay */
+        if (abs(b->orig - b->s) < abs(a->orig - a->s)) a->keep = 0; else b->keep = 0;
+        (*gone)++;
+    }
+    return moved;
+}
+static void q_run(double t)
+{
+    QNote *q;
+    int n = QZ.ed ? ED.n : CP.n, i, j, moved, gone, total = q_bars() * 16;
+    char m[120];
+    if (!n) { scr_toast("No notes to quantise", t); return; }
+    if (!(q = (QNote *)calloc((size_t)n, sizeof *q))) return;
+    for (i = 0; i < n; i++) {
+        if (QZ.ed) { const MdNote *e = &ED.ev[i]; q[i].s = e->rel; q[i].len = e->d; q[i].part = e->lane; q[i].m = e->m; q[i].x = e->drum; q[i].drum = e->lane == MD_LAY_DRUMS; q[i].stack = 1; }
+        else { const CNote *e = &CP.ev[i]; q[i].s = e->s; q[i].len = e->len; q[i].part = e->part; q[i].m = e->m; q[i].x = e->x; q[i].drum = e->part == 2; q[i].stack = e->part == 2 || e->part == 3; }
+    }
+    moved = q_apply(q, n, total, &gone);
+    if (!moved && !gone) { free(q); scr_toast("Already in time on that grid", t); return; }
+    if (QZ.ed) {
+        ed_keep();
+        for (i = j = 0; i < n; i++) if (q[i].keep) { ED.ev[j] = ED.ev[i]; ED.ev[j].rel = q[i].s; ED.ev[j].d = q[i].len; j++; }
+        ED.n = j; ed_update();
+    } else {
+        comp_keep();
+        for (i = j = 0; i < n; i++) if (q[i].keep) { CP.ev[j] = CP.ev[i]; CP.ev[j].s = q[i].s; CP.ev[j].len = q[i].len; j++; }
+        CP.n = j; comp_update();
+    }
+    free(q);
+    if (gone) snprintf(m, sizeof m, "Quantised to %s: %d moved, %d doubled up taken out (L2 undoes it)", QG_NAME[QZ.grid], moved, gone);
+    else snprintf(m, sizeof m, "Quantised to %s: %d moved (L2 undoes it)", QG_NAME[QZ.grid], moved);
+    scr_toast(m, t);
+    app_log("quantise: %s, bars %d-%d, %s%s%s: %d moved, %d gone", QZ.ed ? "edit notes" : "compose", QZ.from + 1, QZ.to, QG_NAME[QZ.grid],
+            QZ.half ? ", halfway" : "", QZ.lens ? ", lengths" : "", moved, gone);
+    S.pop = 0; S.sure = 0;
+}
+static void draw_q_pop(UiCanvas *c)
+{
+    static const char *const L[QR_COUNT] = { "From bar", "To bar", "Grid", "Strength", "Lengths", "Drums", "Quantise now" };
+    Row r[QR_COUNT];
+    char v[QR_COUNT][48];
+    int k, bh = body_h(), w = 300, h;
+    snprintf(v[QR_FROM], 48, "%d " UI_LEFT UI_RIGHT, QZ.from + 1);
+    snprintf(v[QR_TO], 48, "%d (of %d) " UI_LEFT UI_RIGHT, QZ.to, q_bars());
+    snprintf(v[QR_GRID], 48, "%s " UI_LEFT UI_RIGHT, QG_NAME[QZ.grid]);
+    snprintf(v[QR_STRENGTH], 48, "%s " UI_LEFT UI_RIGHT, QZ.half ? "halfway" : "all the way");
+    snprintf(v[QR_LENGTHS], 48, "%s " UI_LEFT UI_RIGHT, QZ.lens ? "to the grid" : "as they are");
+    snprintf(v[QR_DRUMS], 48, "%s " UI_LEFT UI_RIGHT, QZ.drums ? "quantised too" : "left as they are");
+    snprintf(v[QR_GO], 48, "every part, bars %d-%d", QZ.from + 1, QZ.to);
+    for (k = 0; k < QR_COUNT; k++) r[k] = row(L[k], v[k]);
+    r[QR_STRENGTH].sub = "halfway keeps some feel"; r[QR_DRUMS].sub = "shuffles, flams";
+    h = scr_box_title_h() + QR_COUNT * scr_row_h() + 8;
+    if (h > bh - 8) h = bh - 8;
+    scr_box(c, (320 - w) / 2, (bh - h) / 2, w, h, "Quantise");
+    scr_rows(c, r, QR_COUNT, S.popsel, (320 - w) / 2 + 5, (bh - h) / 2 + scr_box_title_h() + 1, w - 12, h - scr_box_title_h() - 4);
+    hints(c, bh, S.popsel == QR_GO ? UI_EM "A" UI_EN " quantise|" UI_EM "L2" UI_EN " undoes it, after|" UI_EM "B" UI_EN " back"
+                 : UI_EM UI_TRU UI_TRD UI_EN " row|" UI_EM UI_TRL " " UI_TRR UI_EN " change|" UI_EM "A" UI_EN " quantise|" UI_EM "B" UI_EN " back");
+}
+static void press_q_pop(int b, double t)
+{
+    int d = b == B_RIGHT ? 1 : b == B_LEFT ? -1 : 0, nb = q_bars();
+    if (b == B_UP) { S.popsel = (S.popsel + QR_COUNT - 1) % QR_COUNT; return; }
+    if (b == B_DOWN) { S.popsel = (S.popsel + 1) % QR_COUNT; return; }
+    if (b == B_B || b == B_R1) { S.pop = QZ.back; S.sure = 0; return; }
+    if (b == B_A) { q_run(t); return; }
+    if (!d) return;
+    switch (S.popsel) {
+    case QR_FROM: QZ.from = clamp(QZ.from + d, 0, nb - 1); if (QZ.to <= QZ.from) QZ.to = QZ.from + 1; break;
+    case QR_TO: QZ.to = clamp(QZ.to + d, 1, nb); if (QZ.from >= QZ.to) QZ.from = QZ.to - 1; break;
+    case QR_GRID: QZ.grid = (QZ.grid + d + NQGRID) % NQGRID; break;
+    case QR_STRENGTH: QZ.half = !QZ.half; break;
+    case QR_LENGTHS: QZ.lens = !QZ.lens; break;
+    case QR_DRUMS: QZ.drums = !QZ.drums; break;
+    default: break;
+    }
+}
+
 static void press_compose(int b, double t)
 {
     int i = b == B_B ? 0 : b == B_Y ? 1 : b == B_X ? 2 : b == B_A ? 3 : -1, k, total = CP.bars * 16;
@@ -3551,6 +3687,7 @@ static void press_compose(int b, double t)
     if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (ED.on) { press_edit(b, t); return; }
     if (S.pop == 11) { press_comp_pop(b, t); return; }
+    if (S.pop == 19) { press_q_pop(b, t); return; }
     if (S.comp.cur >= total) S.comp.cur = 0;
     if (i >= 0 && S.comp.r2) { S.comp.r2_used = 1; comp_delete(i, t); return; }
     if (i >= 0) {
@@ -3727,7 +3864,7 @@ static void draw_song(UiCanvas *c)
 }
 
 /* Master (L2 on Song, pop 3): the whole song's sound, as a BR-80's mastering, and the song recorded to a file */
-enum { MS_PLAY, MS_FILE, MS_STYLE, MS_LOW, MS_MID, MS_HIGH, MS_GLUE, MS_LOUD, MS_WIDTH, MS_COUNT };   /* (Build 6.2: the two actions first) */
+enum { MS_PLAY, MS_FILE, MS_DRUMS, MS_STYLE, MS_LOW, MS_MID, MS_HIGH, MS_GLUE, MS_LOUD, MS_WIDTH, MS_COUNT };   /* (Build 6.2: the two actions first) */
 static char g_master_last[96];   /* the last mastered copy saved, for its row */
 static const char *const MS_NAME[7] = { "Flat", "Gentle", "Punchy", "Loud", "Warm", "Bright", "Wide" };
 static const MdMaster MS_PRESET[7] = {   /* low mid high (dB), glue, loudness, width */
@@ -3742,7 +3879,7 @@ static int ms_style(const MdMaster *m)   /* the preset it matches, or -1 */
 }
 static void draw_master_pop(UiCanvas *c)
 {
-    static const char *const L[MS_COUNT] = { "Play the song", "Save a mastered copy", "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width" };
+    static const char *const L[MS_COUNT] = { "Play the song", "Save a mastered copy", "Drums under the song", "Style", "Low", "Middle", "High", "Glue", "Loudness", "Width" };
     Row r[MS_COUNT];
     char v[MS_COUNT][48];
     MdMaster m;
@@ -3756,6 +3893,7 @@ static void draw_master_pop(UiCanvas *c)
     snprintf(v[MS_GLUE], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.glue * 100 + 0.5f)); snprintf(v[MS_LOUD], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.loud * 100 + 0.5f));
     snprintf(v[MS_WIDTH], 48, "%d%% " UI_LEFT UI_RIGHT, (int)(m.width * 100 + 0.5f));
     snprintf(v[MS_PLAY], 48, "%s", S.have && S.ps.song_on ? "playing" : "from the top");
+    snprintf(v[MS_DRUMS], 48, "%s " UI_LEFT UI_RIGHT, md_song_drums_on(app.song) ? "on" : "off");
     if (app_bouncing(&secs)) {
         double all = app.bpm > 0 ? g_inf.song_bars * 4 * 60.0 / app.bpm : 0;   /* the song's length */
         if (all > 0) snprintf(v[MS_FILE], 48, "%d:%02d of %d:%02d " UI_MID " A stops", (int)secs / 60, (int)secs % 60, (int)all / 60, (int)all % 60);
@@ -3765,6 +3903,7 @@ static void draw_master_pop(UiCanvas *c)
     r[MS_LOW].sub = "120 Hz"; r[MS_MID].sub = "1 kHz"; r[MS_HIGH].sub = "6 kHz"; r[MS_GLUE].sub = "holds it together";
     r[MS_LOUD].sub = "into the limiter"; r[MS_WIDTH].sub = "100% as it is";
     r[MS_STYLE].sub = "heard now, kept with the song";
+    r[MS_DRUMS].sub = "Drums' style";
     r[MS_FILE].sub = app_bouncing(NULL) ? "playing it through" : g_master_last[0] ? g_master_last : "a WAV file";
     if (app_bouncing(NULL)) { r[MS_FILE].dot = 1; r[MS_FILE].col = C_RED; }
     h = scr_box_title_h() + MS_COUNT * scr_row_h() + 8;
@@ -3818,6 +3957,15 @@ static void press_master_pop(int b, double t)
     if (b == B_START) { master_play(t); return; }
     md_song_master(app.song, &m);
     switch (S.popsel) {
+    case MS_DRUMS:   /* the drum arrangement under the song (Build 6.5): off at once, on from the next play */
+        if (!d && b != B_A) return;
+        {
+            int on = !md_song_drums_on(app.song);
+            app_lock(); md_song_set_drums_on(app.song, on); md_song_info(app.song, &g_inf); app_unlock();
+            scr_toast(!on ? "No drums under the song (sections' own drums still play)" : S.have && S.ps.song_on ? "Drums under the song: from the next play" : "Drums under the song", t);
+            scr_ver++;
+        }
+        return;
     case MS_STYLE:
         if (!d && b != B_A) return;
         st = ms_style(&m);
@@ -3839,7 +3987,7 @@ static void press_master_pop(int b, double t)
         app_song_name(app.file, nm, sizeof nm);
         if (strchr(nm, '.')) *strchr(nm, '.') = 0;   /* (a phone backup's file name, without .json) */
         st = ms_style(&m);
-        {   char fn[96]; snprintf(fn, sizeof fn, "%.48s mastered %s", nm, st >= 0 ? MS_NAME[st] : "own");   /* "Song 1 mastered Punchy <date time>.wav" */
+        {   char fn[96]; snprintf(fn, sizeof fn, "%.48s mastered %s%s", nm, st >= 0 ? MS_NAME[st] : "own", md_song_drums_on(app.song) ? "" : " no drums");   /* "Song 1 mastered Punchy <date time>.wav" */
             if (app_bounce_start(fn, m2, sizeof m2)) { scr_toast(m2, t); return; } }
         app_lock(); md_player_song(app.player, 0); md_player_state(app.player, &S.ps); app_unlock();
         S.song.loop = 0; g_bounce_seen = 0; g_bounce_tail = 0; g_bounce_t = t;
@@ -6081,6 +6229,7 @@ void scr_draw_popups(UiCanvas *c, int s, double t)
     if (s == S_SONG && S.pop == 9) draw_swap_pop(c);
     if (s == S_COMPOSE && S.pop == 11) draw_comp_pop(c);
     if (s == S_COMPOSE && S.pop == 15 && ED.on) draw_ed_pop(c);
+    if (s == S_COMPOSE && S.pop == 19) draw_q_pop(c);
     if (s == S_CHORDS && S.pop == 17) draw_take_pop(c);
     if (scr_toast_on(t)) {
         int w = ui_text_w(th.body, S.toast) + 12, h = ui_lh(th.body) + 4;
