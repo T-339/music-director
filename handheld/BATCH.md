@@ -18,6 +18,7 @@ straight away instead.
    bars in sections (probably not: they're what you played), or offer that as a third choice; the drum arrangement
    taking over from a section's own drums (`own`: keep, arrangement, both), which the phone also sets; that the
    mastered copy's name or the row should say the drums were off; the README.
+   **Terry (16 December):** a plain on/off is fine.
 2. **Quantise in Compose (and Edit notes)** (Terry, 16 December, on Build 6.4). An option to pull notes into time.
    Known: Edit notes is Compose working on a pad's catch, so one option serves both. Notes are kept in whole
    sixteenths (`MdNote.rel`, `d` in steps), so nothing is between steps: step entry is always on the grid, and takes
@@ -30,6 +31,10 @@ straight away instead.
    separately); swing as the opposite (pushing every second eighth late); lengths that would overlap the next
    note; whether a finer grid is wanted later (triplets or 32nds need the steps changed in md-core, a bigger job);
    Chords takes kept in free time, which might want quantising as they're kept; the README.
+   **Terry (16 December):** everything inside a set boundary is quantised. So: set a range (a start and end bar,
+   defaulting to the loop in Edit notes and the whole piece in Compose), pick the grid, and every note of every part
+   inside it is pulled into time. Still to settle when it's built: whether drums are in "everything" (a shuffle or a
+   flam would be flattened; perhaps they come along unless turned off), and how the range is shown on the screen.
 
 ## Done
 
