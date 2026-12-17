@@ -139,6 +139,16 @@ image (section 2), where the power daemon's settings are ours.
 
 ## Open questions for Terry
 
+*Answered 17 December:*
+- *1: yes, (a) first (Music Director starts at boot on the stock system, other apps still launch), (b) the own
+  system image later.*
+- *2: volume keys as extra controls (section 4, Terry's decision).*
+- *3: a 2-second wake from sleep is fine.*
+- *4: left to us. **Decision: the Music Director sets the clock**, from a "Date and time" row in Help (the dates on
+  exported WAVs, saves and the sleep timer depend on it). On the stock system, setting it may need permissions an app
+  doesn't have: test on the device; if refused, Help shows the time read-only and setting it arrives with the own
+  image.*
+
 1. Option (a) now and (b) later: is that the order you want?
 2. Volume keys: keep them as master everywhere (recommended), or give them to the picked slider on Pads?
 3. Is a 2-second wake from sleep good enough, or is instant (screen-off, not suspended) the priority?

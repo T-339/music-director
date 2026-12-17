@@ -102,12 +102,41 @@ applies to files too. That's the cheapest route to a "loudness" option.
 
 ## 6. Video
 
-**Realistic:** MPEG-1 video with MP2 sound, at **320 x 240, 25 frames a second**, decoded with pl_mpeg (MIT). That is
-what Build 4 already does, and it is the lightest format the chip can play. **Not measured on the RG280V yet**; it
-could take most of the chip, so the first test decides whether 25 frames is kept.
+> **Terry's answer (17 December):** "make it play video smoothly, so i can watch a movie comfortably." So video is
+> planned around watching a whole film: every picture on time, sound in step, and the comforts below. Dropping to
+> 15 frames a second is off the table; the work goes into making full speed fit.
 
-**Fallback if it's too heavy:** 320 x 240 at 15 frames a second, or 160 x 120 scaled up. Both need a converter setting
-only, not new code.
+**The format:** MPEG-1 video with MP2 sound, decoded with pl_mpeg (MIT), the lightest format the chip can play. The
+full app has played it since Build 4 (`app/video.c`); its log already counts pictures shown and skipped. **Not yet
+measured on the RG280V with a full-length film**, so the first step is a measurement, not new code.
+
+**How to make a film smooth on this chip:**
+- **The film gets the whole chip.** While a film plays, the band, the pads and the visualisers stop, and the menus
+  aren't drawn. Nothing else competes.
+- **The film's own size, no bigger.** Most films are wide: the converter makes them 320 x 180 (16:9) or 320 x 136
+  (2.39:1) with black bars drawn once, not 320 x 240. That's 25-45% fewer pixels to decode on every picture.
+- **The film's own speed:** 24 or 25 pictures a second as the film was made, so there is no judder from changing it.
+- **Pictures decoded ahead:** a decoder thread keeps a few pictures ready, so a hard scene can borrow time from an
+  easy one. Each picture is shown when the sound reaches its time (the sound is the clock), so lip-sync holds.
+- **Colour conversion on the graphics chip:** the decoder's pictures go to the screen as YUV and the graphics chip
+  turns them into colours, instead of the main chip doing it pixel by pixel. *(Guess: needs checking that SDL's
+  renderer on this device takes YUV; if not, a tuned conversion in C.)*
+- **Converter settings chosen by measurement:** bitrate and picture-group settings tuned on the device so decoding
+  stays well inside the time for one picture, at the best quality that fits. One drag-and-drop on the PC
+  (`tools/to_handheld_video.bat`, ffmpeg on the PC only).
+- **If full speed still doesn't fit:** the device has a hardware video unit with a kernel driver but nothing that uses
+  it yet (BRIEFING.md). That's a larger research job, kept as the last resort.
+
+**Comfort for a whole film:**
+- Carries on where you left off, per film, even after Sleep or switching off.
+- Skip 10 seconds and 1 minute; a position bar that appears on a press and fades.
+- Subtitles from an `.srt` file next to the film, in the case font, with a size choice.
+- Screen brightness (13 levels) and the playback level (the Volume buttons, per plan 08) without leaving the film.
+- Fit, fill or zoom for films that don't match the screen.
+- The screen never dims during a film; the battery level shows on pause; a sleep timer.
+
+**Done when:** a two-hour converted film plays start to finish on the RG280V with fewer than 1 picture in 1,000
+skipped, no gaps in the sound, and lip-sync that Terry is happy with, all from the log.
 
 **H.264 on the handheld: not realistic.** There's no ready-made decoder that is both licence-clean and light enough
 on a 996 MHz chip with no video hardware in use. The light options I know of are old, incomplete, or heavy, and I
@@ -141,7 +170,7 @@ music, and any file that goes into the OPK is licence-checked (none in this plan
 | P1 | Player tab: folders, queue, play, pause, seek, resume, the four formats, tags, A-B | large | sound never gaps; ASan; QEMU pictures match the PC |
 | P2 | Spectrum, waveform, beat shapes, album art, calm mode | medium | load meter at the busiest moment; no gaps with the band |
 | P3 | The listening options: EQ, bass, sleep timer, ReplayGain, shuffle, bookmarks | medium | each option audible; A-B exact to the sample |
-| P4 | Video (pl_mpeg, 320 x 240), converter route | medium | pictures, sound sync, skipped frames logged |
+| P4 | Video for whole films: measure first, then the film-gets-the-chip mode, its own size and speed, pictures ahead, resume, subtitles, brightness, converter tuned | large | a two-hour film with under 1 in 1,000 pictures skipped and no sound gaps, from the log |
 | P5 | Song to player, Y listen, loop catch to a pad, tap tempo | large | the scripted first run still passes; save opens in the full app |
 | P6 | Crossfeed, gapless, crossfade, speed (if it fits) | medium | sound under load |
 
@@ -149,6 +178,9 @@ music, and any file that goes into the OPK is licence-checked (none in this plan
 data is in the OPK** (no tags from Terry's files, no backups, no music, no video).
 
 ## Open questions for Terry
+
+*Answered 17 December: 1, yes, a sixth tab, Player. 2, video must play smoothly enough to watch a film comfortably
+(section 6).*
 
 1. Is a sixth tab, Player, right, or would you rather it sit under Song?
 2. Video: is 320 x 240 at 25 frames a second worth keeping if it takes most of the chip, or would 15 frames be fine?
