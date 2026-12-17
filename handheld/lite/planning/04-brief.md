@@ -29,10 +29,10 @@ is a nice addition but the composition screen is essential." Two pages at most. 
 | md-core and its RG280V sound set-up | Fit, Move pads, ready-made song lines |
 | The band: a column per part, energy, style, tempo, key | Part sound knobs, band effect knobs, style blending |
 | Catching bars; a catch's parts kept or left out | The separate Catches screen (catches live in Compose) |
-| **Compose**: notes on the face buttons, held notes, delete, undo, copy and paste, quantise | Edit pad knobs (one volume per pad stays) |
+| **Compose**: notes on the face buttons, held notes, delete, undo, copy and paste, quantise | ~~Edit pad knobs (one volume per pad stays)~~ *Back in, 17 December: a full effects chain per part, shared by Compose and Pads, planned as its own milestone FX in 09-effects.md (not part of M3-M5)* |
 | The 4×4 pads, started on the bar or at once | Section's bars and the grid editor |
 | Recording pads into song sections | The Master screen (applied for you on export: one "Loudness" choice) |
-| Chords (the Build 6.4 layout) as an extra | Media player, Drums screen (style and kit sit on Band), most Settings |
+| Chords (the Build 6.4 layout) as an extra | Media player *(planned for after Terry's approval: 07-media-player.md, not part of M3-M5)*, Drums screen (style and kit sit on Band), most Settings |
 | A small, curated set of top-rated instruments (06-look-motion-sound.md) | The full 128-instrument General MIDI list |
 | The phone's backup file format | The Songs list (New song and Open in the Help menu) |
 
