@@ -31,36 +31,36 @@ static const struct {
     unsigned char notes, tail;
 } FX[MD_FX_COUNT] = {
     { "none", "Empty", "", { 0, 0, 0 }, { 0, 0, 0 }, { { 0 } }, 0, 0, 0 },
-    { "filter", "Filter", "tone", { "Cutoff", "Resonance", "Type" }, { 0, 0, S_FTYPE }, { { .7f, .2f, 0 }, { .45f, .55f, 0 }, { .3f, .85f, .5f } }, 20, 0, 0 },
+    { "filter", "Filter", "tone", { "Cutoff", "Resonance", "Type" }, { 0, 0, S_FTYPE }, { { .6f, .3f, 0 }, { .45f, .55f, 0 }, { .3f, .85f, .5f } }, 20, 0, 0 },
     { "autowah", "Auto-wah", "tone", { "Amount", "Sensitivity", "Resonance" }, { 0 }, { { .4f, .4f, .3f }, { .75f, .55f, .55f }, { 1, .85f, .85f } }, 26, 0, 0 },
     { "drive", "Drive", "drive", { "Amount", "Gain", "Character" }, { 0, 0, S_CHAR }, { { .5f, .25f, 0 }, { .8f, .5f, .5f }, { 1, .85f, 1 } }, 24, 0, 0 },
-    { "crush", "Bitcrusher", "drive", { "Amount", "Bits", "Rate" }, { 0 }, { { .4f, .4f, .2f }, { .7f, .65f, .45f }, { 1, .85f, .8f } }, 18, 0, 0 },
-    { "chorus", "Chorus", "modulation", { "Amount", "Rate", "Depth" }, { 0 }, { { .3f, .25f, .3f }, { .5f, .35f, .5f }, { .7f, .6f, .9f } }, 33, 0, 0 },
-    { "flanger", "Flanger", "modulation", { "Amount", "Rate", "Feedback" }, { 0 }, { { .35f, .2f, .3f }, { .5f, .3f, .6f }, { .7f, .5f, .9f } }, 33, 0, 0 },
-    { "phaser", "Phaser", "modulation", { "Amount", "Rate", "Feedback" }, { 0 }, { { .4f, .2f, .2f }, { .7f, .3f, .5f }, { 1, .55f, .85f } }, 41, 0, 0 },
-    { "tremolo", "Tremolo", "modulation", { "Depth", "Rate", "Shape" }, { 0, S_RATE, 0 }, { { .3f, .4f, 0 }, { .6f, .5f, .3f }, { 1, .7f, 1 } }, 20, 0, 0 },
-    { "autopan", "Auto-pan", "modulation", { "Depth", "Rate", "Shape" }, { 0, S_RATE, 0 }, { { .4f, .2f, 0 }, { .7f, .4f, .2f }, { 1, .6f, .9f } }, 27, 0, 0 },
-    { "vibrato", "Vibrato", "modulation", { "Depth", "Rate", NULL }, { 0, S_RATE, 0 }, { { .2f, .8f, 0 }, { .4f, .8f, 0 }, { .9f, .9f, 0 } }, 33, 0, 0 },
-    { "ring", "Ring mod", "modulation", { "Amount", "Frequency", "Wobble" }, { 0 }, { { .3f, .3f, 0 }, { .6f, .55f, .2f }, { 1, .8f, .7f } }, 27, 0, 0 },
-    { "widen", "Widener", "space", { "Width", "Delay", NULL }, { 0 }, { { .3f, .3f, 0 }, { .6f, .45f, 0 }, { 1, .7f, 0 } }, 28, 0, 0 },
+    { "crush", "Bitcrusher", "drive", { "Amount", "Bits", "Rate" }, { 0 }, { { .6f, .55f, .35f }, { .85f, .75f, .55f }, { 1, .9f, .8f } }, 18, 0, 0 },
+    { "chorus", "Chorus", "modulation", { "Amount", "Rate", "Depth" }, { 0 }, { { .4f, .3f, .45f }, { .5f, .45f, .75f }, { .6f, .65f, 1 } }, 33, 0, 0 },
+    { "flanger", "Flanger", "modulation", { "Amount", "Rate", "Feedback" }, { 0 }, { { .4f, .25f, .5f }, { .5f, .3f, .8f }, { .6f, .5f, .95f } }, 33, 0, 0 },
+    { "phaser", "Phaser", "modulation", { "Amount", "Rate", "Feedback" }, { 0 }, { { .7f, .25f, .35f }, { 1, .35f, .65f }, { 1, .55f, .9f } }, 41, 0, 0 },
+    { "tremolo", "Tremolo", "modulation", { "Depth", "Rate", "Shape" }, { 0, S_RATE, 0 }, { { .5f, .4f, 0 }, { .85f, .5f, .3f }, { 1, .7f, 1 } }, 20, 0, 0 },
+    { "autopan", "Auto-pan", "modulation", { "Depth", "Rate", "Shape" }, { 0, S_RATE, 0 }, { { .6f, .2f, 0 }, { 1, .4f, .2f }, { 1, .6f, .9f } }, 27, 0, 0 },
+    { "vibrato", "Vibrato", "modulation", { "Depth", "Rate", NULL }, { 0, S_RATE, 0 }, { { .35f, .8f, 0 }, { .6f, .8f, 0 }, { 1, .9f, 0 } }, 33, 0, 0 },
+    { "ring", "Ring mod", "modulation", { "Amount", "Frequency", "Wobble" }, { 0 }, { { .45f, .3f, 0 }, { .75f, .55f, .2f }, { 1, .8f, .7f } }, 27, 0, 0 },
+    { "widen", "Widener", "space", { "Width", "Delay", NULL }, { 0 }, { { .45f, .3f, 0 }, { .85f, .45f, 0 }, { 1, .7f, 0 } }, 28, 0, 0 },
     { "comp", "Compressor", "dynamics", { "Squash", "Speed", "Level" }, { 0 }, { { .3f, .4f, .5f }, { .55f, .5f, .55f }, { .9f, .8f, .6f } }, 30, 0, 0 },
     { "gate", "Gate", "dynamics", { "Threshold", "Release", "Range" }, { 0 }, { { .3f, .5f, .5f }, { .5f, .35f, .8f }, { .75f, .1f, 1 } }, 22, 0, 0 },
     { "limit", "Limiter", "dynamics", { "Drive", "Release", NULL }, { 0 }, { { .2f, .5f, 0 }, { .45f, .4f, 0 }, { .9f, .2f, 0 } }, 21, 0, 0 },
-    { "eq", "EQ", "tone", { "Middle", "Middle at", "Tilt" }, { 0 }, { { .6f, .5f, .55f }, { .72f, .45f, .6f }, { .9f, .6f, .8f } }, 25, 0, 0 },
+    { "eq", "EQ", "tone", { "Middle", "Middle at", "Tilt" }, { 0 }, { { .65f, .5f, .58f }, { .8f, .45f, .65f }, { .95f, .6f, .85f } }, 25, 0, 0 },
     { "pitch", "Pitch shift", "notes", { "Semitones", "Octave", "Fine" }, { S_SEMI, S_OCT, 0 }, { { .5f, .75f, .5f }, { 29.f / 48, .5f, .5f }, { 12.f / 24, 0, .62f } }, 0, 1, 0 },
     { "harmony", "Harmoniser", "notes", { "Interval", "Level", "Timing" }, { S_IVL, 0, 0 }, { { 0, .45f, .1f }, { 1.f / 6, .65f, 0 }, { .5f, .8f, .3f } }, 0, 1, 0 },
-    { "echo", "Echo", "time", { "Amount", "Time", "Feedback" }, { 0, S_TIME, 0 }, { { .2f, .4f, .25f }, { .35f, .4f, .4f }, { .55f, .6f, .7f } }, 19, 0, 1 },
-    { "pingpong", "Ping-pong echo", "time", { "Amount", "Time", "Feedback" }, { 0, S_TIME, 0 }, { { .25f, .2f, .3f }, { .4f, .4f, .45f }, { .6f, .6f, .7f } }, 20, 0, 1 },
-    { "tape", "Tape echo", "time", { "Amount", "Time", "Feedback" }, { 0, S_TIME, 0 }, { { .25f, .4f, .3f }, { .4f, .6f, .5f }, { .6f, .6f, .8f } }, 35, 0, 1 },
-    { "room", "Room reverb", "space", { "Amount", "Tone", "Pre-delay" }, { 0 }, { { .25f, .6f, .1f }, { .45f, .7f, .2f }, { .8f, .85f, .4f } }, 68, 0, 1 },
-    { "hall", "Hall reverb", "space", { "Amount", "Tone", "Pre-delay" }, { 0 }, { { .25f, .55f, .2f }, { .45f, .65f, .3f }, { .8f, .8f, .5f } }, 70, 0, 1 },
-    { "plate", "Plate reverb", "space", { "Amount", "Tone", "Pre-delay" }, { 0 }, { { .25f, .75f, 0 }, { .45f, .85f, .1f }, { .8f, 1, .2f } }, 73, 0, 1 },
-    { "spring", "Spring reverb", "space", { "Amount", "Decay", "Tone" }, { 0 }, { { .25f, .4f, .5f }, { .4f, .6f, .5f }, { .7f, .85f, .7f } }, 34, 0, 1 },
+    { "echo", "Echo", "time", { "Amount", "Time", "Feedback" }, { 0, S_TIME, 0 }, { { .35f, .4f, .35f }, { .55f, .4f, .5f }, { .75f, .6f, .75f } }, 19, 0, 1 },
+    { "pingpong", "Ping-pong echo", "time", { "Amount", "Time", "Feedback" }, { 0, S_TIME, 0 }, { { .4f, .2f, .4f }, { .6f, .4f, .55f }, { .8f, .6f, .75f } }, 20, 0, 1 },
+    { "tape", "Tape echo", "time", { "Amount", "Time", "Feedback" }, { 0, S_TIME, 0 }, { { .4f, .4f, .4f }, { .6f, .6f, .55f }, { .8f, .6f, .85f } }, 35, 0, 1 },
+    { "room", "Room reverb", "space", { "Amount", "Tone", "Pre-delay" }, { 0 }, { { .45f, .6f, .1f }, { .7f, .7f, .2f }, { 1, .85f, .4f } }, 68, 0, 1 },
+    { "hall", "Hall reverb", "space", { "Amount", "Tone", "Pre-delay" }, { 0 }, { { .45f, .55f, .2f }, { .7f, .65f, .3f }, { 1, .8f, .5f } }, 70, 0, 1 },
+    { "plate", "Plate reverb", "space", { "Amount", "Tone", "Pre-delay" }, { 0 }, { { .45f, .75f, 0 }, { .7f, .85f, .1f }, { 1, 1, .2f } }, 73, 0, 1 },
+    { "spring", "Spring reverb", "space", { "Amount", "Decay", "Tone" }, { 0 }, { { .4f, .4f, .5f }, { .6f, .6f, .5f }, { .9f, .85f, .7f } }, 34, 0, 1 },
     { "rotary", "Rotary speaker", "modulation", { "Amount", "Speed", "Drive" }, { 0, S_SPEED, 0 }, { { .5f, 0, .1f }, { .8f, 1, .3f }, { 1, 1, .7f } }, 45, 0, 0 },
     { "stutter", "Stutter", "performance", { "Amount", "Slice", "Pattern" }, { 0, S_SLICE, S_PATTERN }, { { .6f, 1.f / 3, 0 }, { .85f, 1.f / 3, 1.f / 3 }, { 1, 0, 1 } }, 19, 0, 1 },
     { "tapestop", "Tape stop", "performance", { "Amount", "Length", "Every" }, { 0, S_STOPLEN, S_EVERY }, { { .7f, 1.f / 3, 1 }, { 1, 1.f / 3, .5f }, { 1, 2.f / 3, 0 } }, 17, 0, 1 },
-    { "reverse", "Reverse swell", "performance", { "Amount", "Length", "Swell" }, { 0, S_REVLEN, 0 }, { { .3f, .5f, .3f }, { .5f, .5f, .5f }, { .8f, 1, .8f } }, 27, 0, 1 },
-    { "pump", "Sidechain pump", "dynamics", { "Depth", "Release", "Follow" }, { 0, 0, S_FOLLOW }, { { .35f, .4f, 0 }, { .6f, .35f, 0 }, { .9f, .25f, 1 } }, 15, 0, 0 },
+    { "reverse", "Reverse swell", "performance", { "Amount", "Length", "Swell" }, { 0, S_REVLEN, 0 }, { { .45f, .5f, .3f }, { .7f, .5f, .5f }, { .9f, 1, .8f } }, 27, 0, 1 },
+    { "pump", "Sidechain pump", "dynamics", { "Depth", "Release", "Follow" }, { 0, 0, S_FOLLOW }, { { .55f, .4f, 0 }, { .8f, .35f, 0 }, { 1, .25f, 1 } }, 15, 0, 0 },
 };
 
 /* the choices of the stepped settings */
@@ -280,6 +280,21 @@ static void mixin(float *x, const float *w, float a, int n)   /* Amount: dry to 
     if (a >= 1.0f) memcpy(x, w, sizeof(float) * (size_t)n);
     else if (a > 0.0f) for (i = 0; i < n; i++) x[i] += (w[i] - x[i]) * a;
 }
+/* the wet sound brought back towards the dry one's loudness (a slow follower, between lo and hi times), so an
+   effect that takes the level down (a band-pass) or up (drive) is heard for what it does, not as a level change;
+   lift: how much louder than the dry sound it ends up */
+static void level_match(MdFxSlotSt *s, const float *L, const float *R, float *wl, float *wr, int n, float lift, float lo, float hi)
+{
+    float ed = 0, ew = 0, t, g0 = s->g, dg;
+    int i;
+    for (i = 0; i < n; i++) { ed += L[i] * L[i] + R[i] * R[i]; ew += wl[i] * wl[i] + wr[i] * wr[i]; }
+    s->h[0] += (ed / n - s->h[0]) * 0.05f; s->h[1] += (ew / n - s->h[1]) * 0.05f;
+    t = s->h[1] > 1e-10f && s->h[0] > 1e-10f ? lift * sqrtf(s->h[0] / s->h[1]) : g0;
+    t = t < lo ? lo : t > hi ? hi : t;
+    s->g += (t - g0) * 0.1f;
+    dg = (s->g - g0) / n;
+    for (i = 0; i < n; i++) { float g = g0 + dg * (float)(i + 1); wl[i] *= g; wr[i] *= g; }
+}
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 static void reset_slot(MdFxSlotSt *s, int type)
@@ -322,7 +337,7 @@ static void fx_autowah(MdEngine *e, MdFxSlotSt *s, const float *p, float *L, flo
         md_filter_coefs(&s->f[c], hz, e->sr);
         md_filter_run(&s->f[c], c ? wr : wl, n);
     }
-    for (i = 0; i < n; i++) { wl[i] *= 1.6f; wr[i] *= 1.6f; }
+    level_match(s, L, R, wl, wr, n, 1.0f, 1.0f, 16.0f);   /* the band-pass takes the level down: made up */
     mixin(L, wl, p[0], n); mixin(R, wr, p[0], n);
 }
 
@@ -346,6 +361,7 @@ static void fx_drive(MdEngine *e, MdFxSlotSt *s, const float *p, float *L, float
         s->z[c][0] = dc; s->z[c][1] = dx;
         md_filter_run(&s->f[c], y, n);
     }
+    level_match(s, L, R, w[0], w[1], n, 1.25f, 0.25f, 1.4f);   /* about 2 dB louder than it came in */
     mixin(L, w[0], p[0], n); mixin(R, w[1], p[0], n);
 }
 

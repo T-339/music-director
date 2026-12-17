@@ -94,6 +94,36 @@ static void silence_checks(void)
     CHECK(!bad, "silence in gives silence out: all %d effects at Subtle, Classic and Wild %s", MD_FX_COUNT - 1, who);
 }
 
+/* Each effect at its Classic starting point clearly changes a plucked bass line (a note a beat, 120 bpm): what it
+   adds or takes away is no more than 8 dB under the sound itself (Lite FX.1: "the effects aren't very pronounced"),
+   and the wah and drive come out about as loud as they went in */
+static void pronounced_checks(void)
+{
+    static const float HZ[4] = { 110, 130.8f, 164.8f, 196 };
+    int t, i, weak = 0;
+    char list[400] = "";
+    for (t = 1; t < MD_FX_COUNT; t++) {
+        MdFxChain ch;
+        double sd = 0, sx = 0, sw = 0, chg, lvl;
+        if (md_fx_on_notes(t) || t == MD_FX_GATE || t == MD_FX_COMP || t == MD_FX_LIMIT || t == MD_FX_TAPESTOP) continue;   /* (the dynamics work on louder sounds; tape stop every 2 bars, longer than this) */
+        for (i = 0; i < N; i++) {
+            int k = i % 16000;
+            float ph = fmodf(HZ[(i / 16000) & 3] * k / SR, 1.0f);
+            X[i] = L[i] = R[i] = 0.3f * (2 * ph - 1) * expf(-k / (0.35f * SR));
+        }
+        md_fx_chain_init(&ch); ch.n = 1; md_fx_preset(t, 1, &ch.slot[0]);
+        run(&ch, N);
+        for (i = 0; i < N; i++) {
+            double w = 0.5 * (L[i] + R[i]), d = 0.5 * (L[i] - R[i]);
+            sd += (w - X[i]) * (w - X[i]) + d * d; sx += (double)X[i] * X[i]; sw += 0.5 * ((double)L[i] * L[i] + (double)R[i] * R[i]);
+        }
+        chg = 10 * log10(sd / sx); lvl = 10 * log10(sw / sx);
+        if (chg < -8.0) { weak++; snprintf(list + strlen(list), sizeof list - strlen(list), " %s %.1f", md_fx_name(t), chg); }
+        if (t == MD_FX_AUTOWAH || t == MD_FX_DRIVE) CHECK(fabs(lvl) < 4.0, "%s, Classic: %+.1f dB louder than it went in", md_fx_name(t), lvl);
+    }
+    CHECK(!weak, "every effect at Classic changes the sound by more than -8 dB%s%s", weak ? ": too gentle:" : "", list);
+}
+
 static void effect_checks(void)
 {
     MdFxChain ch;
@@ -505,6 +535,7 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[1], "-time")) return timing(argv[2], argc > 3 ? atoi(argv[3]) : 8);
     silence_checks();
     effect_checks();
+    pronounced_checks();
     if (argc > 1) song_checks(argv[1], argc > 2 ? argv[2] : NULL);
     if (E) md_destroy(E);
     if (P) md_player_free(P);

@@ -28,6 +28,11 @@ shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_
 - **Notes written in Compose are saved.** Each note put in, taken out, pasted, quantised or undone goes into the
   catch itself (a new md-core call, `md_song_set_catch_notes`), so it's there after Quit and in the phone's copy.
   Before, edits were kept only once the catch went on a pad.
+- **Stronger effects.** The starting points (Subtle, Classic, Wild) are bolder: more echo and reverb, deeper
+  tremolo, auto-pan, phaser, chorus and flanger, more bitcrushing. Classic now changes a part clearly (md-core's
+  test checks every effect at Classic changes a plucked bass line by more than -8 dB). The auto-wah no longer drops
+  the part's level, and drive no longer jumps it up by 10 dB: both follow the part's own loudness. Effects already
+  saved keep their settings: turn the main setting up with Right, or take it away and add it again.
 - The first-run cards, Help and the hints say the new buttons. The older sections below were written when L1
   caught and recorded and L2 / R2 moved between tabs: read **R1** for catching and recording, and **hold L1** to
   change screen.
