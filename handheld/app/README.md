@@ -186,7 +186,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | A on "Put back" | the effects as they were when the song loaded |
 | | A or R2 on "Auto mix" (L2 goes back) | its style: Balanced, Lead (out front), Heavy, Club, Wide, Warm, Game (under the game), Faders (just my faders), then Off. It's saved with the song |
 | Drums | Up/Down, Left/Right | the rows: **Tempo** (L2/R2 by 5), **Style**, **Kit**, **Volume** (new in Build 6.4: the drum machine's own level, 0% to 150% in 5% steps, L2/R2 held to keep going; it's apart from the band's drums, also sets the drums recorded into sections from the drum machine, and is saved with the song), **Intro**, **Auto fill** |
-| Settings | Up/Down, Left/Right, A | **Tempo** (Left/Right by 1, L2/R2 by 5, held to keep going; also on Drums), Pads volume, text, slides, save changes, button test, quit |
+| Settings | Up/Down, Left/Right, A | **Tempo** (Left/Right by 1, L2/R2 by 5, held to keep going; also on Drums), Pads volume, text, slides, save changes, sound credits, button test, quit |
 | Chords | Y, X, A, B | chords I, ii, iii, IV of the key and scale (the tiles show which, in this key). A press plays it at once; holding keeps it sounding, letting go lets it fade (or as the play mode says) |
 | | R1 held + Y, X, A, B | chords V, vi, vii° and I an octave up (the tiles change while R1 is held) |
 | | D-pad held (the joystick) | the chord changed while it's held, the diagonals too: Up swap major/minor, Up-right dominant 7th, Right 7th (maj7 on a major chord, m7 on a minor one), Down-right 9th, Down sus4, Down-left 6th (sus2 on a minor chord), Left diminished, Up-left augmented. Let go: the plain chord. Hold it before the button, or move it while a chord sounds and the chord plays again changed. The joystick's eight tiles light while held |
@@ -282,6 +282,28 @@ with the notes ("Write over pad N"), and leaving without saving leaves them as t
   amount; Left/Right for its other settings; Y to hear the part alone. B back.
 - In Compose: write a few notes, R1, down to "Effects", A, and add one the same way. Y plays the part alone through it.
   "Save to a free pad" keeps them with the piece.
+
+**Step 3: the better instruments.** The sound pack is now `md-full.pack` (15.4 MB, in the OPK): every one of the 141
+GeneralUser GS sounds the app had, with five new recordings in place of the old ones, the same as Lite's: **grand
+piano** (Salamander Grand Piano), **finger bass** (Karoryfer Black And Blue Basses), and **strings**, **brass** and
+**marimba** (VSCO 2 CE). Every sound is levelled to the same loudness (-20 LUFS), so changing a part's sound no longer
+jumps the volume: each was played through the same test phrase and measured, and its level set from that.
+- The sounds keep their numbers, so songs, catches and the phone are unchanged: a part on "Grand Piano" simply plays
+  the new piano.
+- Fixed on the way: applause and two drum kits' sound effects carried a wrong setting that made their high notes
+  play as loud noise. They're right in the new pack.
+- **Sound credits** is a new row on Settings (A opens it): the Salamander piano's licence (CC BY 3.0) asks for its
+  credit where people can see it. All the credits are in `CREDITS.md`.
+- Memory: a song gets ready only the sounds it uses. The new grand piano is the big one, about 40 MB once ready
+  (Lite's piano, the same recordings); Terry's song with it takes 42 MB of sounds, against 4 MB before. Getting
+  them ready took 19 s under the MIPS emulator (6 s before); the synth stand-ins play meanwhile. The RG280V's own
+  time is in `md-app.log` ("sampled sounds: 4 ready, ...").
+- Try it: open a song with a piano part (or put "Grand Piano" on a part on Band) and play it; the first few seconds
+  play the synth stand-in while the piano gets ready. Then try the strings ("Fast Strings"), brass ("Brass Section"),
+  finger bass and marimba. Settings, down to "Sound credits", A, to see the credits; A or B to close.
+- To build it: `make opk` in `handheld/app` makes the pack from `../build/md-gm.pack`, `../lite/sounds/md-lite.pack`
+  and `sounds/levels.json` (`../tools/make_lite_pack.py full`). `make levels` measures every sound again.
+  `MD_SOUND_CHECK=1` plays each of the 141 sounds once at start and stops with an error if one is silent.
 
 ## Build 6.5: master without the drums, and quantise
 

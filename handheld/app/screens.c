@@ -4361,7 +4361,7 @@ static void draw_swap_pop(UiCanvas *c)
 }
 
 static const char *BTNS[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select" };
-enum { SET_TEMPO, SET_PADVOL, SET_OUT, SET_TEXT, SET_SLIDES, SET_SAVE, SET_FILE, SET_SOUND, SET_BUFFER, SET_BATTERY, SET_CARD, SET_BUTTONS, SET_QUIT, SET_COUNT };
+enum { SET_TEMPO, SET_PADVOL, SET_OUT, SET_TEXT, SET_SLIDES, SET_SAVE, SET_FILE, SET_SOUND, SET_BUFFER, SET_BATTERY, SET_CARD, SET_CREDITS, SET_BUTTONS, SET_QUIT, SET_COUNT };
 
 static void draw_buttons(UiCanvas *c)
 {
@@ -4377,6 +4377,30 @@ static void draw_buttons(UiCanvas *c)
     hints(c, bh, UI_EM "Start" UI_EN "+" UI_EM "Select" UI_EN " leave");
 }
 
+/* the sound credits (pop 21, from Settings): who made the recordings in md-full.pack (CREDITS.md has them in full;
+   the piano's licence, CC BY 3.0, asks for its credit where people can see it) */
+static void draw_credits(UiCanvas *c, int bh)
+{
+    static const char *const L[5] = {
+        "Piano: Salamander Grand Piano, Alexander Holm, CC BY 3.0 (creativecommons.org/licenses/by/3.0).",
+        "Strings, brass, marimba: VSCO 2 CE, Versilian Studios.",
+        "Finger bass: Black And Blue Basses, Karoryfer Samples.",
+        "All the other sounds: GeneralUser GS, S. Christian Collins.",
+        "Changed for this app: mono, shortened, squeezed and levelled.",
+    };
+    int f = g_size ? th.hint : th.body;   /* medium and large text: a size down, so all of it fits */
+    if (f == F_PIX13) f = F_PIX10;          /* (large pixel text: two down) */
+    int w = 300, x = 10, y = 6, h = bh - 12, k, yy, lh = ui_lh(f);
+    scr_box(c, x, y, w, h, "Sound credits");
+    yy = y + scr_box_title_h() + 3;
+    for (k = 0; k < 5; k++) {   /* (large text: what doesn't fit is cut, the piano's credit first) */
+        int room = (y + h - 4 - yy) / lh;
+        if (room < 1) break;
+        yy += ui_wrap(c, x + 8, yy, w - 16, room < 3 ? room : 3, f, k ? C_CREAM : C_GOLD, L[k]) * lh + 4;
+    }
+    hints(c, bh, UI_EM "A" UI_EN UI_EM "B" UI_EN " close");
+}
+
 static void draw_settings(UiCanvas *c, double t)
 {
     Row r[SET_COUNT];
@@ -4387,6 +4411,7 @@ static void draw_settings(UiCanvas *c, double t)
     (void)t;
     if (S.pop == 3) { draw_buttons(c); return; }
     for (i = 0; i < SET_COUNT; i++) v[i][0] = 0;
+    snprintf(v[SET_CREDITS], 100, UI_RIGHT);
     if (app.song) snprintf(v[SET_TEMPO], 100, "%.0f bpm " UI_LEFT UI_RIGHT, app.bpm); else snprintf(v[SET_TEMPO], 100, "no song");
     snprintf(v[SET_PADVOL], 100, "%d%% " UI_LEFT UI_RIGHT, (int)floorf(app.pad_vol * 100 + 0.5f));
     if (app.out_mode == 0) snprintf(v[SET_OUT], 100, "Auto: %s " UI_LEFT UI_RIGHT, app.out_spk ? "speaker" : "headphones");
@@ -4409,8 +4434,10 @@ static void draw_settings(UiCanvas *c, double t)
     r[SET_SAVE] = row("Save changes", v[SET_SAVE]); r[SET_FILE] = row("Backup", v[SET_FILE]);
     r[SET_SOUND] = row("Sound", v[SET_SOUND]); r[SET_BUFFER] = row("Sound buffer", v[SET_BUFFER]);
     r[SET_BATTERY] = row("Battery", v[SET_BATTERY]); r[SET_CARD] = row("Storage card", v[SET_CARD]);
+    r[SET_CREDITS] = row("Sound credits", v[SET_CREDITS]);
     r[SET_BUTTONS] = row("Button test", v[SET_BUTTONS]); r[SET_QUIT] = row("Quit", v[SET_QUIT][0] ? v[SET_QUIT] : NULL);
     list_panel(c, r, SET_COUNT, S.setup_row, 3, 2, 314, bh - 4);
+    if (S.pop == 21) { draw_credits(c, bh); return; }
     hints(c, bh, UI_EM UI_TRU UI_TRD UI_EN " row|" UI_EM UI_TRL " " UI_TRR UI_EN " change|" UI_EM "A" UI_EN " do it");
 }
 
@@ -5398,6 +5425,7 @@ static void press_settings(int b, double t)
         S.btn_held[b] = 1; S.btn_seen[b] = 1;
         return;
     }
+    if (S.pop == 21) { if (b == B_A || b == B_B) S.pop = 0; return; }   /* the sound credits */
     if (b == B_UP) { S.setup_row = (S.setup_row + SET_COUNT - 1) % SET_COUNT; return; }
     if (b == B_DOWN) { S.setup_row = (S.setup_row + 1) % SET_COUNT; return; }
     switch (S.setup_row) {
@@ -5424,6 +5452,9 @@ static void press_settings(int b, double t)
         break;
     case SET_SAVE:
         if (b == B_A) { app_save(m, sizeof m); scr_toast(m, t); }
+        break;
+    case SET_CREDITS:
+        if (b == B_A) S.pop = 21;
         break;
     case SET_BUTTONS:
         if (b == B_A) { S.pop = 3; memset(S.btn_seen, 0, sizeof S.btn_seen); memset(S.btn_held, 0, sizeof S.btn_held); }

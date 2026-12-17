@@ -35,7 +35,7 @@ else
 RG_SDL_LIBS = -lSDL2
 endif
 
-.PHONY: desktop rg280v opk shots clean
+.PHONY: desktop rg280v opk shots clean full-pack levels
 
 desktop: md-app-desktop
 
@@ -54,14 +54,26 @@ md-app: $(SRC) $(HDR)
 
 opk: md-app.opk
 
-# the phone's sampled instruments go next to the program (main.c's open_gm finds them there)
+# the sampled instruments go next to the program (main.c's open_gm finds them there): md-full.pack, the phone's
+# GeneralUser GS set (md-gm.pack) with Lite's five new recordings (piano, marimba, finger bass, strings, brass) and
+# every sound levelled to -20 LUFS by sounds/levels.json (tools/make_lite_pack.py full). The tests keep md-gm.pack.
 GMPACK = ../build/md-gm.pack
+LITEPACK = ../lite/sounds/md-lite.pack
+FULLPACK = ../build/md-full.pack
 $(GMPACK):
 	$(MAKE) -C .. build/md-gm.pack
+$(FULLPACK): $(GMPACK) $(LITEPACK) sounds/levels.json ../tools/make_lite_pack.py
+	python3 ../tools/make_lite_pack.py full $(GMPACK) $(LITEPACK) sounds/levels.json $@
+full-pack: $(FULLPACK)
 
-md-app.opk: md-app opk/default.gcw0.desktop opk/icon.png $(GMPACK)
+# measure every sound again and write sounds/levels.json (then make full-pack again; repeat until each is within 0.5)
+levels: $(FULLPACK)
+	$(MAKE) -C .. build/md_render
+	python3 ../tools/make_lite_pack.py levels-all $(FULLPACK) ../build/md_render sounds/levels.json
+
+md-app.opk: md-app opk/default.gcw0.desktop opk/icon.png $(FULLPACK)
 	rm -rf build-opk && mkdir build-opk
-	cp md-app opk/default.gcw0.desktop opk/icon.png $(GMPACK) build-opk/
+	cp md-app opk/default.gcw0.desktop opk/icon.png $(FULLPACK) build-opk/
 	rm -f $@
 	mksquashfs build-opk $@ -all-root -noappend -no-exports -no-xattrs -comp gzip
 	rm -rf build-opk

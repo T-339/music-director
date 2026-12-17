@@ -11,7 +11,8 @@
  *
  * MD_TEST_SECONDS=n quits after n seconds; MD_SHOTS=dir writes a picture of each screen at each text size there and
  * quits; MD_FRAMES=dir saves the first 600 frames shown; MD_PRESS="pads:A,wait:2,..." presses buttons by itself
- * (for checking on a PC); MD_FORCE_ABGR=1 draws in the RG280V's colour order on a PC too.
+ * (for checking on a PC); MD_FORCE_ABGR=1 draws in the RG280V's colour order on a PC too; MD_SOUND_CHECK=1 gets every
+ * sampled sound ready and plays it once before the app starts, logging any that is silent (and quits with 3 then).
  * Plain C99 with SDL2 (2.0.16 on the device). See README.md in this folder. */
 
 #define _GNU_SOURCE
@@ -220,13 +221,14 @@ int app_gm_want(int code)
 
 #define APP_RATE 32000   /* the sound's rate: 32 kHz leaves the chip room (BRIEFING.md) */
 
-/* the phone's sampled instruments (md-gm.pack): where $MD_GM says, next to the program (in the OPK), in
-   /usr/share/music-director (the card system), or in the folder the app starts in. Without it, each sampled sound's
+/* the sampled instruments: where $MD_GM says; next to the program (in the OPK), md-full.pack (GeneralUser GS with
+   Lite's five new recordings, every sound levelled: app/Makefile) or else md-gm.pack (the phone's own set); in
+   /usr/share/music-director (the card system); or in the folder the app starts in. Without one, each sampled sound's
    synth stand-in plays, as on the phone while one is loading. A backup's sampled sounds are got ready as it loads. */
 static void open_gm(void)
 {
-    char exe[1024], here[1100];
-    const char *env = getenv("MD_GM"), *tries[4];
+    char exe[1024], here[1100], here2[1100];
+    const char *env = getenv("MD_GM"), *tries[6];
     int nt = 0, i;
     ssize_t n;
     if (env && !strcmp(env, "none")) { app_log("sampled sounds: off (MD_GM=none)"); return; }
@@ -236,12 +238,59 @@ static void open_gm(void)
     if (n > 0) {
         char *sl;
         exe[n] = 0;
-        if ((sl = strrchr(exe, '/')) != NULL) { *sl = 0; snprintf(here, sizeof here, "%s/md-gm.pack", exe); tries[nt++] = here; }
+        if ((sl = strrchr(exe, '/')) != NULL) {
+            *sl = 0;
+            snprintf(here, sizeof here, "%s/md-full.pack", exe); tries[nt++] = here;
+            snprintf(here2, sizeof here2, "%s/md-gm.pack", exe); tries[nt++] = here2;
+        }
     }
     tries[nt++] = "/usr/share/music-director/md-gm.pack";
     tries[nt++] = "md-gm.pack";
     for (i = 0; i < nt; i++) if (md_gm_open(tries[i], md_dec_gm)) { app_log("sampled sounds: %s", tries[i]); md_gm_later(1); g_gm = app.gm = 1; return; }
-    app_log("sampled sounds: no md-gm.pack found, so their synth stand-ins play");
+    app_log("sampled sounds: no md-full.pack or md-gm.pack found, so their synth stand-ins play");
+}
+
+/* MD_SOUND_CHECK: every sampled sound in the pack (128 instruments, the drum kits it has) got ready and played once
+   (a note, or a kick and snare) on an engine of its own, before the app starts; each is logged with its peak, then
+   the memory they all take once ready. Returns how many are silent or missing. (As Lite's check, for the whole set.) */
+static int gm_check(void)
+{
+    MdEngine *e;
+    float *buf;
+    int i, j, n = 0, ok = 0, frames = APP_RATE / 2;
+    double t0 = now_s();
+    if (!g_gm || !getenv("MD_SOUND_CHECK")) return 0;
+    if (!(e = md_create(APP_RATE, 64, 1u)) || !(buf = (float *)malloc(sizeof(float) * 2 * (size_t)frames))) { if (e) md_destroy(e); return 1; }
+    md_gm_later(0);   /* got ready here and now (open_gm leaves it to the loader thread) */
+    for (i = 0; i < 256; i++) {
+        int code = i < 128 ? MD_GM + i : MD_GMD + (i - 128);
+        float peak = 0;
+        double t = md_time(e) + 0.01;
+        if (!md_gm_prepare(code)) {
+            if (i >= 128) continue;   /* a kit the pack hasn't got */
+            n++;
+            app_log("sound check: %s %d isn't in the pack", i < 128 ? "gm" : "gmd", i & 127);
+            continue;
+        }
+        n++;
+        if (code >= MD_GMD) {
+            MdSettings st = *md_settings(e);
+            st.kit = (MdKit)code;
+            md_set_settings(e, &st);
+            md_kick(e, t, 0.9f); md_snare(e, t + 0.15, 0.9f);
+        } else md_inst(e, (MdInst)code, MD_LAY_LEAD, t, code >= MD_GM + 32 && code <= MD_GM + 39 ? 40 : 64, 0.3, 0.8f);
+        md_render(e, buf, frames);
+        for (j = 0; j < 2 * frames; j++) if (fabsf(buf[j]) > peak) peak = fabsf(buf[j]);
+        if (peak > 0.003f) ok++;
+        app_log("sound check: %s (%s:%d) %s, peak %.1f dBFS", md_gm_name(code) ? md_gm_name(code) : "?", i < 128 ? "gm" : "gmd",
+                i & 127, peak > 0.003f ? "plays" : "is SILENT", 20.0 * log10(peak > 1e-6f ? peak : 1e-6f));
+    }
+    app_log("sound check: %d of %d sampled sounds play; all ready: %.1f MB of memory, in %.1f s", ok, n,
+            md_gm_bytes() / 1048576.0, now_s() - t0);
+    free(buf);
+    md_destroy(e);
+    md_gm_later(1);
+    return n - ok;
 }
 
 /* the newest backup in the home folder that loads */
@@ -1519,7 +1568,7 @@ static void shots(const char *dir)
             static const struct { int scr; const char *keys, *name; } POPS[] = {
                 { S_PADS, "L", "record" }, { S_PADS, "XddrA", "fit" }, { S_SONG, "X", "song-add" }, { S_SONG, "dX", "section" },
                 { S_SONG, "dXdA", "cells" }, { S_SONG, "dXdAAX", "cells-menu" }, { S_COMPOSE, "1", "compose-options" },
-                { S_SETTINGS, "dddddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
+                { S_SETTINGS, "ddddddddddddA", "buttons" }, { S_BAND, "1", "band-strip" },
                 { S_BAND, "X", "band-part-lead" }, { S_BAND, "XA", "band-lead-list" }, { S_BAND, "rrX", "band-part-guitar" },
                 { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" }, { S_BAND, "1Xddrr", "band-automix" },
                 { S_BAND, "llX", "band-part-rising" },
@@ -1531,7 +1580,8 @@ static void shots(const char *dir)
                 /* the Effects page (Build 6.6): last, as adding effects changes the song and Compose */
                 { S_PADS, "XddrrrA", "pad-effects" }, { S_PADS, "XddrrA1dA", "edit-effects" }, { S_COMPOSE, "1ddddddddA", "compose-effects" },
                 { S_COMPOSE, "1ddddddddAA", "compose-effects-list" }, { S_COMPOSE, "1ddddddddAAAdAdddddAr", "compose-effects-two" },
-                { S_COMPOSE, "1dddddddd", "compose-options-effects" }, { S_PADS, "XddrrrAAA", "pad-effects-chorus" } };
+                { S_COMPOSE, "1dddddddd", "compose-options-effects" }, { S_PADS, "XddrrrAAA", "pad-effects-chorus" },
+                { S_SETTINGS, "uA", "sound-credits" } };   /* (from the button test's row) */
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
                 FILE *f;
                 const char *q;
@@ -1625,6 +1675,7 @@ int main(int argc, char **argv)
     if (SDL_Init(SDL_INIT_TIMER) == 0) g_pf = (double)SDL_GetPerformanceFrequency(); else g_pf = 1e9;
     app_log("Music Director handheld, Build %s. Log: %s", BUILD, logpath);
     open_gm();
+    if (gm_check()) { app_log("sound check: failed"); return 3; }
     find_song(g_home);
     if (!app.song) new_song();
     g_text_t = g_load_t = now_s();

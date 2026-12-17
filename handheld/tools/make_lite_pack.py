@@ -6,6 +6,13 @@
     python3 make_lite_pack.py levels PACK MD_RENDER LEVELS             measure each sound, write the level changes
     python3 make_lite_pack.py audition PACK GM_PACK MD_RENDER DIR      the audition pairs (name_new.wav, name_now.wav)
     python3 make_lite_pack.py phrase CODE                              print the test phrase for one sound (md_render)
+    python3 make_lite_pack.py full GM_PACK LITE_PACK LEVELS OUT.pack   the full app's set (below)
+    python3 make_lite_pack.py levels-all PACK MD_RENDER LEVELS         as levels, for every sound in the pack
+
+The full app's set (full): every sound of GeneralUser GS (GM_PACK, md-gm.pack from make_gm_pack.py) with the five
+new recordings taken from Lite's pack (LITE_PACK): grand piano (0), marimba (12), finger bass (33), strings (48)
+and brass (61). Then LEVELS (made by levels-all on that pack, the same way as Lite's) brings each sound to
+TARGET_LUFS. Key tracking read wrongly from the SoundFont (65546 cents a key for 10) is put right. Nothing is decoded or squeezed again: the recordings are copied as they are.
 
 SOURCES is a folder with the downloaded recordings, never kept in the repository (handheld/lite/sounds/SOURCES.md
 says where each came from): piano/ (Salamander Grand Piano V3, the FLACs), vsco/ (VSCO 2 CE, named
@@ -510,6 +517,97 @@ def audition(lite_pack, gm_pack, md_render, out_dir):
                       peak[-1] if peak else '?', os.path.getsize(out) / (RATE * 4.0)))
 
 
+# ---- the full app's set: GeneralUser GS with Lite's five new recordings ----
+
+FULL_SWAP = [0, 12, 33, 48, 61]   # bank 0 programs taken from Lite's pack
+
+
+def read_pack(path):
+    b = open(path, 'rb').read()
+    assert b[:4] == b'MDGM', path
+    _, ns, npr, nz, s_off, p_off, z_off, d_off = struct.unpack('<8I', b[4:36])
+    samples = []
+    for i in range(ns):
+        off, n, frames, rate, kind = struct.unpack('<5I', b[s_off + 20 * i:s_off + 20 * i + 20])
+        samples.append((b[off:off + n], frames, rate, kind))   # off: from the file's start
+    presets = []
+    for i in range(npr):
+        prog, bank, z0, zn = struct.unpack('<4I', b[p_off + 16 * i:p_off + 16 * i + 16])
+        presets.append((prog, bank, [bytearray(b[z_off + 128 * j:z_off + 128 * j + 128]) for j in range(z0, z0 + zn)]))
+    return samples, presets
+
+
+def full(gm_pack, lite_pack, levels_path, out_path):
+    gs, gp = read_pack(gm_pack)
+    ls, lp = read_pack(lite_pack)
+    lite = {(prog, bank): zs for prog, bank, zs in lp}
+    lv = json.load(open(levels_path)) if os.path.exists(levels_path) else {}
+    for prog in FULL_SWAP:
+        assert (prog, 0) in lite, 'Lite pack has no program %d' % prog
+    samples, smap, presets = [], {}, []
+    for prog, bank, zs in gp:
+        src, sset = (lite[(prog, bank)], ls) if bank == 0 and prog in FULL_SWAP else (zs, gs)
+        key = 'gmd:%d' % prog if bank == 128 else 'gm:%d' % prog
+        db = lv.get(key, 0.0)
+        out = []
+        for z in src:
+            z = bytearray(z)
+            si = struct.unpack('<i', z[4:8])[0]
+            k = (id(sset), si)
+            if k not in smap:
+                smap[k] = len(samples)
+                samples.append(sset[si])
+            z[4:8] = struct.pack('<i', smap[k])
+            sc = struct.unpack('<f', z[16:20])[0]
+            if sc > 1200 and 0 <= sc - 65536 <= 1200:   # 6 zones (applause, 2 kits' sound effects) carry 65546, a
+                z[16:20] = struct.pack('<f', sc - 65536)  # misread 10: high notes then play far too fast, as noise
+            a = struct.unpack('<f', z[24:28])[0]
+            z[24:28] = struct.pack('<f', a - 10.0 * db)   # attenuation in centibels: a louder sound has less
+            out.append(bytes(z))
+        presets.append((prog, bank, out))
+    ns, npr, nz = len(samples), len(presets), sum(len(zs) for _, _, zs in presets)
+    s_off = 36
+    p_off = s_off + 20 * ns
+    z_off = p_off + 16 * npr
+    d_off = z_off + 128 * nz
+    stab, ptab, ztab, data = b'', b'', b'', b''
+    for blob, frames, rate, kind in samples:
+        stab += struct.pack('<5I', d_off + len(data), len(blob), frames, rate, kind)
+        data += blob
+    zi = 0
+    for prog, bank, zs in presets:
+        ptab += struct.pack('<4I', prog, bank, zi, len(zs))
+        ztab += b''.join(zs)
+        zi += len(zs)
+    with open(out_path, 'wb') as fo:
+        fo.write(b'MDGM' + struct.pack('<8I', 1, ns, npr, nz, s_off, p_off, z_off, d_off) + stab + ptab + ztab + data)
+    print('%s: %d recordings, %d sounds (%d from Lite), %d zones, %.1f MB'
+          % (out_path, ns, npr, len(FULL_SWAP), nz, os.path.getsize(out_path) / 1e6))
+
+
+def levels_all(pack, md_render, out):
+    """levels for every sound in the pack; one that makes no sound in its phrase keeps its old change"""
+    old = json.load(open(out)) if os.path.exists(out) else {}
+    new = {}
+    _, presets = read_pack(pack)
+    with tempfile.TemporaryDirectory() as d:
+        for prog, bank, _ in presets:
+            key = 'gmd:%d' % prog if bank == 128 else 'gm:%d' % prog
+            wav = os.path.join(d, 'x.wav')
+            render(md_render, pack, key, wav)
+            try:
+                l = lufs(wav)
+            except IndexError:
+                l = None
+            if l is None or l < -60:
+                new[key] = old.get(key, 0.0)
+                print('%-8s  quiet: kept %+.1f dB' % (key, new[key]))
+                continue
+            new[key] = round(old.get(key, 0.0) + TARGET_LUFS - l, 1)
+            print('%-8s %6.1f LUFS -> %+.1f dB' % (key, l, new[key]))
+    json.dump(new, open(out, 'w'), indent=1, sort_keys=True)
+
+
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[:1] == ['build'] and len(a) == 5:
@@ -518,6 +616,10 @@ if __name__ == '__main__':
         levels(a[1], a[2], a[3])
     elif a[:1] == ['audition'] and len(a) == 5:
         audition(a[1], a[2], a[3], a[4])
+    elif a[:1] == ['full'] and len(a) == 5:
+        full(a[1], a[2], a[3], a[4])
+    elif a[:1] == ['levels-all'] and len(a) == 4:
+        levels_all(a[1], a[2], a[3])
     elif a[:1] == ['phrase'] and len(a) == 2:
         sys.stdout.write(phrase(a[1]))
     else:
