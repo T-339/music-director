@@ -252,6 +252,7 @@ int comp_catch_band(double t)
     free(j);
     if (ci < 0) { lite_toast("Couldn't keep the catch", t); return -1; }
     made(ci);
+    lite_save_soon(t);
     return ci;
 }
 
@@ -259,7 +260,7 @@ int comp_add_take(const char *json, size_t len, const char *name)
 {
     int ci = add_json(json, len);
     (void)name;
-    if (ci >= 0) made(ci);
+    if (ci >= 0) { made(ci); lite_save_soon(CP.now); }
     return ci;
 }
 
@@ -616,6 +617,7 @@ static void comp_press1(int b, double t)
             int keep = !(CP.keep >> k & 1);
             lite_lock(); md_song_set_keep(lite_song(), CP.ci, k, keep); lite_unlock();
             if (keep) CP.keep |= 1u << k; else CP.keep &= ~(1u << k);
+            lite_save_soon(t);
             if (!keep && CP.solo == k) CP.solo = -1;
             listen_update(0);
         }
@@ -868,6 +870,31 @@ const char *comp_hints(char *h, size_t n)
     else snprintf(h, n, UI_EM "Y" UI_EN " alone|" UI_EM "X" UI_EN " %s|" UI_EM "A" UI_EN " notes|" UI_EM "Start" UI_EN " %s",
                   CP.keep >> CP.lanes[CP.sel - 1] & 1 ? "leave out" : "back in", CP.listen ? "stop" : "play");
     return h;
+}
+
+int comp_current(void) { return CP.ci; }
+
+int comp_kept_notes(int ci, MdNote *out, int max, int *loop_start, int *loop_len)
+{
+    CNotes *c = cn(ci);
+    MdCatchInfo inf;
+    int i, n = 0;
+    if (!c || !lite_song() || !md_song_catch(lite_song(), ci, &inf)) return 0;
+    for (i = 0; i < c->n && n < max; i++) if (inf.keep >> c->ev[i].lane & 1) out[n++] = c->ev[i];
+    *loop_start = c->sh.loop_start; *loop_len = c->sh.loop_len;
+    return n;
+}
+
+/* another song opened: what Lite held for the old one's catches goes, and the newest catch is shown */
+void comp_reload(void)
+{
+    int i;
+    comp_stop();
+    CP.listen = 0;
+    for (i = 0; i < g_ncn; i++) { free(g_cn[i].ev); g_cn[i].ev = NULL; g_cn[i].loaded = 0; g_cn[i].n = 0; }
+    CP.sel = 0; CP.edit = 0;
+    list_refresh();
+    show(CP.ncat ? CP.list[0] : -1);
 }
 
 void comp_free(void)

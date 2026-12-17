@@ -8,3 +8,4 @@ build-opk/
 shots/
 *.opk
 !opk/md-lite.opk
+load-check

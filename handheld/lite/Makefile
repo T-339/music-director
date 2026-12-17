@@ -4,9 +4,10 @@
 #   make asan        the same with the memory checker (ASan and UBSan): ./md-lite-asan
 #   make rg280v      cross-compile for the RG280V (the OpenDingux toolchain: see TOOLCHAIN.md)
 #   make opk         package the RG280V build and the sound set (sounds/md-lite.pack) as opk/md-lite.opk
-#   make test        the scripted run on the ASan build (pictures and sound in shots/pc), checked
+#   make test        the scripted run on the ASan build (pictures and sound in shots/pc), checked; its saved song
+#                    opened as the full app opens it (load-check: md_song_load)
 #   make test-qemu   the same run on the RG280V build under qemu-mipsel (shots/mips), its pictures checked against the PC's
-#   make pictures    make test, then its pictures into pictures/ (m1-*, m-ms-*, m2-*), each with a -view copy
+#   make pictures    make test, then its pictures into pictures/ (m1-*, m-ms-*, m2-*, m3-*), each with a -view copy
 #   make clean
 #
 # The fonts are made at build time by ../tools/make_fonts.py (Python 3 with Pillow), as for the full app.
@@ -15,7 +16,7 @@
 
 CORE    = ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
 CORE_H  = ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_band.h ../core/md_json.h
-SRC     = main.c screens.c compose.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
+SRC     = main.c screens.c compose.c pads.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
 HDR     = lite.h ../screentest/ui_draw.h $(CORE_H)
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I. -I../screentest -I../core
 LIBS    = -lpthread -lrt -lm
@@ -35,15 +36,23 @@ QEMU    ?= qemu-mipsel -cpu XBurstR2 -L $(SYSROOT)
 # its 7th), R1 held (the upper chords); L1 (a take), Y, X, L1 (stop), Start (kept: it flies into Compose); R2 to Band,
 # L1 (the band's last 4 bars, caught); R2 to Compose: Down to Drums, Bass, Y (Bass alone), Y (all), Down to Pad, X (Pad
 # left out), Up, A (Bass's notes), Right twice, B (a note), R1 held + X (undo), R1 held + B (back to the parts), Up to
-# the name, Right (the older catch: Chords 1), Start (it stops); Select (Help): Note length 1/4, Motion to calm; Quit.
+# the name, Right (the older catch: Chords 1), Start (it plays), Start (it stops); M3: Left (Catch 2), R2 to Pads, A (Catch 2
+# on pad 1, its kept parts), L2 to Compose, Bass, Arp, Lead and Rising left out (only the drums kept), R2, Right, A (pad 2:
+# just the drums), Left, A (pad 1 starts at once: nothing was playing), Right, A (pad 2 waits for the bar), L1 (count-in,
+# then recording part A), Left, A (pad 1 stops at the bar), L1 (the take kept); L2 to Compose; Select (Help): Note length
+# 1/4, Motion to calm; Quit. Pads: bars:x waits on the music's clock (x bars on from the start of the bar playing), so each press is mid-bar
+# in both builds and they record the same.
 # A name presses and lets go 0.6 s later; +name holds, -name lets go.
 SCRIPT  ?= wait:2,Right,wait:0.8,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.8,\
            Left,wait:1,Y,wait:2.5,X,wait:2.5,X,wait:1.5,A,wait:2,L2,wait:1,Y,wait:1.2,+Right,wait:0.5,A,wait:1.2,-Right,wait:0.6,+R1,wait:0.5,\
            -R1,wait:0.6,L1,wait:2.2,Y,wait:1.2,X,wait:1.2,L1,wait:2.4,Start,wait:3,R2,wait:2.5,L1,wait:3,R2,wait:1.5,\
            Down,wait:0.6,Down,wait:0.6,Y,wait:1,Y,wait:1,Down,wait:0.6,X,wait:1,Up,wait:0.6,A,wait:1,Right,wait:0.4,Right,wait:0.4,\
            B,wait:1,+R1,wait:0.5,X,wait:2.2,-R1,wait:0.6,+R1,wait:0.4,B,wait:0.6,-R1,wait:0.6,Up,wait:0.4,Up,wait:0.4,Right,wait:1,Start,wait:1,\
+           Start,wait:1,Left,wait:1,R2,wait:1.5,A,wait:2.5,L2,wait:1.5,Down,wait:0.5,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,Down,wait:0.5,X,wait:0.8,\
+           Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,R2,wait:1.5,Right,wait:0.6,A,wait:2.5,Left,wait:1,A,bars:0.4,Right,bars:0.6,A,bars:1.5,\
+           L1,bars:2.5,Left,wait:0.4,A,bars:1.5,L1,wait:3,L2,wait:1.5,\
            Select,wait:0.6,Down,wait:0.4,Right,wait:0.6,Down,wait:0.4,A,wait:0.6,Down,wait:0.4,A
-RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_SOUND_CHECK=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=100
+RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_SOUND_CHECK=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=160
 space   := $(empty) $(empty)
 
 .PHONY: desktop asan rg280v opk test test-qemu pictures clean
@@ -74,9 +83,13 @@ opk/md-lite.opk: md-lite opk/default.gcw0.desktop opk/icon.png sounds/md-lite.pa
 	mksquashfs build-opk $@ -all-root -noappend -no-exports -no-xattrs -comp gzip
 	rm -rf build-opk
 
-test: md-lite-asan
+load-check: tools/load_check.c $(CORE) $(CORE_H)
+	$(CC) $(CFLAGS) -o $@ tools/load_check.c ../tools/gm_decode.c $(CORE) -lm
+
+test: md-lite-asan load-check
 	rm -rf shots/pc && mkdir -p shots/pc/home
 	HOME=shots/pc/home SDL_DISKAUDIOFILE=shots/pc/sound.raw MD_FRAMES=shots/pc $(RUN_ENV) ./md-lite-asan
+	./load-check shots/pc/home/music-director-lite-1.json 2 1
 	$(PYTHON) tools/check_run.py shots/pc
 
 test-qemu: md-lite
@@ -88,4 +101,4 @@ pictures: test       # the scripted run's pictures that go in pictures/: as the 
 	$(PYTHON) tools/check_run.py shots/pc --pictures pictures
 
 clean:
-	rm -rf md-lite md-lite.full md-lite-desktop md-lite-asan build-opk gen shots
+	rm -rf md-lite md-lite.full md-lite-desktop md-lite-asan load-check build-opk gen shots

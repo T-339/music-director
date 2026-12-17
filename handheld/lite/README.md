@@ -8,6 +8,45 @@ It is its own app beside the full one (`../app`, Build 6.5), with its own source
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
 
+## What's new in M3: Pads and the song
+
+- **Pads** (R2 from Compose): the 4 x 4 pads, with a panel on the right for the picked pad and the song so far. The
+  **D-pad** picks a pad. **A on an empty pad** puts the catch Compose shows there, **with only the parts kept in
+  Compose** (and its note edits): keep only the drums and you get a drum pad. The pad gets **its own copy**, so
+  changing what the catch keeps afterwards doesn't change a pad already made. A pad shows a stripe in each of its
+  parts' colours, the catch's name and how many parts it has (or the part's name, if just one).
+- **A** on a pad starts or stops it **on the bar**; **Y** straight away; **X** clears it (**X again** to be sure).
+  **Start** stops all the pads at the bar (with none playing, it starts the picked one). Starting a pad stops the band,
+  so what you hear is what the song records (Start on Band brings the band back).
+- **Motion:** a playing pad breathes on the beat and a cream line runs round its edge as its loop plays; a pad
+  waiting for the bar blinks "waits" on the beat; a new pad drops in. Calm keeps only the loop lines.
+- **L1 on Pads records the song.** With pads playing: a big **4-3-2-1 count-in** over the bar before, then recording
+  from the next bar, with a **red border that pulses on each bar**, REC and the bar count in the panel. With nothing
+  playing, it waits for the first pad you start. **L1 again** stops it, and the take becomes the song's next part
+  (A, then B, C... up to H): "Song part A: 2 bars". Starting and stopping pads while it records is what gets kept.
+- **The song saves itself** about 1.5 s after every catch, take and change (and on Quit), as
+  **`music-director-lite-1.json`** in the handheld's home folder, in the phone's backup format, written to a `.part`
+  file first and then renamed, so a flat battery can't spoil it. Lite opens the newest one when it starts. The full
+  app (Build 6.5) lists it in its Songs and opens it (checked by `load-check`, which loads it with md-core's
+  `md_song_load` as the full app does). Edits in Compose are saved once that catch is put on a pad.
+- **Timing log:** `Pads`, `Pads count-in` and `Pads recording` in its last column.
+- The scripted test waits on the music's own clock for the pad presses (`bars:x` in MD_PRESS: QEMU's clock runs a
+  little slower than the wall's), so the PC and RG280V builds record the same take and draw the same pictures.
+
+![Catch 2 on pad 1](pictures/m3-pads-placed-view.png) ![Only the drums kept](pictures/m3-compose-drums-kept-view.png)
+![A drums pad](pictures/m3-pads-drums-view.png) ![Recording](pictures/m3-pads-recording-view.png) ![The take kept](pictures/m3-pads-take-kept-view.png)
+
+## Trying M3 on the RG280V
+
+1. Copy `opk/md-lite.opk` into **Apps** and start it. Let the band play, **L1** to catch, **R2** to Compose.
+2. **R2** to Pads, **A** on pad 1: your catch drops in. **A** again starts it (the band stops).
+3. **L2** back to Compose: Down to each part except Drums and press **X** (left out). **R2**, **Right**, **A**: pad 2
+   is just the drums. Press **A** on it: it waits for the bar (blinking), then plays with pad 1.
+4. **L1**: count-in 4-3-2-1, then the red border pulses each bar. Stop pad 1 with **A**, wait a bar, **L1** again:
+   "Song part A". Quit through Help, start Lite again: your pads and catches are back.
+5. Copy `music-director-lite-1.json` from **Home** next to the full app's songs and open it there (Songs). Send back
+   `md-lite-timing.txt`, listening for clicks while pads breathe and while recording.
+
 ## What's new in M2: catch and Compose
 
 - **L1 catches.** On Band (or on Compose's part list), **L1** takes the band's last 4 bars as a new catch, named
@@ -139,13 +178,15 @@ R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape.
 ```sh
 make test         # the ASan build runs the script: pictures, sound and logs in shots/pc, then checked
 make test-qemu    # the RG280V build runs the same script under qemu-mipsel (shots/mips); pictures compared with the PC's
-make pictures     # make test, then its M2 pictures into pictures/ (m2-*.png), and a -view copy of every picture there
+make pictures     # make test, then its M2 and M3 pictures into pictures/ (m2-*, m3-*), and a -view copy of every picture there
 ```
 
 The script (`SCRIPT` in the Makefile) goes through Band (energy up, down to Bass, its level down, Bass alone, Bass
 left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A; R1 held; then a take: L1, Y, X, L1,
 Start keeps it), back to Band (L1 catches), then Compose (Bass alone, all back, Pad left out, Bass's notes, a note put
-in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Help (Note length, Motion to calm) and Quit. Both runs use
+in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Pads (Catch 2 on pad 1; back in Compose
+every part but the drums left out; pad 2 just the drums; both started; L1 records song part A; pad 1 stopped; L1 keeps
+it, 2 bars), then Help (Note length, Motion to calm) and Quit. Both runs use
 SDL's dummy video and disk sound drivers. A picture is saved each time the screen settles (nothing moving), and the
 test runs with `MD_STILL=1`, which holds the live readings (meters, beat, the band's chord) steady so the PC and the
 RG280V build draw the same. In the same way a catch made with `MD_STILL` comes from a band of its own, with the same settings, run off the clock for
@@ -153,7 +194,7 @@ RG280V build draw the same. In the same way a catch made with `MD_STILL` comes f
 set ready and plays a note of each (a kick and snare for the kits), logging each one's peak and the memory they all
 take. `tools/check_run.py` checks the 63 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
 Bass alone and left out, the chords Am and Cmaj7, the take kept, the catch, Compose's solo, leave-out, note and undo,
-Motion calm, Quit and "quit: closed") with nothing stuck or
+Motion calm, Quit and "quit: closed") the pads, the recording and the saves, with nothing stuck or
 crashed, that drawing only the changed areas gave the same picture as drawing it whole, that the timing log has its
 lines (Compose, Compose notes and Chords take among them) and summary, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
 ASan reports would end the run with an error.
@@ -198,4 +239,4 @@ the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the
 `md-lite.pack`. Connect the
 RG280V to the PC, open **Apps**, copy `md-lite.opk` into it, unplug, and start **Music Director Lite** from the menu.
 It sits beside the full app (a different file name) and doesn't use the full app's sample pack.
-In M2 it is 7.9 MB (7,946,240 bytes), nearly all of it the sound set.
+In M3 it is 7.9 MB (7,954,432 bytes), nearly all of it the sound set.

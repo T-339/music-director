@@ -397,6 +397,8 @@ void lite_band_off(void)   /* the band stopped by itself (listening to a catch s
     lite_mark(BEAT_X, 0, W - BEAT_X, TOP_H - 1);
 }
 
+void lite_band_stop(void) { if (BD.on) band_play(0); }
+
 static void band_init(void)
 {
     MdPlayer *p = lite_player();
@@ -480,6 +482,7 @@ static void band_change(int d)   /* Left/Right on the picked row */
         lite_mark(col_x(k), COL_Y, COL_W, COL_B - COL_Y);
     }
     lite_mark(LIST_X, row_y(r), LIST_W, ROW_H);
+    lite_save_soon(g_now);
     {
         char v[32];
         band_value(r, v, sizeof v);
@@ -522,6 +525,7 @@ static void part_sound(int k, int d)
         if (key && md_gm_code(key) >= 0) lite_gm_want(md_gm_code(key));
     }
     lite_log("band: %s sound %s", LITE_PART[k].name, SND[k][BD.snd[k]].name);
+    lite_save_soon(g_now);
     lite_mark(0, H - HINT_H, W, HINT_H);
 }
 
@@ -1123,6 +1127,7 @@ void lite_init(double t)
     g_glide.from_x = g_tab_x[Lite.tab] - 4; g_glide.from_w = g_tab_w[Lite.tab] + 8;
     band_init();
     comp_init();
+    pads_init();
     lite_mark_all();
 }
 
@@ -1153,11 +1158,13 @@ void lite_press(int b, double t)
         Lite.help = 1; Lite.help_sel = 0; lite_mark_all(); return;
     case B_START:
         if (Lite.tab == T_COMPOSE) { comp_press(b, t); return; }
+        if (Lite.tab == T_PADS) { pads_start(t); return; }
         if (Lite.tab == T_CHORDS && TK.n && !TK.rec) { take_keep(t); return; }
         band_play(!BD.on); if (Lite.tab == T_CHORDS) lite_mark(0, BODY_Y, W, 26);
         return;
     case B_L1:
         if (Lite.tab == T_CHORDS) take_l1(t);
+        else if (Lite.tab == T_PADS || pads_recording()) pads_l1(t);
         else if (Lite.tab == T_BAND || (Lite.tab == T_COMPOSE && !comp_in_notes())) band_catch(t);
         return;
     default: break;
@@ -1165,6 +1172,7 @@ void lite_press(int b, double t)
     if (Lite.tab == T_BAND) press_band(b, t);
     else if (Lite.tab == T_CHORDS) press_chords(b, t);
     else if (Lite.tab == T_COMPOSE) comp_press(b, t);
+    else if (Lite.tab == T_PADS) pads_press(b, t);
 }
 
 void lite_release(int b, double t)
@@ -1195,6 +1203,7 @@ int lite_tick(double t)
     moving |= band_tick(t);
     if (Lite.tab == T_CHORDS && !Lite.help) moving |= chords_tick(t);
     moving |= comp_tick(t);   /* (the catch's playhead runs on whichever tab) */
+    moving |= pads_tick(t);   /* (recording the song carries on on any tab) */
     moving |= fly_tick(t);
     if (g_toast.on && t - g_toast.t0 >= TOAST_S) { g_toast.on = 0; lite_mark(g_toast.x, TOAST_Y, g_toast.w, TOAST_H); }
     return moving;
@@ -1205,6 +1214,7 @@ const char *lite_screen_name(void)
     if (Lite.help) return "Help";
     if (Lite.tab == T_COMPOSE && comp_in_notes()) return "Compose notes";
     if (Lite.tab == T_CHORDS && TK.rec) return "Chords take";
+    if (Lite.tab == T_PADS && pads_recording()) return pads_recording() == 1 ? "Pads count-in" : "Pads recording";
     return TAB_NAME[Lite.tab];
 }
 
@@ -1217,6 +1227,7 @@ void lite_draw(UiCanvas *c)
     if (Lite.tab == T_BAND) draw_band(c);
     else if (Lite.tab == T_CHORDS) draw_chords(c);
     else if (Lite.tab == T_COMPOSE) comp_draw(c);
+    else if (Lite.tab == T_PADS) pads_draw(c);
     else if (vis(c, 0, BODY_Y, W, BODY_H)) placeholder(c);
     fly_draw(c);
     toast_draw(c);
@@ -1238,6 +1249,9 @@ void lite_draw(UiCanvas *c)
     } else if (Lite.tab == T_COMPOSE) {
         char h[200];
         hints(c, comp_hints(h, sizeof h));
+    } else if (Lite.tab == T_PADS) {
+        char h[200];
+        hints(c, pads_hints(h, sizeof h));
     }
     else hints(c, UI_EM "L2" UI_EN " " UI_EM "R2" UI_EN " tabs|" UI_EM "Select" UI_EN " help and quit");
 }

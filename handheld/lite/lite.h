@@ -9,7 +9,7 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "M2"
+#define LITE_BUILD "M3"
 #define W 320
 #define H 240
 
@@ -81,6 +81,7 @@ void lite_toast(const char *msg, double t);    /* a short message under the tab 
    Compose tab, then "Caught!". Calm motion: only the message. */
 void lite_fly(int x, int y, int w, int h, unsigned parts, double t);
 void lite_band_off(void);                /* the band stopped (listening to a catch stops it) */
+void lite_band_stop(void);               /* stop the band (a pad starting) */
 
 /* compose.c: the catches and the Compose tab */
 void comp_init(void);
@@ -97,6 +98,22 @@ int comp_catches(void);                  /* catches made so far */
 const char *comp_len_name(void);         /* Help: the length of a tapped note */
 void comp_len_change(int d);
 void comp_free(void);
+int comp_current(void);                  /* the catch Compose shows (md_song_catch index), -1 none */
+/* catch ci's notes as Compose has them (with its edits), only the kept parts; its loop. Returns how many. */
+int comp_kept_notes(int ci, MdNote *out, int max, int *loop_start, int *loop_len);
+void comp_reload(void);                  /* the song changed under it (another song opened): the catches again */
+
+/* pads.c: the Pads tab and recording the song */
+void pads_init(void);
+void pads_refresh(void);                 /* the pads as the song has them now */
+void pads_press(int b, double t);
+void pads_start(double t);               /* Start: stop all, or start the picked pad */
+void pads_l1(double t);                  /* L1: record the song (count-in), or stop and keep the take */
+int pads_tick(double t);
+void pads_draw(UiCanvas *c);
+const char *pads_hints(char *buf, size_t n);
+int pads_recording(void);                /* 0 no, 1 counting in, 2 recording */
+int pads_playing(void);
 void lite_init(double t);                /* after the sound has started */
 void lite_press(int b, double t);        /* a button pressed */
 void lite_release(int b, double t);      /* and let go of */
@@ -121,5 +138,10 @@ double lite_heard_step(void);
 /* A sampled sound (MD_GM + n, MD_GMD + n) is wanted: got ready by a thread of its own, its synth stand-in playing
    until then. 1 if it's ready now. */
 int lite_gm_want(int code);
+/* The song is saved by itself (in the phone's backup format, a temporary file then renamed) a moment after a catch, a
+   take or a change: lite_save_soon. lite_save_now saves at once if anything changed; 0 saved or nothing to save. */
+void lite_save_soon(double t);
+int lite_save_now(const char *why);
+const char *lite_song_file(void);        /* the file it's saved in (its name, in the home folder) */
 
 #endif

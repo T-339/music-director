@@ -30,20 +30,35 @@ PICTURES = [
     "Bass picked", "A: Bass's notes", "Right: the line on step 1", "Right: step 2",
     "B held and let go: a note, grown, the line moved on", "R1 held: the second layer", "R1 + X: undone",
     "Undone gone", "R1 let go", "R1 held again", "R1 + B: back to the parts", "Up: Drums picked", "Up: the name picked",
-    "Right: Chords 1 (the older catch)", "Start: Chords 1 plays", "Help on Compose", "Help: Note length picked",
+    "Right: Chords 1 (the older catch)", "Start: Chords 1 plays",
+    # M3: pads and recording the song
+    "Start: it stops", "Left: Catch 2", "R2: Pads", "A: Catch 2 on pad 1 (5 parts), its message", "the message gone",
+    "L2: Compose", "Drums picked", "Bass picked", "X: Bass left out", "Pad picked", "Arp picked", "X: Arp left out",
+    "Lead picked", "X: Lead left out", "Rising picked", "X: Rising left out (only Drums kept)", "R2: Pads",
+    "Right: pad 2 picked", "A: pad 2 has only the drums, its message", "the message gone", "Left: pad 1 picked",
+    "after the count-in: recording part A, pads 1 and 2 playing, the red border", "Left: pad 1 picked",
+    "A: pad 1 stopped at the bar",
+    "L1: the take kept, Song part A: 2 bars", "its message gone", "L2: Compose",
+    "Help on Compose", "Help: Note length picked",
     "Help: Note length 1/4", "Help: Motion picked", "Help: Motion calm", "Help: Quit picked",
 ]
 # The pictures kept in pictures/. The M1 and MS ones (m1-*.png, m-ms-*.png) stay as those builds made them.
 KEEP = [(22, "m2-chords-take.png"), (30, "m2-chords-kept.png"), (33, "m2-band-caught.png"), (35, "m2-compose.png"),
         (38, "m2-compose-alone.png"), (41, "m2-compose-out.png"), (43, "m2-notes.png"), (46, "m2-notes-placed.png"),
-        (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"), (59, "m2-help-compose.png")]
+        (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"), (84, "m2-help-compose.png"),
+        (60, "m3-pads-placed.png"), (72, "m3-compose-drums-kept.png"), (76, "m3-pads-drums.png"),
+        (78, "m3-pads-recording.png"), (81, "m3-pads-take-kept.png")]
 LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
              "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed",
              "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play",
              "chords: take recording", "chords: take stopped, 2 chords", "chords: kept the take as Chords 1",
              "catch: Catch 2, 4 bars", "message: Caught!", "tab: Compose", "compose: playing Catch 2",
              "compose: Bass alone", "compose: Pad left out", "compose: Bass notes", "compose: Bass note A2 at step 2",
-             "compose: undo", "compose: back to the parts", "compose: catch Chords 1", "help: note length 1/4")
+             "compose: undo", "compose: back to the parts", "compose: catch Chords 1", "help: note length 1/4",
+             "pads: pad 1 has Catch 2, 5 parts (kept parts)", "compose: Rising left out",
+             "pads: pad 2 has Catch 2, 1 part (only Drums)", "pads: pad 1 starts", "pads: pad 2 starts",
+             "pads: counting in to record song part A", "pads: recording song part A", "pads: pad 1 stops",
+             "pads: recorded song part A, 2 bars", "save: ", "song: a new song, to be saved as music-director-lite-1.json")
 
 
 def main():
@@ -79,8 +94,9 @@ def main():
     tpath = os.path.join(run, "home", "md-lite-timing.txt")
     if os.path.exists(tpath):
         tl = open(tpath, encoding="utf-8").read().splitlines()
-        secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song", "Help", "notes", "take"))]
-        for scr in ("Compose", "Compose notes", "Chords take"):   # the new screens are in the log too
+        secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song", "Help", "notes", "take",
+                                                       "count-in", "recording"))]
+        for scr in ("Compose", "Compose notes", "Chords take", "Pads", "Pads count-in", "Pads recording"):   # the new screens are in the log too
             if not any(l.strip().endswith(scr) for l in secs):
                 bad.append(f"the timing log has no line for {scr}")
         summary = [l for l in tl if l.startswith("SUMMARY")]
