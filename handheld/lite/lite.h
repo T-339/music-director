@@ -9,7 +9,7 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "MS"
+#define LITE_BUILD "M2"
 #define W 320
 #define H 240
 
@@ -50,8 +50,53 @@ extern LiteState Lite;
 
 static inline int lite_calm(void) { return Lite.motion == MOTION_CALM || Lite.calm_auto; }
 
+/* The case style's colours (Build 5.3) and the screen's bands, shared by screens.c and compose.c */
+#define C_BG     0xFF140E0Cu   /* background */
+#define C_PANEL  0xFF241714u   /* panels */
+#define C_PANEL2 0xFF34221Cu   /* a picked row */
+#define C_EDGE   0xFF6B5636u   /* their 1 px edge */
+#define C_MAROON 0xFF6E2A21u   /* the lit tab, the bottom bar */
+#define C_RED    0xFFC2452Fu   /* a beat light as the beat comes; REC */
+#define C_GOLD   0xFFD8C390u   /* the tab strip */
+#define C_CREAM  0xFFF6ECD2u   /* text, what's picked */
+#define C_DARK   0xFF22140Cu   /* text on gold */
+#define C_DIM    0xFFB7A483u
+#define C_FAINT  0xFF6E604Bu
+#define C_BADGE  0xFF0D0A09u   /* the button badges */
+#define C_AMBER  0xFFE8A33Cu   /* Compose's line, where the next note goes */
+#define TOP_H  19   /* the tab strip */
+#define HINT_H 14   /* the hint bar */
+#define BODY_Y TOP_H
+#define BODY_H (H - TOP_H - HINT_H)
+
 /* screens.c */
 const char *lite_tab_name(int tab);
+const char *lite_screen_name(void);      /* the tab, or the part of it (Compose's notes, a Chords take), for the timing log */
+int lite_dy(int font, int lh);           /* the y offset that centres a line of this font in lh */
+int lite_vis(const UiCanvas *c, int x, int y, int w, int h);   /* any of this area inside the canvas's clip box */
+int lite_hint_item(UiCanvas *c, int x, int y, const char *s, int draw);   /* button badges and words; returns the width */
+void lite_hints(UiCanvas *c, const char *h);   /* the hint bar: items separated by '|' */
+void lite_toast(const char *msg, double t);    /* a short message under the tab strip, for 1.6 s */
+/* A catch was made: the area it came from flashes and a block of the part colours (bit per part) flies into the
+   Compose tab, then "Caught!". Calm motion: only the message. */
+void lite_fly(int x, int y, int w, int h, unsigned parts, double t);
+void lite_band_off(void);                /* the band stopped (listening to a catch stops it) */
+
+/* compose.c: the catches and the Compose tab */
+void comp_init(void);
+int comp_catch_band(double t);           /* L1: the band's last 4 bars as a new catch; its md_song_catch index, or -1 */
+int comp_add_take(const char *json, size_t len, const char *name);   /* a Chords take kept as a catch; index or -1 */
+void comp_press(int b, double t);
+void comp_release(int b, double t);
+int comp_tick(double t);                 /* 1 while something moves */
+void comp_draw(UiCanvas *c);
+const char *comp_hints(char *buf, size_t n);
+void comp_stop(void);                    /* stop listening to the catch */
+int comp_in_notes(void);
+int comp_catches(void);                  /* catches made so far */
+const char *comp_len_name(void);         /* Help: the length of a tapped note */
+void comp_len_change(int d);
+void comp_free(void);
 void lite_init(double t);                /* after the sound has started */
 void lite_press(int b, double t);        /* a button pressed */
 void lite_release(int b, double t);      /* and let go of */
@@ -59,6 +104,7 @@ int lite_tick(double t);                 /* about 20 times a second: readings an
 void lite_draw(UiCanvas *c);             /* the picture, inside the canvas's clip box */
 void lite_mark(int x, int y, int w, int h);   /* an area to draw again */
 void lite_mark_all(void);
+void lite_free(void);                    /* at the end (the long way, for ASan's leak check) */
 
 /* The sampled sounds Lite offers (screens.c), from the sound set md-lite.pack (sounds/SOURCES.md) */
 #define LITE_NPACK 14

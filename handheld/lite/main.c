@@ -1,4 +1,5 @@
-/* main.c: Music Director Lite for the RG280V, milestones M1 (Band, Chords and the timing log) and MS (the sound set).
+/* main.c: Music Director Lite for the RG280V, milestones M1 (Band, Chords and the timing log), MS (the sound set) and
+ * M2 (catches and Compose: compose.c).
  *
  * Opens the sound as the full app does (32 kHz, a 2048-frame buffer, md-core with 64 voices) with a new empty song and
  * md-core's player, whose band starts playing softly; draws 320 x 240 in software, stretched 1 x 2 to the panel, at
@@ -412,7 +413,7 @@ static void timing_tick(double t)
         fprintf(g_tlog, "%5.0f s  sound %5.1f%%  worst %5.1f%%  buffers %2d  gaps %d  |  fps %2d  draw %5.1f ms (worst %5.1f)  area %3.0f%%  |  motion %s  %s\n",
                 t - g_tl_start, load, worst, c.calls, c.gaps, g_fs.frames, g_fs.frames ? 1000.0 * g_fs.draw / g_fs.frames : 0.0,
                 1000.0 * g_fs.draw_worst, g_fs.frames ? 100.0 * g_fs.px / ((double)g_fs.frames * W * H) : 0.0,
-                lite_calm() ? "calm" : "full", lite_tab_name(Lite.tab));
+                lite_calm() ? "calm" : "full", lite_screen_name());
         fflush(g_tlog);
         g_tl_lines++;
     }
@@ -672,6 +673,7 @@ int main(int argc, char **argv)
         SDL_CloseAudioDevice(g_dev);
     }
     quit_step("quit: freeing the engine");
+    lite_free();
     if (g_player) md_player_free(g_player);
     if (g_song) md_song_free(g_song);
     free(g_song_text);

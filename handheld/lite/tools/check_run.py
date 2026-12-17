@@ -21,14 +21,29 @@ PICTURES = [
     "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Bass back in",
     "A: Bass's next sound (Finger bass)", "Chords", "Y: i (Am) sounding",
     "Am let go", "Right held: 7th lit", "A with Right held: III (Cmaj7) sounding", "Cmaj7 let go", "Right let go",
-    "R1 held: the upper chords", "R1 let go", "Band again", "Help", "Help: Motion picked", "Help: Motion calm",
-    "Help: Quit picked",
+    "R1 held: the upper chords", "R1 let go",
+    # M2: a Chords take, a band catch, Compose
+    "L1: a take recording (REC)", "the take's message gone", "Y: Am in the take", "Am let go", "X: Bdim in the take",
+    "Bdim let go", "L1: the take stopped, Start keeps it", "its message gone", "Start: kept as Chords 1, Caught!",
+    "Caught! gone", "Band again", "L1: Catch 2 caught, Caught!", "Caught! gone", "Compose: Catch 2, its name picked",
+    "Drums picked", "Bass picked", "Y: Bass alone, playing", "Y: all the kept parts", "Pad picked", "X: Pad left out",
+    "Bass picked", "A: Bass's notes", "Right: the line on step 1", "Right: step 2",
+    "B held and let go: a note, grown, the line moved on", "R1 held: the second layer", "R1 + X: undone",
+    "Undone gone", "R1 let go", "R1 held again", "R1 + B: back to the parts", "Up: Drums picked", "Up: the name picked",
+    "Right: Chords 1 (the older catch)", "Start: Chords 1 plays", "Help on Compose", "Help: Note length picked",
+    "Help: Note length 1/4", "Help: Motion picked", "Help: Motion calm", "Help: Quit picked",
 ]
-KEEP = [(0, "m1-band.png"), (9, "m1-band-alone.png"), (14, "m1-chords.png"), (17, "m1-chords-change.png"),
-        (20, "m1-chords-upper.png"), (25, "m1-help.png"), (12, "m-ms-band-sound.png"), (25, "m-ms-help-credits.png")]
+# The pictures kept in pictures/. The M1 and MS ones (m1-*.png, m-ms-*.png) stay as those builds made them.
+KEEP = [(22, "m2-chords-take.png"), (30, "m2-chords-kept.png"), (33, "m2-band-caught.png"), (35, "m2-compose.png"),
+        (38, "m2-compose-alone.png"), (41, "m2-compose-out.png"), (43, "m2-notes.png"), (46, "m2-notes-placed.png"),
+        (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"), (59, "m2-help-compose.png")]
 LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
              "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed",
-             "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play")
+             "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play",
+             "chords: take recording", "chords: take stopped, 2 chords", "chords: kept the take as Chords 1",
+             "catch: Catch 2, 4 bars", "message: Caught!", "tab: Compose", "compose: playing Catch 2",
+             "compose: Bass alone", "compose: Pad left out", "compose: Bass notes", "compose: Bass note A2 at step 2",
+             "compose: undo", "compose: back to the parts", "compose: catch Chords 1", "help: note length 1/4")
 
 
 def main():
@@ -64,7 +79,10 @@ def main():
     tpath = os.path.join(run, "home", "md-lite-timing.txt")
     if os.path.exists(tpath):
         tl = open(tpath, encoding="utf-8").read().splitlines()
-        secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song"))]
+        secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song", "Help", "notes", "take"))]
+        for scr in ("Compose", "Compose notes", "Chords take"):   # the new screens are in the log too
+            if not any(l.strip().endswith(scr) for l in secs):
+                bad.append(f"the timing log has no line for {scr}")
         summary = [l for l in tl if l.startswith("SUMMARY")]
         print(f"timing log: {len(secs)} lines a second; {summary[0] if summary else 'no summary'}")
         if not secs or not summary:
@@ -100,10 +118,19 @@ def main():
 
     if out_dir and not bad:
         from PIL import Image
-        for i, name in KEEP:
+        for i, name in KEEP:   # as the panel takes them: 320 x 480, each row doubled (tall pixels)
             im = Image.open(frames[i])
             im.resize((im.width, im.height * 2), Image.NEAREST).save(os.path.join(out_dir, name), optimize=True)
             print(f"{name}: {PICTURES[i]}")
+        # and as they look on the device: the panel's pixels are twice as tall as wide, so a PC shows the 320 x 480
+        # picture as a portrait. The -view copy doubles each column too (640 x 480), the 4:3 landscape the RG280V shows.
+        for path in sorted(glob.glob(os.path.join(out_dir, "*.png"))):
+            if path.endswith("-view.png"):
+                continue
+            im = Image.open(path)
+            view = path[:-4] + "-view.png"
+            im.resize((im.width * 2, im.height), Image.NEAREST).save(view, optimize=True)
+        print("-view copies (640 x 480) of every picture made")
 
     for b in bad:
         print("FAIL", b)

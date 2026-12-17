@@ -6,7 +6,7 @@
 #   make opk         package the RG280V build and the sound set (sounds/md-lite.pack) as opk/md-lite.opk
 #   make test        the scripted run on the ASan build (pictures and sound in shots/pc), checked
 #   make test-qemu   the same run on the RG280V build under qemu-mipsel (shots/mips), its pictures checked against the PC's
-#   make pictures    make test, then its pictures of Band, Chords and Help into pictures/ (m1-*, m-ms-*)
+#   make pictures    make test, then its pictures into pictures/ (m1-*, m-ms-*, m2-*), each with a -view copy
 #   make clean
 #
 # The fonts are made at build time by ../tools/make_fonts.py (Python 3 with Pillow), as for the full app.
@@ -15,7 +15,7 @@
 
 CORE    = ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
 CORE_H  = ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_band.h ../core/md_json.h
-SRC     = main.c screens.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
+SRC     = main.c screens.c compose.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
 HDR     = lite.h ../screentest/ui_draw.h $(CORE_H)
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I. -I../screentest -I../core
 LIBS    = -lpthread -lrt -lm
@@ -31,12 +31,19 @@ SYSROOT  = $(shell $(CROSS)gcc -print-sysroot)
 QEMU    ?= qemu-mipsel -cpu XBurstR2 -L $(SYSROOT)
 
 # The scripted run (tools/check_run.py says which picture is which): Band: energy up, down to Bass, its level down,
-# Bass alone, Bass left out, Bass back in, A (Bass's next sound: Finger bass); L2 to Chords: Y (i), Right held + A (III with its 7th), R1 held (the upper chords); R2 back
-# to Band; Select (Help): Motion to calm; Quit. A name presses and lets go 0.6 s later; +name holds, -name lets go.
+# Bass alone, Bass left out, Bass back in, A (Bass's next sound: Finger bass); L2 to Chords: Y (i), Right held + A (III with
+# its 7th), R1 held (the upper chords); L1 (a take), Y, X, L1 (stop), Start (kept: it flies into Compose); R2 to Band,
+# L1 (the band's last 4 bars, caught); R2 to Compose: Down to Drums, Bass, Y (Bass alone), Y (all), Down to Pad, X (Pad
+# left out), Up, A (Bass's notes), Right twice, B (a note), R1 held + X (undo), R1 held + B (back to the parts), Up to
+# the name, Right (the older catch: Chords 1), Start (it stops); Select (Help): Note length 1/4, Motion to calm; Quit.
+# A name presses and lets go 0.6 s later; +name holds, -name lets go.
 SCRIPT  ?= wait:2,Right,wait:0.8,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.8,\
            Left,wait:1,Y,wait:2.5,X,wait:2.5,X,wait:1.5,A,wait:2,L2,wait:1,Y,wait:1.2,+Right,wait:0.5,A,wait:1.2,-Right,wait:0.6,+R1,wait:0.5,\
-           -R1,wait:0.6,R2,wait:2.5,Select,wait:0.6,Down,wait:0.4,A,wait:0.6,Down,wait:0.4,A
-RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_SOUND_CHECK=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=60
+           -R1,wait:0.6,L1,wait:2.2,Y,wait:1.2,X,wait:1.2,L1,wait:2.4,Start,wait:3,R2,wait:2.5,L1,wait:3,R2,wait:1.5,\
+           Down,wait:0.6,Down,wait:0.6,Y,wait:1,Y,wait:1,Down,wait:0.6,X,wait:1,Up,wait:0.6,A,wait:1,Right,wait:0.4,Right,wait:0.4,\
+           B,wait:1,+R1,wait:0.5,X,wait:2.2,-R1,wait:0.6,+R1,wait:0.4,B,wait:0.6,-R1,wait:0.6,Up,wait:0.4,Up,wait:0.4,Right,wait:1,Start,wait:1,\
+           Select,wait:0.6,Down,wait:0.4,Right,wait:0.6,Down,wait:0.4,A,wait:0.6,Down,wait:0.4,A
+RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_SOUND_CHECK=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=100
 space   := $(empty) $(empty)
 
 .PHONY: desktop asan rg280v opk test test-qemu pictures clean
@@ -77,7 +84,7 @@ test-qemu: md-lite
 	HOME=shots/mips/home SDL_DISKAUDIOFILE=shots/mips/sound.raw MD_FRAMES=shots/mips $(RUN_ENV) $(QEMU) ./md-lite.full
 	$(PYTHON) tools/check_run.py shots/mips shots/pc
 
-pictures: test       # the scripted run's pictures that go in pictures/ (m1-*.png, m-ms-*.png, stretched 1 x 2 as on the panel)
+pictures: test       # the scripted run's pictures that go in pictures/: as the panel takes them (320 x 480), and -view (640 x 480, as seen)
 	$(PYTHON) tools/check_run.py shots/pc --pictures pictures
 
 clean:

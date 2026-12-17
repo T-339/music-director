@@ -8,6 +8,44 @@ It is its own app beside the full one (`../app`, Build 6.5), with its own source
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
 
+## What's new in M2: catch and Compose
+
+- **L1 catches.** On Band (or on Compose's part list), **L1** takes the band's last 4 bars as a new catch, named
+  "Catch 1", "Catch 2"... The band's columns flash, a block in the colours of the parts that were playing flies up
+  into the **Compose** tab, the tab lights, and "Caught!" shows under it. The band plays on. If the band is stopped,
+  it says "Start plays the band first".
+- **A Chords take.** On Chords, **L1** starts a take (a red REC badge, and how many chords so far), you play chords
+  as usual, and **L1** again stops it. **Start** then keeps it as a catch ("Chords 1", the Pad part playing your
+  chords, at the band's tempo, from the first chord you played, set onto 8th notes); it flies into Compose too. Without a take,
+  Start plays and stops the band as before.
+- **Compose** shows one catch at a time. At the top, its name: **Left/Right** on it changes catch (newest first), and
+  it says which one of how many, how long, and "playing". Below, **a row per part** in the part's colour, with its
+  notes drawn small across the bars. **Start** plays the catch round (it stops the band; Start on Band brings the
+  band back) and a cream playhead sweeps the rows. On a part's row: **Y** hears that part alone (Y again: all the kept
+  parts), **X** leaves it out (greyed, "OUT"; X again brings it back). What's left out is stored with the catch in
+  md-core (`md_song_set_keep`), so M3's pads will play only the kept parts.
+- **A** on a part goes into its notes: a grid across the catch's bars (pitches up the side, or Kick to Crash for the
+  drums), the part's notes in its colour, an amber line where the next note goes, and the playhead.
+  **The face buttons are the instrument**: **B Y X A**, low to high, play the bar's chord (root, third, fifth, octave)
+  in the part's range, or kick, snare, hat and open hat; the strip under the grid names what each will play here.
+  A tap puts a note of the length set in Help (**Note length**: 1/16 to a bar, 1/8 to start); held, the note grows at
+  the tempo until you let go. The line then moves on by its length (on the Pad part it stays, so notes stack into
+  chords). The same note again at the line comes out. **Left/Right** move the line a step; **Up/Down** an octave (for
+  drums: toms and crash, or back to the kit). A new note pops in; a deleted one fades.
+- **R1 held is the second layer**, drawn lit on the strip while held: **Y** delete the note at the line, **X** undo,
+  **Up** copy this bar of the part, **A** paste it at the line's bar, **Down** quantise the part onto the note length
+  (an 8th at least), **B** back out to the part rows.
+- Edits are kept with each catch while Lite runs; md-core's catch stays as it was caught. M3 puts an edited catch on
+  a pad with its edits (`md_song_pad_overwrite`). Nothing is saved to the SD card yet (M3's autosave).
+- **Timing log:** the new screens have their own names in its last column: `Compose`, `Compose notes`, `Chords take`
+  (and `Help`).
+- **Pictures:** the ones without `-view` are the raw panel pictures (320 x 480, tall pixels) that the QEMU check
+  compares byte for byte; each `-view.png` (640 x 480) is how it looks on the RG280V's 4:3 landscape screen.
+
+![Chords take](pictures/m2-chords-take-view.png) ![Caught!](pictures/m2-band-caught-view.png)
+![Compose](pictures/m2-compose-view.png) ![Bass alone](pictures/m2-compose-alone-view.png) ![Pad left out](pictures/m2-compose-out-view.png)
+![Bass's notes](pictures/m2-notes-view.png) ![A note placed](pictures/m2-notes-placed-view.png) ![R1 held](pictures/m2-notes-r1-view.png)
+
 ## What's new in MS: the sound set (a candidate: Terry's ears decide)
 
 - **A smaller set of instruments** in Lite's own pack, `sounds/md-lite.pack` (made by `../tools/make_lite_pack.py`;
@@ -31,7 +69,7 @@ shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_
 - **Size and memory:** the pack is 8.7 MB. With every sound ready it takes **59.2 MB** of memory (measured by the
   test's sound check: md-core's `md_gm_bytes`). Only the sounds chosen are got ready, so it is usually much less.
 
-![A part's sound](pictures/m-ms-band-sound.png) ![Help with the credits](pictures/m-ms-help-credits.png)
+![A part's sound](pictures/m-ms-band-sound-view.png) ![Help with the credits](pictures/m-ms-help-credits-view.png)
 
 ## What's new in M1: Band, Chords and the timing log
 
@@ -57,11 +95,11 @@ shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_
   something changed; drawing runs below the sound. If the sound load passes 75% for a second, motion calms by
   itself (no glide, bloom or ripple; columns twice a second; the beat lights carry on) and comes back after 3 s
   below 60%. **Help** (Select) has **Motion: full / calm** to choose calm for good.
-- **Not yet:** a Chords take (L1, then Start keeps it) needs the catch-making from M2, so Start on Chords plays and
-  stops the band for now. Nothing is saved yet; Compose, Pads and Song are still placeholders.
+- **Not yet (in M1):** a Chords take (L1, then Start keeps it) came in M2. Nothing is saved yet; Pads and Song are
+  still placeholders.
 
-![Band](pictures/m1-band.png) ![Bass alone](pictures/m1-band-alone.png) ![Help](pictures/m1-help.png)
-![Chords](pictures/m1-chords.png) ![Chords, right held](pictures/m1-chords-change.png) ![Chords, R1 held](pictures/m1-chords-upper.png)
+![Band](pictures/m1-band-view.png) ![Bass alone](pictures/m1-band-alone-view.png) ![Help](pictures/m1-help-view.png)
+![Chords](pictures/m1-chords-view.png) ![Chords, right held](pictures/m1-chords-change-view.png) ![Chords, R1 held](pictures/m1-chords-upper-view.png)
 
 ## The timing log
 
@@ -101,25 +139,46 @@ R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape.
 ```sh
 make test         # the ASan build runs the script: pictures, sound and logs in shots/pc, then checked
 make test-qemu    # the RG280V build runs the same script under qemu-mipsel (shots/mips); pictures compared with the PC's
-make pictures     # make test, then its pictures of Band, Chords and Help into pictures/ (m1-*.png, m-ms-*.png)
+make pictures     # make test, then its M2 pictures into pictures/ (m2-*.png), and a -view copy of every picture there
 ```
 
 The script (`SCRIPT` in the Makefile) goes through Band (energy up, down to Bass, its level down, Bass alone, Bass
-left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A; R1 held), back to Band, then Help (Motion to calm) and Quit. Both runs use
+left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A; R1 held; then a take: L1, Y, X, L1,
+Start keeps it), back to Band (L1 catches), then Compose (Bass alone, all back, Pad left out, Bass's notes, a note put
+in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Help (Note length, Motion to calm) and Quit. Both runs use
 SDL's dummy video and disk sound drivers. A picture is saved each time the screen settles (nothing moving), and the
 test runs with `MD_STILL=1`, which holds the live readings (meters, beat, the band's chord) steady so the PC and the
-RG280V build draw the same. With `MD_SOUND_CHECK=1` the app first gets every sampled sound in the
+RG280V build draw the same. In the same way a catch made with `MD_STILL` comes from a band of its own, with the same settings, run off the clock for
+5 bars, and a Chords take is set onto the beat, so both builds catch the same notes. With `MD_SOUND_CHECK=1` the app first gets every sampled sound in the
 set ready and plays a note of each (a kick and snare for the kits), logging each one's peak and the memory they all
-take. `tools/check_run.py` checks the 27 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
-Bass alone and left out, the chords Am and Cmaj7, Motion calm, Quit and "quit: closed") with nothing stuck or
+take. `tools/check_run.py` checks the 63 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
+Bass alone and left out, the chords Am and Cmaj7, the take kept, the catch, Compose's solo, leave-out, note and undo,
+Motion calm, Quit and "quit: closed") with nothing stuck or
 crashed, that drawing only the changed areas gave the same picture as drawing it whole, that the timing log has its
-lines and summary, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
+lines (Compose, Compose notes and Chords take among them) and summary, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
 ASan reports would end the run with an error.
 
 Settings for checking by hand: `MD_PRESS="wait:1,L2,+Right,Y,-Right"` presses buttons by itself (a name presses and
 lets go 0.6 s later, `+name` holds, `-name` lets go), `MD_FRAMES=dir` saves each settled picture (PPM),
 `MD_STILL=1` holds the live readings steady, `MD_TEST_SECONDS=n` quits after n seconds, `MD_FORCE_ABGR=1` draws in
 the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the long way.
+
+## Trying M2 on the RG280V
+
+1. Copy `opk/md-lite.opk` into **Apps** (as below) and start **Music Director Lite**. Let the band play a few bars
+   (Right on Energy for more), then press **L1**: the columns should flash, a coloured block fly up into the Compose
+   tab, and "Caught!" show under it.
+2. **R2** to Compose: your catch's name on top and a row per part. **Start** plays it round, with a playhead
+   sweeping the rows. Down to a part: **Y** to hear it alone, Y again for all; **X** on another part to leave it out.
+3. **A** on a part (Bass is a good first one): the grid of its notes. Tap **B Y X A** to put notes in at the amber
+   line; hold one for a longer note. **Left/Right** moves the line, **Up/Down** an octave. Hold **R1**: the strip
+   lights up; **R1 + X** undoes, **R1 + Y** deletes the note at the line, **R1 + Up** then **R1 + A** copies a bar
+   and pastes it, **R1 + Down** quantises, **R1 + B** goes back to the rows. On Drums, B Y X A are kick, snare, hat
+   and open hat (Up: toms and crash).
+4. **L2 L2** to Chords: **L1**, play a few chords, **L1**, then **Start**: it flies into Compose as "Chords 1".
+   In Compose, Up to the name and **Left/Right** between your catches.
+5. **Select** on Compose: **Note length**. Quit through Help and send back `md-lite-timing.txt`: listen especially
+   for clicks while the playhead moves and while notes are put in, and whether the fly-in feels quick enough.
 
 ## Trying M1 on the RG280V
 
@@ -139,4 +198,4 @@ the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the
 `md-lite.pack`. Connect the
 RG280V to the PC, open **Apps**, copy `md-lite.opk` into it, unplug, and start **Music Director Lite** from the menu.
 It sits beside the full app (a different file name) and doesn't use the full app's sample pack.
-In MS it is about 7.9 MB (the sound set).
+In M2 it is 7.9 MB (7,946,240 bytes), nearly all of it the sound set.
