@@ -6,16 +6,7 @@ straight away instead.
 
 ## Waiting
 
-1. **Compose: save to an empty pad** (Terry, 17 December, on Build 6.6). Compose needs to be able to save to an empty
-   pad. Known: Compose's options (R1) have **Save to a free pad**, which makes the piece a catch and puts it on the
-   *first* empty pad by itself (`comp_save` → `md_song_add_catch` with `pad`), with effects; when every pad is full
-   it goes to Catches only ("in Catches (no free pad)"). There's no choosing which empty pad, and nothing says which
-   pads are empty before saving. Edit notes has "Write over pad N" for the pad it came from. Needs: saving from
-   Compose to an empty pad of your choice. Think about: whether Terry missed the row (it's near the bottom of a long
-   options list) or wants to pick the pad; a pad picker after "Save" (the eight pads, empty ones offered, full ones
-   greyed or asking "Sure? Write over pad N" as Edit notes does); the first empty pad as the default so one press
-   still works; what to do when every pad is full (Catches only, as now, or pick one to replace); saving again after
-   more changes (a new catch each time, or update the one saved); the toast saying which pad; the README.
+Nothing waiting. (17 December: "Compose: save to an empty pad" taken off: Terry found Save to a free pad.)
 
 ## Done
 
