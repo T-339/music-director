@@ -54,9 +54,33 @@ static const char *const SHARP[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G"
 static const int SCALE[6][7] = { { 0, 2, 3, 5, 7, 8, 10 }, { 0, 2, 3, 5, 7, 8, 11 }, { 0, 1, 3, 5, 7, 8, 10 },
                                  { 0, 2, 3, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 10 }, { 0, 2, 4, 5, 7, 9, 11 } };
 static const char *const SCALE_NAME[6] = { "minor", "harmonic minor", "phrygian", "dorian", "mixolydian", "major" };
-#define NKIT 5
-static const char *const KIT_KEY[NKIT] = { "gated", "tight", "heavy", "brushes", "industrial" };
-static const char *const KIT_NAME[NKIT] = { "Gated", "Tight", "Heavy", "Brushes", "Industrial" };
+#define NKIT 7   /* md-core's synth kits, then the sampled ones from the sound set (md-lite.pack) */
+static const char *const KIT_KEY[NKIT] = { "gated", "tight", "heavy", "brushes", "industrial", "gmd:0", "gmd:40" };
+static const char *const KIT_NAME[NKIT] = { "Gated", "Tight", "Heavy", "Brushes", "Industrial", "Drum kit", "Brush kit" };
+
+/* Each part's sounds (06-look-motion-sound.md section 1, "Used by"): the md-core synth voices it had, then the sampled
+   instruments from the sound set that suit it. Keys as md-core's MdSound has them; "gm:N" is sampled. The drums'
+   sounds are the Kit row's. Lead and Rising take turns (a rising melody takes over as the lead), so their two sounds
+   swap as the melodies pass between them; NULL leaves the band's own mix of lead sounds. The set is a candidate:
+   Terry picks what stays after listening (audition/). */
+typedef struct { const char *key, *name; } Snd;
+#define NSND 8
+static const Snd SND[NPART][NSND] = {
+    { { NULL, NULL } },
+    { { "pulse", "Synth bass" }, { "gm:33", "Finger bass" }, { "gm:32", "Upright bass" }, { "sub", "Sub bass" } },
+    { { "saw", "Warm pad" }, { "drawbar", "Drawbar organ" }, { "gm:0", "Grand piano" }, { "gm:4", "Electric piano" },
+      { "gm:16", "Organ" }, { "gm:48", "Strings" }, { "gm:52", "Choir" } },
+    { { "square", "Synth arp" }, { "pluck", "Pluck" }, { "gm:12", "Marimba" } },
+    { { "", "Synth guitar" }, { "gm:27", "Clean guitar" }, { "gm:24", "Nylon guitar" } },
+    { { NULL, "Band's mix" }, { "synth", "Synth lead" }, { "gm:0", "Grand piano" }, { "gm:61", "Brass" }, { "gm:12", "Marimba" } },
+    { { NULL, "Band's mix" }, { "synth", "Synth lead" }, { "gm:48", "Strings" }, { "gm:61", "Brass" } },
+    { { "pluck", "Pluck" }, { "gm:24", "Nylon guitar" }, { "gm:25", "Steel guitar" } },
+};
+static int snd_n(int k) { int n = 0; while (n < NSND && SND[k][n].name) n++; return n; }
+
+/* every sampled sound Lite offers, for the start-up check (main.c) */
+const char *const LITE_PACK_SOUNDS[LITE_NPACK] = { "gm:0", "gm:4", "gm:12", "gm:16", "gm:24", "gm:25", "gm:27", "gm:32",
+                                                   "gm:33", "gm:48", "gm:52", "gm:61", "gmd:0", "gmd:40" };
 
 static int dy(int f, int lh) { int d = lh - ui_lh(f); return d >= 0 ? d / 2 : -((1 - d) / 2); }
 static int clampi(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
@@ -240,7 +264,7 @@ static struct {
     MdBandSet set;
     float lvl[NPART];
     int off[NPART], solo;
-    int kit;
+    int kit, snd[NPART];   /* the Kit row's choice, and each part's sound (SND; the drums' is the kit) */
     float bpm;
     int on;
     /* the columns: where they are (0..1), their peaks, and the pixels as drawn */
@@ -296,6 +320,11 @@ static void band_init(void)
         BD.bpm = inf.bpm;
         md_song_sound(lite_song(), &snd);
         for (k = 0; k < NKIT; k++) if (!strcmp(snd.kit, KIT_KEY[k])) BD.kit = k;
+        for (k = 1; k < NPART; k++) {   /* each part's sound as the song has it (Lead and Rising: the band's mix) */
+            const char *cur = k == 1 ? snd.bass : k == 2 ? snd.pad : k == 3 ? snd.arp : k == 4 ? snd.tone : k == 7 ? snd.ac : NULL;
+            int i;
+            for (i = 0; cur && i < snd_n(k); i++) if (SND[k][i].key && !strcmp(cur, SND[k][i].key)) BD.snd[k] = i;
+        }
     }
     BD.set.inten = 0.35f;              /* the band starts softly */
     BD.set.follow = MD_FOLLOW_CHORDS;  /* and follows the chords played on Chords */
@@ -345,6 +374,7 @@ static void band_change(int d)   /* Left/Right on the picked row */
             md_player_sound(lite_player(), lite_song());
             lite_unlock();
             band_levels();
+            if (md_gm_code(KIT_KEY[BD.kit]) >= 0) lite_gm_want(md_gm_code(KIT_KEY[BD.kit]));
         }
     } else {
         int k = r - R_PART0;
@@ -360,6 +390,44 @@ static void band_change(int d)   /* Left/Right on the picked row */
     }
 }
 
+static const char *part_sound_name(int k) { return k == 0 ? KIT_NAME[BD.kit] : SND[k][BD.snd[k]].name; }
+
+/* A / B on a part's row: its next / previous sound (the drums': the kit) */
+static void part_sound(int k, int d)
+{
+    MdSound snd;
+    const char *key;
+    if (k == 0) {
+        int r = BD.sel;
+        BD.sel = R_KIT; band_change(d); BD.sel = r;
+        lite_mark(0, H - HINT_H, W, HINT_H);
+        return;
+    }
+    BD.snd[k] = (BD.snd[k] + d + snd_n(k)) % snd_n(k);
+    key = SND[k][BD.snd[k]].key;
+    if (lite_player()) {
+        lite_lock();
+        md_song_sound(lite_song(), &snd);
+        if (k == 1) snprintf(snd.bass, sizeof snd.bass, "%s", key);
+        else if (k == 2) snprintf(snd.pad, sizeof snd.pad, "%s", key);
+        else if (k == 3) snprintf(snd.arp, sizeof snd.arp, "%s", key);
+        else if (k == 4) snprintf(snd.tone, sizeof snd.tone, "%s", key);
+        else if (k == 7) snprintf(snd.ac, sizeof snd.ac, "%s", key);
+        else {   /* Lead and Rising: the two take turns */
+            const char *lead = SND[5][BD.snd[5]].key, *rise = SND[6][BD.snd[6]].key;
+            if (!lead && !rise) { snd.nleads = 3; strcpy(snd.leads[0], "synth"); strcpy(snd.leads[1], "guitar"); strcpy(snd.leads[2], "brass"); }
+            else { snd.nleads = 2; snprintf(snd.leads[0], 16, "%s", lead ? lead : "synth"); snprintf(snd.leads[1], 16, "%s", rise ? rise : "synth"); }
+        }
+        md_song_set_sound(lite_song(), &snd);
+        md_player_sound(lite_player(), lite_song());
+        lite_unlock();
+        band_levels();
+        if (key && md_gm_code(key) >= 0) lite_gm_want(md_gm_code(key));
+    }
+    lite_log("band: %s sound %s", LITE_PART[k].name, SND[k][BD.snd[k]].name);
+    lite_mark(0, H - HINT_H, W, HINT_H);
+}
+
 static void press_band(int b, double t)
 {
     (void)t;
@@ -370,8 +438,9 @@ static void press_band(int b, double t)
         lite_mark(LIST_X, row_y(old), LIST_W, ROW_H);
         lite_mark(LIST_X, row_y(BD.sel), LIST_W, ROW_H);
         lite_mark(RX, COL_Y - 1, RW, H - HINT_H - COL_Y + 1);   /* the picked part's column outline and tag */
-        if ((old >= R_PART0) != (BD.sel >= R_PART0)) lite_mark(0, H - HINT_H, W, HINT_H);
+        if (old >= R_PART0 || BD.sel >= R_PART0) lite_mark(0, H - HINT_H, W, HINT_H);   /* a part's row names its sound */
     } else if (b == B_LEFT || b == B_RIGHT) band_change(b == B_LEFT ? -1 : 1);
+    else if ((b == B_A || b == B_B) && BD.sel >= R_PART0) part_sound(BD.sel - R_PART0, b == B_A ? 1 : -1);
     else if ((b == B_Y || b == B_X) && BD.sel >= R_PART0) {
         int k = BD.sel - R_PART0;
         if (b == B_Y) { BD.solo = BD.solo == k ? -1 : k; if (BD.solo >= 0) BD.off[k] = 0; }
@@ -799,7 +868,12 @@ static void help_overlay(UiCanvas *c)
         { "L2 R2", "previous / next tab" }, { "Start", "play / stop" }, { "Select", "this help" },
         { "L1", "catch or record" }, { "A", "do it" }, { "B", "back" }, { "X", "take away" }, { "Y", "listen" },
     };
-    int x0 = 30, y0 = TOP_H + 12, w = W - 60, h = 26 + 4 * 15 + 8 + HELP_N * 19 + 18, i, y;
+    static const char *const CREDIT[3] = {   /* the sound set's credits (CREDITS.md; Salamander's is CC BY 3.0's) */
+        "Piano: Salamander Grand Piano, Alexander Holm, CC BY 3.0.",
+        "Strings, brass, marimba: VSCO 2 CE, Versilian Studios.",
+        "Bass: Karoryfer Samples. Others: GeneralUser GS, S. Christian Collins.",
+    };
+    int x0 = 16, y0 = TOP_H + 4, w = W - 32, h = 26 + 4 * 15 + 8 + HELP_N * 19 + 18 + 3 * 11 + 2, i, y;
     ui_fill(c, 0, TOP_H, W, H - TOP_H - HINT_H, 0xB0140E0Cu);   /* the screen dimmed behind it */
     ui_round(c, x0, y0, w, h, 3, C_PANEL);
     ui_rframe(c, x0, y0, w, h, 1, C_EDGE);
@@ -823,6 +897,7 @@ static void help_overlay(UiCanvas *c)
         y += 19;
     }
     ui_text(c, x0 + 16, y + 1, F_B9M, C_FAINT, "Calm keeps only the beat lights moving.");
+    for (i = 0; i < 3; i++) ui_text(c, x0 + 10, y + 18 + i * 11, F_B9M, C_DIM, CREDIT[i]);
 }
 
 /* ------------------------------------------------------------------ buttons, ticks and the picture */
@@ -904,7 +979,12 @@ void lite_draw(UiCanvas *c)
         help_overlay(c);
         hints(c, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " back");
     } else if (Lite.tab == T_BAND) {
-        if (BD.sel >= R_PART0) hints(c, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM UI_TRL UI_TRR UI_EN " level|" UI_EM "Y" UI_EN " alone|" UI_EM "X" UI_EN " leave out|" UI_EM "Start" UI_EN " play");
+        if (BD.sel >= R_PART0) {
+            char h[160];
+            snprintf(h, sizeof h, UI_EM "A" UI_EN UI_EM "B" UI_EN " %s|" UI_EM UI_TRL UI_TRR UI_EN " level|" UI_EM "Y" UI_EN " alone|"
+                     UI_EM "X" UI_EN " leave out", part_sound_name(BD.sel - R_PART0));
+            hints(c, h);
+        }
         else hints(c, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM UI_TRL UI_TRR UI_EN " change|" UI_EM "Start" UI_EN " play / stop|" UI_EM "Select" UI_EN " help");
     } else if (Lite.tab == T_CHORDS)
         hints(c, UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords|" UI_EM UI_PAD UI_EN " held: change|" UI_EM "R1" UI_EN " more|" UI_EM "Start" UI_EN " band");

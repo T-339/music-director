@@ -1,4 +1,4 @@
-/* main.c: Music Director Lite for the RG280V, milestone M1 (Band, Chords and the timing log).
+/* main.c: Music Director Lite for the RG280V, milestones M1 (Band, Chords and the timing log) and MS (the sound set).
  *
  * Opens the sound as the full app does (32 kHz, a 2048-frame buffer, md-core with 64 voices) with a new empty song and
  * md-core's player, whose band starts playing softly; draws 320 x 240 in software, stretched 1 x 2 to the panel, at
@@ -9,7 +9,9 @@
  * For checking on a PC (and under qemu-mipsel): MD_PRESS="wait:1,R2,+Right,Y,-Right" presses buttons by itself (a name
  * presses and lets go 0.6 s later, +name holds, -name lets go, wait:s waits); MD_FRAMES=dir saves each new picture as
  * frame-NNN.ppm once nothing is moving; MD_STILL=1 holds the live readings steady for those pictures; MD_TEST_SECONDS=n
- * quits after n seconds; MD_FORCE_ABGR=1 draws in the RG280V's colour order. Plain C99 with SDL2 (2.0.16 on the device). */
+ * quits after n seconds; MD_FORCE_ABGR=1 draws in the RG280V's colour order; MD_SOUND_CHECK=1 gets every sampled
+ * sound ready at the start and plays a note of each, logging what it heard and the memory they take; MD_GM=path
+ * opens another sound pack (none: no sampled sounds). Plain C99 with SDL2 (2.0.16 on the device). */
 
 #define _GNU_SOURCE
 #include <SDL.h>
@@ -25,6 +27,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <math.h>
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -226,6 +229,110 @@ static void sound_open(void)
     md_set_output(g_eng, 1, 0);   /* the handheld's own last stage */
     lite_log("sound: %d Hz, buffer %d frames (%.0f ms), 64 voices, SDL sound driver %s", have.freq, have.samples,
              1000.0 * have.samples / have.freq, SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
+}
+
+/* ------------------------------------------------------------------ the sound set (md-lite.pack) */
+
+int gm_decode(const unsigned char *ogg, int bytes, int16_t **pcm);   /* ../tools/gm_decode.c (stb_vorbis) */
+static int g_gm;
+static pthread_t g_gm_th;
+static pthread_mutex_t g_gm_mx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_gm_cv = PTHREAD_COND_INITIALIZER;
+static unsigned g_gm_kick;
+
+/* The pack: where $MD_GM says, next to the program (in the OPK), or sounds/md-lite.pack from where it starts (the
+   tests). Without it, each sampled sound's synth stand-in plays. */
+static void gm_open(void)
+{
+    char exe[1024], here[1100];
+    const char *env = getenv("MD_GM"), *tries[3];
+    int nt = 0, i;
+    ssize_t n;
+    if (env && !strcmp(env, "none")) { lite_log("sampled sounds: off (MD_GM=none)"); return; }
+    md_gm_rate(APP_RATE);   /* recordings are made at the sound's own rate as they're got ready */
+    if (env && *env) tries[nt++] = env;
+    n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) {
+        char *sl;
+        exe[n] = 0;
+        if ((sl = strrchr(exe, '/')) != NULL) { *sl = 0; snprintf(here, sizeof here, "%s/md-lite.pack", exe); tries[nt++] = here; }
+    }
+    tries[nt++] = "sounds/md-lite.pack";
+    for (i = 0; i < nt; i++) if (md_gm_open(tries[i], gm_decode)) { lite_log("sampled sounds: %s", tries[i]); g_gm = 1; return; }
+    lite_log("sampled sounds: no md-lite.pack found, so their synth stand-ins play");
+}
+
+/* MD_SOUND_CHECK: every sampled sound Lite offers, got ready and played once (a note, or a kick and snare) on an engine
+   of its own, before the app starts; what each gave is logged, and the memory they all take once ready. */
+static void gm_check(void)
+{
+    MdEngine *e;
+    float *buf;
+    int i, j, n = 0, ok = 0, frames = APP_RATE / 2;
+    double t0 = now_s();
+    if (!g_gm || !getenv("MD_SOUND_CHECK")) return;
+    if (!(e = md_create(APP_RATE, 64, 1u)) || !(buf = (float *)malloc(sizeof(float) * 2 * (size_t)frames))) { if (e) md_destroy(e); return; }
+    for (i = 0; i < LITE_NPACK; i++) {
+        int code = md_gm_code(LITE_PACK_SOUNDS[i]);
+        float peak = 0;
+        double t = md_time(e) + 0.01;
+        n++;
+        if (!md_gm_prepare(code)) { lite_log("sound check: %s isn't in the pack", LITE_PACK_SOUNDS[i]); continue; }
+        if (code >= MD_GMD) {
+            MdSettings st = *md_settings(e);
+            st.kit = (MdKit)code;
+            md_set_settings(e, &st);
+            md_kick(e, t, 0.9f); md_snare(e, t + 0.15, 0.9f);
+        } else md_inst(e, (MdInst)code, MD_LAY_LEAD, t, code == MD_GM + 32 || code == MD_GM + 33 ? 40 : 64, 0.3, 0.8f);
+        md_render(e, buf, frames);
+        for (j = 0; j < 2 * frames; j++) if (fabsf(buf[j]) > peak) peak = fabsf(buf[j]);
+        if (peak > 0.003f) ok++;
+        lite_log("sound check: %s (%s) %s, peak %.1f dBFS", md_gm_name(code) ? md_gm_name(code) : "?", LITE_PACK_SOUNDS[i],
+                 peak > 0.003f ? "plays" : "is SILENT", 20.0 * log10(peak > 1e-6f ? peak : 1e-6f));
+    }
+    lite_log("sound check: %d of %d sampled sounds play; all ready: %.1f MB of memory, in %.1f s", ok, n,
+             md_gm_bytes() / 1048576.0, now_s() - t0);
+    free(buf);
+    md_destroy(e);
+}
+
+/* The sounds chosen later are got ready here (a few seconds on the RG280V), their synth stand-ins playing meanwhile.
+   As nice as the drawing thread, so the screen keeps going; the sound thread is well above both. */
+static void *gm_loader(void *arg)
+{
+    unsigned seen = 0;
+    (void)arg;
+    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 19) != 0) lite_log("priority: could not lower the loader");
+    for (;;) {
+        double t0 = now_s();
+        int n = md_gm_prepare_wanted();
+        if (n) lite_log("sampled sounds: %d ready, %.1f MB in all, in %.2f s", n, md_gm_bytes() / 1048576.0, now_s() - t0);
+        pthread_mutex_lock(&g_gm_mx);
+        while (seen == g_gm_kick) pthread_cond_wait(&g_gm_cv, &g_gm_mx);
+        seen = g_gm_kick;
+        pthread_mutex_unlock(&g_gm_mx);
+    }
+    return NULL;
+}
+
+int lite_gm_want(int code)
+{
+    if (!g_gm) return 0;
+    if (md_gm_prepare(code)) return 1;   /* (md_gm_later is on: this only notes it's wanted) */
+    lite_log("sampled sounds: getting %s ready", md_gm_name(code) ? md_gm_name(code) : "?");
+    pthread_mutex_lock(&g_gm_mx);
+    g_gm_kick++;
+    pthread_cond_signal(&g_gm_cv);
+    pthread_mutex_unlock(&g_gm_mx);
+    return 0;
+}
+
+static void gm_start(void)
+{
+    if (!g_gm) return;
+    md_gm_later(1);
+    if (pthread_create(&g_gm_th, NULL, gm_loader, NULL) != 0) { lite_log("sampled sounds: no loader thread"); md_gm_later(0); return; }
+    pthread_detach(g_gm_th);
 }
 
 /* where the music is as heard: the player's clock runs 0.25 s ahead of the sound made, and that is a buffer ahead of
@@ -461,6 +568,10 @@ int main(int argc, char **argv)
         for (i = 0; i < 5; i++) signal(sigs[i], on_crash);
     }
     lite_log("Music Director Lite, build %s", LITE_BUILD);
+    gm_open();
+    gm_check();          /* (only with MD_SOUND_CHECK) */
+    gm_start();
+    g_t0 = now_s();      /* the app's own clock (and MD_PRESS's) starts after the check */
     memset(&Lite, 0, sizeof Lite);
     Lite.tab = T_BAND;
     lite_mark_all();

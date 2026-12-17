@@ -9,7 +9,7 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "M1"
+#define LITE_BUILD "MS"
 #define W 320
 #define H 240
 
@@ -60,6 +60,10 @@ void lite_draw(UiCanvas *c);             /* the picture, inside the canvas's cli
 void lite_mark(int x, int y, int w, int h);   /* an area to draw again */
 void lite_mark_all(void);
 
+/* The sampled sounds Lite offers (screens.c), from the sound set md-lite.pack (sounds/SOURCES.md) */
+#define LITE_NPACK 14
+extern const char *const LITE_PACK_SOUNDS[LITE_NPACK];
+
 /* main.c */
 void lite_log(const char *fmt, ...);     /* to md-lite.log in the home folder */
 void lite_lock(void);                    /* around anything that touches the player or the engine */
@@ -68,5 +72,8 @@ MdPlayer *lite_player(void);             /* NULL if there's no sound */
 MdSong *lite_song(void);
 /* where the music is as heard now: the clock's 16th-note count with its fraction, -1 if the clock isn't running */
 double lite_heard_step(void);
+/* A sampled sound (MD_GM + n, MD_GMD + n) is wanted: got ready by a thread of its own, its synth stand-in playing
+   until then. 1 if it's ready now. */
+int lite_gm_want(int code);
 
 #endif

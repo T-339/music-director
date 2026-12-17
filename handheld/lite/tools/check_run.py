@@ -18,15 +18,17 @@ import sys
 # What each picture of the script (the Makefile's SCRIPT) shows
 PICTURES = [
     "Band as it opens (Energy picked)", "Energy up to 40%", "Style picked", "Tempo picked", "Key picked", "Kit picked",
-    "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Chords", "Y: i (Am) sounding",
+    "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Bass back in",
+    "A: Bass's next sound (Finger bass)", "Chords", "Y: i (Am) sounding",
     "Am let go", "Right held: 7th lit", "A with Right held: III (Cmaj7) sounding", "Cmaj7 let go", "Right let go",
     "R1 held: the upper chords", "R1 let go", "Band again", "Help", "Help: Motion picked", "Help: Motion calm",
     "Help: Quit picked",
 ]
-KEEP = {0: "m1-band.png", 9: "m1-band-alone.png", 12: "m1-chords.png", 15: "m1-chords-change.png",
-        18: "m1-chords-upper.png", 23: "m1-help.png"}
+KEEP = [(0, "m1-band.png"), (9, "m1-band-alone.png"), (14, "m1-chords.png"), (17, "m1-chords-change.png"),
+        (20, "m1-chords-upper.png"), (25, "m1-help.png"), (12, "m-ms-band-sound.png"), (25, "m-ms-help-credits.png")]
 LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
-             "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed")
+             "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed",
+             "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play")
 
 
 def main():
@@ -49,6 +51,11 @@ def main():
     for want in LOG_WANTS:
         if want not in log:
             bad.append(f"the log has no '{want}'")
+    for line in log.splitlines():   # the sound set: every sampled sound played a note, and the memory they take
+        if "sound check:" in line and ("of 14" in line or "SILENT" in line or "isn't" in line):
+            print(line.strip())
+    if "is SILENT" in log:
+        bad.append("a sampled sound was silent in the sound check")
     if "stuck for 6 s" in log or "crashed" in log:
         bad.append("the log says it got stuck or crashed")
     if "dirty areas: mismatch" in log:
@@ -93,7 +100,7 @@ def main():
 
     if out_dir and not bad:
         from PIL import Image
-        for i, name in KEEP.items():
+        for i, name in KEEP:
             im = Image.open(frames[i])
             im.resize((im.width, im.height * 2), Image.NEAREST).save(os.path.join(out_dir, name), optimize=True)
             print(f"{name}: {PICTURES[i]}")

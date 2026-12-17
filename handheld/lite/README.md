@@ -8,6 +8,31 @@ It is its own app beside the full one (`../app`, Build 6.5), with its own source
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
 
+## What's new in MS: the sound set (a candidate: Terry's ears decide)
+
+- **A smaller set of instruments** in Lite's own pack, `sounds/md-lite.pack` (made by `../tools/make_lite_pack.py`;
+  where each sound comes from and its licence: `sounds/SOURCES.md`). New: grand piano (Salamander Grand Piano V3, 4
+  velocity layers), strings, brass and marimba (VSCO 2 CE), finger bass (Karoryfer Black And Blue Basses). Kept from
+  GeneralUser GS: electric piano, organ, nylon, steel and clean electric guitars, upright bass, choir, and the drum
+  and brush kits. Every sound is set to the same loudness (-20 LUFS over its test phrase), so switching doesn't jump.
+- **This is a candidate set.** Listen to `audition/` first (each new sound beside today's). Which ones stay is
+  Terry's choice, and anything turned down comes out of the pack.
+- **Each Band part offers only the sounds that suit it**, plus the synth voices it had. Pick a part's row, then
+  **A** for its next sound and **B** for the one before. The hint bar names the sound. Bass: synth bass, finger bass,
+  upright bass, sub bass. Pad: warm pad, drawbar organ, grand piano, electric piano, organ, strings, choir. Arp:
+  synth arp, pluck, marimba. Guitar: synth guitar, clean guitar, nylon guitar. Lead: the band's mix, synth lead, grand
+  piano, brass, marimba. Rising: the band's mix, synth lead, strings, brass. Acoustic: pluck, nylon guitar, steel
+  guitar. Drums: the Kit row (A/B on Drums changes it too), now with the sampled drum kit and brush kit as well.
+  Lead and Rising take turns (a rising melody takes over as the lead), so their two sounds swap as the melodies pass.
+  The Chords tab plays on the Pad's sound.
+- A sampled sound is got ready the first time it's chosen, by a thread of its own: its synth stand-in plays for the
+  few seconds that takes.
+- **Help** carries the sounds' credits (Salamander's CC BY 3.0 credit among them; all of them in `../../CREDITS.md`).
+- **Size and memory:** the pack is 8.7 MB. With every sound ready it takes **59.2 MB** of memory (measured by the
+  test's sound check: md-core's `md_gm_bytes`). Only the sounds chosen are got ready, so it is usually much less.
+
+![A part's sound](pictures/m-ms-band-sound.png) ![Help with the credits](pictures/m-ms-help-credits.png)
+
 ## What's new in M1: Band, Chords and the timing log
 
 - **Band** (the home tab) plays as soon as the app opens, softly (energy 35%), on md-core's band. On the left are
@@ -76,14 +101,16 @@ R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape.
 ```sh
 make test         # the ASan build runs the script: pictures, sound and logs in shots/pc, then checked
 make test-qemu    # the RG280V build runs the same script under qemu-mipsel (shots/mips); pictures compared with the PC's
-make pictures     # make test, then its pictures of Band, Chords and Help into pictures/ (m1-*.png)
+make pictures     # make test, then its pictures of Band, Chords and Help into pictures/ (m1-*.png, m-ms-*.png)
 ```
 
 The script (`SCRIPT` in the Makefile) goes through Band (energy up, down to Bass, its level down, Bass alone, Bass
-left out), Chords (Y; Right held and A; R1 held), back to Band, then Help (Motion to calm) and Quit. Both runs use
+left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A; R1 held), back to Band, then Help (Motion to calm) and Quit. Both runs use
 SDL's dummy video and disk sound drivers. A picture is saved each time the screen settles (nothing moving), and the
 test runs with `MD_STILL=1`, which holds the live readings (meters, beat, the band's chord) steady so the PC and the
-RG280V build draw the same. `tools/check_run.py` checks the 25 pictures, that the log shows each step (the band on,
+RG280V build draw the same. With `MD_SOUND_CHECK=1` the app first gets every sampled sound in the
+set ready and plays a note of each (a kick and snare for the kits), logging each one's peak and the memory they all
+take. `tools/check_run.py` checks the 27 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
 Bass alone and left out, the chords Am and Cmaj7, Motion calm, Quit and "quit: closed") with nothing stuck or
 crashed, that drawing only the changed areas gave the same picture as drawing it whole, that the timing log has its
 lines and summary, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
@@ -108,7 +135,8 @@ the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the
 
 ## The OPK
 
-`opk/md-lite.opk` holds only `md-lite`, `default.gcw0.desktop` ("Music Director Lite") and `icon.png`. Connect the
+`opk/md-lite.opk` holds only `md-lite`, `default.gcw0.desktop` ("Music Director Lite"), `icon.png` and the sound set
+`md-lite.pack`. Connect the
 RG280V to the PC, open **Apps**, copy `md-lite.opk` into it, unplug, and start **Music Director Lite** from the menu.
-It sits beside the full app (a different file name) and doesn't need its sample pack yet.
-In M1 it is about 270 KB.
+It sits beside the full app (a different file name) and doesn't use the full app's sample pack.
+In MS it is about 7.9 MB (the sound set).
