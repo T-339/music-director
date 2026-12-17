@@ -180,6 +180,9 @@ typedef struct {
 int md_song_catch_notes(const MdSong *s, int catch_index, MdNote *out, int max, MdCatchShape *shape);
 /* The catch with these notes and this loop, as the composition being written (md_song_scratch), to listen to. */
 int md_song_notes_scratch(MdSong *s, int catch_index, const MdNote *notes, int n, int loop_start, int loop_len);
+/* The catch's notes become these, with this loop, in place: the same catch (its id, name, sounds and effects), saved
+ * with the song, so what is written in Compose is kept. Pads playing it play on from the new notes. Returns 0, or -1. */
+int md_song_set_catch_notes(MdSong *s, int catch_index, const MdNote *notes, int n, int loop_start, int loop_len);
 /* Overwrite the pad: the catch with these notes and this loop becomes a new catch, "<name> (edited)", put on the pad
  * in place of the one it had, with the pad's sound settings kept. The catch it came from stays on the shelf and
  * "Put the original back" returns the pad to it (editing an edited catch again still goes back to the first one).

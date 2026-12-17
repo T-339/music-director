@@ -332,6 +332,93 @@ static int notes_same(const MdNote *a, int na, const MdNote *b, int nb)
     }
     return 1;
 }
+/* Lite's Compose (FX.1): a catch's notes rewritten in place, kept with the song, its effects kept; a blank piece
+   (every part empty) made, written in, saved, loaded and written again */
+static const char BLANK[] = "{\"name\":\"Blank 1\",\"bars\":2,\"key\":9,\"scale\":\"aeolian\",\"bpm\":100,\"chords\":[\"A\",\"F\"],"
+    "\"layers\":{\"drums\":[],\"bass\":[],\"pad\":[],\"arp\":[],\"guitar\":[],\"lead\":[],\"rise\":[],\"acoustic\":[]},"
+    "\"keep\":{\"drums\":true,\"bass\":true,\"pad\":true,\"arp\":true,\"guitar\":true,\"lead\":true,\"rise\":true,\"acoustic\":true},"
+    "\"stars\":0,\"loopStart\":0,\"loopLen\":32}";
+static void lite_notes(const char *text, size_t len)
+{
+    char err[200], nm0[64], *t0 = NULL, *t2 = NULL, *t3 = NULL;
+    MdSong *S = md_song_load(text, len, err, sizeof err), *S2 = NULL, *S3 = NULL;
+    static MdNote a[4096], b[4096], c[4096];
+    MdCatchShape sh, sh2;
+    MdCatchInfo ci, ci2;
+    MdFxChain fx, fx2;
+    int na, nb, nc, i, del = -1, pad = -1, bl, n0, lane = MD_LAY_BASS, bm = 45;
+    size_t n0t = 0, n2, n3;
+    if (!S) { CHECK(0, "FX.1: the backup loads (%s)", err); return; }
+    md_song_set_clock(S, 11);
+    n0 = md_song_catches(S);
+    na = md_song_catch_notes(S, 0, a, 4096, &sh);
+    md_song_catch(S, 0, &ci);
+    snprintf(nm0, sizeof nm0, "%s", ci.name ? ci.name : "");   /* (the song owns the name: gone once rewritten) */
+    if (na <= 0 || na >= 4090) { CHECK(0, "FX.1: catch 1 has notes (%d)", na); md_song_free(S); return; }
+    for (i = 0; i < na; i++) if (a[i].lane != MD_LAY_DRUMS) { lane = a[i].lane; break; }
+    memset(&fx, 0, sizeof fx);
+    fx.n = 1; fx.slot[0].type = MD_FX_CHORUS; fx.slot[0].p[0] = 0.5f; fx.slot[0].p[1] = 0.4f; fx.slot[0].p[2] = 0.5f; fx.level = 0.9f;
+    CHECK(md_song_set_catch_fx(S, 0, lane, &fx) == 0, "catch 1 (\"%s\"): a chorus on its %s", ci.name, md_layer_name((MdLayer)lane));
+    /* the drums left out and saved first: rewriting the notes leaves them out still */
+    md_song_set_keep(S, 0, MD_LAY_DRUMS, 0);
+    t0 = md_song_save(S, text, len, 0, &n0t, err, sizeof err);
+    if (t0) md_song_saved(S);
+    CHECK(t0 != NULL, "the drums left out, saved");
+    if (!t0) { md_song_free(S); return; }
+    memcpy(b, a, sizeof(MdNote) * (size_t)na); nb = na;
+    for (i = 0; i < nb; i++) if (b[i].lane != MD_LAY_DRUMS) { del = i; break; }
+    if (del >= 0) b[del] = b[--nb];
+    b[nb].lane = MD_LAY_DRUMS; b[nb].rel = 3; b[nb].m = 0; b[nb].d = 1; b[nb].drum = MD_DRUM_KICK; b[nb].src = -1; nb++;
+    CHECK(md_song_set_catch_notes(S, 0, b, nb, sh.loop_start, sh.loop_len) == 0, "its notes rewritten: %d notes (one out, a kick in)", nb);
+    nc = md_song_catch_notes(S, 0, c, 4096, &sh2);
+    md_song_catch(S, 0, &ci2);
+    CHECK(notes_same(b, nb, c, nc) && md_song_catches(S) == n0 && !strcmp(nm0, ci2.name) && md_song_catch_fx(S, 0, lane, &fx2) == 1 && fx2.n == 1 && fx2.slot[0].type == MD_FX_CHORUS
+          && !(ci2.keep >> MD_LAY_DRUMS & 1),
+          "the same catch (\"%s\", %d on the shelf), the new notes, its chorus still on, the drums still left out", ci2.name, md_song_catches(S));
+    /* a blank piece */
+    bl = md_song_add_catch(S, NULL, BLANK, sizeof BLANK - 1, &pad);
+    nc = bl >= 0 ? md_song_catch_notes(S, bl, c, 4096, &sh2) : -1;
+    CHECK(bl >= 0 && nc == 0 && sh2.bars == 2 && sh2.loop_len == 32, "a blank piece: catch %d, %d notes, %d bars", bl + 1, nc, sh2.bars);
+    if (pad >= 0) md_song_empty_pad(S, pad);
+    nb = 0;
+    b[nb].lane = MD_LAY_DRUMS; b[nb].rel = 0; b[nb].m = 0; b[nb].d = 1; b[nb].drum = MD_DRUM_KICK; b[nb].src = -1; nb++;
+    b[nb].lane = MD_LAY_DRUMS; b[nb].rel = 4; b[nb].m = 0; b[nb].d = 1; b[nb].drum = MD_DRUM_SNARE; b[nb].src = -1; nb++;
+    b[nb].lane = MD_LAY_BASS; b[nb].rel = 16; b[nb].m = bm; b[nb].d = 4; b[nb].drum = -1; b[nb].src = -1; nb++;
+    CHECK(bl >= 0 && md_song_set_catch_notes(S, bl, b, nb, 0, 32) == 0, "written in: a kick, a snare and a bass note");
+    nc = bl >= 0 ? md_song_catch_notes(S, bl, c, 4096, &sh2) : -1;
+    CHECK(notes_same(b, nb, c, nc), "it has them (%d notes)", nc);
+    t2 = md_song_save(S, t0, n0t, 0, &n2, err, sizeof err);
+    CHECK(t2 != NULL, "it saves (%s)", t2 ? "ok" : err);
+    if (t2 && (S2 = md_song_load(t2, n2, err, sizeof err))) {
+        int k, b2 = -1, o2 = -1;
+        for (k = 0; k < md_song_catches(S2); k++) if (md_song_catch(S2, k, &ci2) && ci2.name) {
+            if (!strcmp(ci2.name, "Blank 1")) b2 = k;
+            else if (o2 < 0 && !strcmp(ci2.name, nm0)) o2 = k;   /* (the first: the demo's catches share a name) */
+        }
+        nc = o2 >= 0 ? md_song_catch_notes(S2, o2, c, 4096, &sh2) : -1;
+        na = md_song_catch_notes(S, 0, a, 4096, &sh);
+        CHECK(o2 >= 0 && notes_same(a, na, c, nc) && md_song_catch_fx(S2, o2, lane, &fx2) == 1 && fx2.n == 1 && fx2.slot[0].type == MD_FX_CHORUS
+              && md_song_catch(S2, o2, &ci2) && !(ci2.keep >> MD_LAY_DRUMS & 1),
+              "loaded back: \"%s\" with its new notes (%d), its chorus, the drums left out", nm0, nc);
+        nc = b2 >= 0 ? md_song_catch_notes(S2, b2, c, 4096, &sh2) : -1;
+        CHECK(b2 >= 0 && notes_same(b, nb, c, nc), "and Blank 1 with its %d notes", nc);
+        /* written again, now that it came from the file */
+        b[nb].lane = MD_LAY_DRUMS; b[nb].rel = 8; b[nb].m = 0; b[nb].d = 1; b[nb].drum = MD_DRUM_HAT; b[nb].src = -1; nb++;
+        CHECK(b2 >= 0 && md_song_set_catch_notes(S2, b2, b, nb, 0, 16) == 0, "loaded, written again: a hat in, the loop bar 1");
+        t3 = md_song_save(S2, t2, n2, 0, &n3, err, sizeof err);
+        if (t3 && (S3 = md_song_load(t3, n3, err, sizeof err))) {
+            int b3 = -1;
+            for (k = 0; k < md_song_catches(S3); k++) if (md_song_catch(S3, k, &ci2) && ci2.name && !strcmp(ci2.name, "Blank 1")) b3 = k;
+            nc = b3 >= 0 ? md_song_catch_notes(S3, b3, c, 4096, &sh2) : -1;
+            CHECK(b3 >= 0 && notes_same(b, nb, c, nc) && sh2.loop_start == 0 && sh2.loop_len == 16 && md_song_catches(S3) == md_song_catches(S2),
+                  "saved and loaded again: %d notes, the loop %d steps, %d catches", nc, sh2.loop_len, md_song_catches(S3));
+        } else CHECK(0, "the second save loads back (%s)", err);
+    } else CHECK(0, "the save loads back (%s)", err);
+    free(t0); free(t2); free(t3);
+    if (S3) md_song_free(S3);
+    if (S2) md_song_free(S2);
+    md_song_free(S);
+}
 static void build56(const char *text, size_t len)
 {
     char err[200], *t2;
@@ -1175,6 +1262,7 @@ done:
     build54(text, len);
     build55(text, len);
     build56(text, len);
+    lite_notes(text, len);
     build63(text, len);
     {   /* the shelf's Delete (Build 5.8; Build 6.1: pads playing it keep it, off the shelf) */
         MdSong *D = md_song_load(text, len, err, sizeof err);

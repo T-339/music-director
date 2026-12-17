@@ -50,6 +50,7 @@ typedef struct {
     EvList turn[NLANE];        /* makeTurn: its turnaround bar, sorted by rel */
     /* the handheld's effects on each part (c.hhFx; milestone FX, the phone leaves them out): bit per lane that has some */
     MdFxChain fxc[NLANE]; unsigned fxc_on; int fxc_set;
+    int notes_set;             /* its notes rewritten on the handheld (md_song_set_catch_notes): layers and loop saved */
 } Clip;
 
 typedef struct { int kit, pad, bass, mel; } Snd;   /* a pad's own sounds (p.snd), -1 where it has none */
@@ -2541,8 +2542,13 @@ fail:
 /* one catch's object as saveClips writes it now: stars changed on the handheld (starring a catch also keeps it:
    c.saved = true), put on a pad (kept too), and layers kept or dropped (c.keep[k], true or false) */
 static int write_hhfx(MdJson *j, const Clip *c);
-static int patch_clip(const Clip *k, MdJson *c)
+static int patch_clip(const Clip *k, MdJson *c, const MdJson *now)
 {
+    if (k->notes_set && now && now != c) {   /* the notes written on the handheld: its layers, kept layers and loop */
+        static const char *const KEYS[4] = { "layers", "keep", "loopStart", "loopLen" };
+        int i;
+        for (i = 0; i < 4; i++) { const MdJson *v = md_json_get(now, KEYS[i]); if (v && put_copy(c, KEYS[i], v)) return -1; }
+    }
     if (k->fxc_set && write_hhfx(c, k)) return -1;
     if (k->off && !obj_put(c, "shelf", MDJ_FALSE)) return -1;
     if (k->stars_set) {
@@ -2578,7 +2584,7 @@ static MdJson *clip_now(const MdSong *s, int c)
 {
     const MdJson *j = clip_json(s, c);
     MdJson *o = j ? md_json_copy(j, NULL) : NULL;
-    if (o && patch_clip(&s->clips[c], o)) { md_json_free(o); return NULL; }
+    if (o && patch_clip(&s->clips[c], o, NULL)) { md_json_free(o); return NULL; }
     return o;
 }
 
@@ -2597,7 +2603,7 @@ static int save_clips(const MdSong *s, MdJson *clips)
                 *at = c->next; c->next = NULL; md_json_free(c); clips->len--;
                 continue;
             }
-            if (patch_clip(&s->clips[ci], c)) return -1;
+            if (patch_clip(&s->clips[ci], c, clip_json(s, ci))) return -1;
         }
         at = &c->next;
     }
@@ -2762,7 +2768,7 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     for (i = 0; i < md_song_catches(s); i++) {
         int kc = cat_clip_any(s, i);
         const Clip *k = &s->clips[kc];
-        if (k->off_set || (k->off && !clip_on_pad(s, kc)) || k->gone_set || k->stars_set || k->saved_set || k->keep_set || k->fxc_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
+        if (k->off_set || (k->off && !clip_on_pad(s, kc)) || k->gone_set || k->stars_set || k->saved_set || k->keep_set || k->fxc_set || k->notes_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
     }
     if (pads_changed) {
         MdJson *old = NULL, *arr;
@@ -2812,7 +2818,7 @@ void md_song_saved(MdSong *s)
 {
     int i;
     for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
-    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = k->off_set = k->fxc_set = 0; }
+    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = k->off_set = k->fxc_set = k->notes_set = 0; }
     s->changes = 0; s->song_changed = 0; s->band_changed = 0; s->sound_changed = 0; memset(s->lay_set, 0, sizeof s->lay_set);
 }
 
@@ -4874,6 +4880,42 @@ int md_song_notes_scratch(MdSong *s, int ci, const MdNote *notes, int n, int loo
     r = md_song_scratch(s, t, len);
     free(t);
     return r;
+}
+
+int md_song_set_catch_notes(MdSong *s, int ci, const MdNote *notes, int n, int loop_start, int loop_len)
+{
+    static const char *const KEYS[3] = { "layers", "loopStart", "loopLen" };
+    int c = cat_clip(s, ci), i;
+    unsigned keep;
+    MdJson *src, *j, *kp;
+    const MdJson *l;
+    Clip nk, *old;
+    if (c < 0 || s->fit || !(src = clip_json(s, c))) return -1;
+    if (!(j = edited_json(s, c, notes, n, loop_start, loop_len))) return -1;
+    old = &s->clips[c];
+    keep = old->keep;   /* the layers kept as they are now, and a layer that had no notes is kept once it has some */
+    for (i = 0; i < n; i++) if (notes[i].lane >= 0 && notes[i].lane < NLANE && !old->lane[notes[i].lane].n) keep |= 1u << notes[i].lane;
+    for (i = 0; i < 3; i++) {   /* into the catch's own object, in place (its id, name, sounds and effects as they were) */
+        const MdJson *v = md_json_get(j, KEYS[i]);
+        if (v && put_copy(src, KEYS[i], v)) { md_json_free(j); return -1; }
+    }
+    md_json_free(j);
+    if (!(kp = obj_item(src, "keep")) || kp->type != MDJ_OBJ) { if (!(kp = obj_put(src, "keep", MDJ_OBJ))) return -1; }
+    for (l = md_json_get(src, "layers") ? md_json_get(src, "layers")->child : NULL; l; l = l->next) {
+        int lane = lane_index(l->key);
+        if (lane < 0 || l->type != MDJ_ARR) continue;
+        if (md_json_truthy(md_json_get(kp, l->key)) != !!(keep >> lane & 1) && !obj_put(kp, l->key, keep >> lane & 1 ? MDJ_TRUE : MDJ_FALSE)) return -1;
+    }
+    if (load_clip(src, &nk)) return -1;
+    /* what the handheld changed and hasn't saved yet stays changed */
+    nk.stars = old->stars; nk.stars_set = old->stars_set; nk.saved_set = old->saved_set; nk.keep_set = old->keep_set;
+    nk.gone = old->gone; nk.gone_set = old->gone_set; nk.off = old->off; nk.off_set = old->off_set;
+    memcpy(nk.fxc, old->fxc, sizeof nk.fxc); nk.fxc_on = old->fxc_on; nk.fxc_set = old->fxc_set;
+    nk.notes_set = 1;
+    clip_free(old);
+    *old = nk;
+    s->changes++;
+    return 0;
 }
 
 int md_song_pad_overwrite(MdSong *s, MdPlayer *p, int pad, int ci, const MdNote *notes, int n, int loop_start, int loop_len)
