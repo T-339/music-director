@@ -347,6 +347,7 @@ static void lite_notes(const char *text, size_t len)
     MdCatchInfo ci, ci2;
     MdFxChain fx, fx2;
     int na, nb, nc, i, del = -1, pad = -1, bl, n0, lane = MD_LAY_BASS, bm = 45;
+    int had_dr = 0;   /* a catch with no drums can't have them left out: the new kick is its first drum part */
     size_t n0t = 0, n2, n3;
     if (!S) { CHECK(0, "FX.1: the backup loads (%s)", err); return; }
     md_song_set_clock(S, 11);
@@ -356,6 +357,7 @@ static void lite_notes(const char *text, size_t len)
     snprintf(nm0, sizeof nm0, "%s", ci.name ? ci.name : "");   /* (the song owns the name: gone once rewritten) */
     if (na <= 0 || na >= 4090) { CHECK(0, "FX.1: catch 1 has notes (%d)", na); md_song_free(S); return; }
     for (i = 0; i < na; i++) if (a[i].lane != MD_LAY_DRUMS) { lane = a[i].lane; break; }
+    for (i = 0; i < na; i++) if (a[i].lane == MD_LAY_DRUMS) had_dr = 1;
     memset(&fx, 0, sizeof fx);
     fx.n = 1; fx.slot[0].type = MD_FX_CHORUS; fx.slot[0].p[0] = 0.5f; fx.slot[0].p[1] = 0.4f; fx.slot[0].p[2] = 0.5f; fx.level = 0.9f;
     CHECK(md_song_set_catch_fx(S, 0, lane, &fx) == 0, "catch 1 (\"%s\"): a chorus on its %s", ci.name, md_layer_name((MdLayer)lane));
@@ -373,8 +375,9 @@ static void lite_notes(const char *text, size_t len)
     nc = md_song_catch_notes(S, 0, c, 4096, &sh2);
     md_song_catch(S, 0, &ci2);
     CHECK(notes_same(b, nb, c, nc) && md_song_catches(S) == n0 && !strcmp(nm0, ci2.name) && md_song_catch_fx(S, 0, lane, &fx2) == 1 && fx2.n == 1 && fx2.slot[0].type == MD_FX_CHORUS
-          && !(ci2.keep >> MD_LAY_DRUMS & 1),
-          "the same catch (\"%s\", %d on the shelf), the new notes, its chorus still on, the drums still left out", ci2.name, md_song_catches(S));
+          && (!had_dr || !(ci2.keep >> MD_LAY_DRUMS & 1)),
+          "the same catch (\"%s\", %d on the shelf), the new notes, its chorus still on, %s", ci2.name, md_song_catches(S),
+          had_dr ? "the drums still left out" : "(it had no drums to leave out)");
     /* a blank piece */
     bl = md_song_add_catch(S, NULL, BLANK, sizeof BLANK - 1, &pad);
     nc = bl >= 0 ? md_song_catch_notes(S, bl, c, 4096, &sh2) : -1;
@@ -398,8 +401,8 @@ static void lite_notes(const char *text, size_t len)
         nc = o2 >= 0 ? md_song_catch_notes(S2, o2, c, 4096, &sh2) : -1;
         na = md_song_catch_notes(S, 0, a, 4096, &sh);
         CHECK(o2 >= 0 && notes_same(a, na, c, nc) && md_song_catch_fx(S2, o2, lane, &fx2) == 1 && fx2.n == 1 && fx2.slot[0].type == MD_FX_CHORUS
-              && md_song_catch(S2, o2, &ci2) && !(ci2.keep >> MD_LAY_DRUMS & 1),
-              "loaded back: \"%s\" with its new notes (%d), its chorus, the drums left out", nm0, nc);
+              && md_song_catch(S2, o2, &ci2) && (!had_dr || !(ci2.keep >> MD_LAY_DRUMS & 1)),
+              "loaded back: \"%s\" with its new notes (%d), its chorus%s", nm0, nc, had_dr ? ", the drums left out" : "");
         nc = b2 >= 0 ? md_song_catch_notes(S2, b2, c, 4096, &sh2) : -1;
         CHECK(b2 >= 0 && notes_same(b, nb, c, nc), "and Blank 1 with its %d notes", nc);
         /* written again, now that it came from the file */

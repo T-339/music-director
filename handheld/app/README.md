@@ -1,4 +1,4 @@
-# MD Build 6.5: Music Director on the RG280V
+# MD Build 6.6: Music Director on the RG280V
 
 The handheld app itself: a music instrument of its own. It makes, plays and saves songs on the RG280V, with sound
 made for the RG280V's headphone socket and its speaker. A song can come from another device or go to one as a
@@ -39,7 +39,7 @@ and play the drums from there. It's saved as `music-director-backup-handheld.jso
 ## Running it
 
 1. Connect the RG280V to the PC, open **Apps**, and copy `md-app.opk` into it.
-2. Unplug it, then find **MD Build 6.5** in the menu and start it. It replaces the earlier builds (the same file name).
+2. Unplug it, then find **MD Build 6.6** in the menu and start it. It replaces the earlier builds (the same file name).
 3. The app loads the **newest** backup (`.json`) in the handheld's **Home** folder, or starts a new song if there's none.
 
 ## Buttons
@@ -253,6 +253,18 @@ Terry asked for the next build after Build 2.4 quit cleanly. Build 3 brings the 
   phone.
 
 Everything on the phone's Song tab is now on the handheld too.
+
+## What's new: Build 6.6, effects and better instruments from Lite
+
+Two things come over from Music Director Lite; the full app's own screens stay as they are. Built in three steps.
+
+**Step 1: the effects switched on.** Up to four effects on each part of a catch (30 to choose from: filters,
+drives, chorus, echoes, reverbs, stutter and more), saved with the catch as `hhFx`. A song made in Lite now plays
+here with its effects. At most 6 effects work at once across every pad (the handheld's live limit); past that, the
+extra ones play dry so the sound never breaks. A mastered copy (Master on Song) is the live mix, so it has the same
+limit, and its message says when some effects played dry. The phone plays the parts without effects.
+- Try it: copy a song saved by Lite into Home as the backup, open it, play its pads and the song: the parts have
+  their effects. (The page to set them comes in step 2.)
 
 ## Build 6.5: master without the drums, and quantise
 

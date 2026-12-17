@@ -45,7 +45,7 @@
 #include "media.h"
 #include "media_dec.h"
 
-#define BUILD "6.5"
+#define BUILD "6.6"
 #define W 320
 #define H 240
 #define SAVE_NAME "music-director-backup-handheld.json"
@@ -515,7 +515,7 @@ static Live g_live;
 /* the song recorded to a file (Master on Song, like a BR-80's bounce): the mix as made, before the speaker shaping and
    the Media track, goes into a ring here on the sound thread, and the screen's thread writes it to a WAV file */
 #define BRING (1u << 17)                 /* frames: 4 seconds at 32 kHz */
-static struct { int16_t ring[2 * BRING]; volatile unsigned w, r; volatile int on, lost; FILE *f; unsigned long frames; char path[1100]; } BO;
+static struct { int16_t ring[2 * BRING]; volatile unsigned w, r; volatile int on, lost; FILE *f; unsigned long frames; char path[1100]; uint32_t fx0; } BO;
 static void bounce_take(const float *buf, int n)   /* on the sound thread */
 {
     unsigned w = BO.w, r = BO.r;
@@ -608,7 +608,7 @@ int app_bounce_start(const char *name, char *msg, size_t n)
     if (!(BO.f = fopen(BO.path, "wb"))) { snprintf(msg, n, "Couldn't make the file (card full?)"); app_log("bounce: couldn't open %s: %s", BO.path, strerror(errno)); return 1; }
     wav_header(BO.f, 0, g_live.freq);
     BO.frames = 0; BO.lost = 0;
-    app_lock(); BO.r = BO.w = 0; BO.on = 1; app_unlock();
+    app_lock(); BO.r = BO.w = 0; BO.on = 1; { MdStats st; md_stats(g_live.e, &st); BO.fx0 = st.fx_skipped; } app_unlock();
     snprintf(msg, n, "Recording the song to a file");
     app_log("bounce: recording to %s", BO.path);
     return 0;
@@ -631,8 +631,9 @@ int app_bounce_stop(char *msg, size_t n)
 {
     const char *nm;
     double secs;
+    uint32_t dry = 0;
     if (!BO.f) { snprintf(msg, n, "Not recording to a file"); return 1; }
-    app_lock(); BO.on = 0; app_unlock();
+    app_lock(); BO.on = 0; { MdStats st; md_stats(g_live.e, &st); dry = st.fx_skipped - BO.fx0; } app_unlock();
     app_bounce_poll();
     secs = g_live.freq ? (double)BO.frames / g_live.freq : 0;
     wav_header(BO.f, BO.frames, g_live.freq);
@@ -640,8 +641,11 @@ int app_bounce_stop(char *msg, size_t n)
     fclose(BO.f); BO.f = NULL;
     nm = strrchr(BO.path, '/');
     if (BO.lost == 2) snprintf(msg, n, "The file couldn't all be written (card full?)");
-    else snprintf(msg, n, "%d:%02d saved as Music/%.80s%s", (int)secs / 60, (int)secs % 60, nm ? nm + 1 : BO.path, BO.lost ? " (a gap: the card was slow)" : "");
-    app_log("bounce: %.1f s to %s%s", secs, BO.path, BO.lost == 2 ? " (write failed)" : BO.lost ? " (the ring overflowed once)" : "");
+    else if (BO.lost) snprintf(msg, n, "%d:%02d saved as Music/%.80s (a gap: the card was slow)", (int)secs / 60, (int)secs % 60, nm ? nm + 1 : BO.path);
+    else if (dry) snprintf(msg, n, "%d:%02d saved as Music/%.80s (effects past %d at once played dry)", (int)secs / 60, (int)secs % 60, nm ? nm + 1 : BO.path, MD_FX_LIVE_LIMIT);
+    else snprintf(msg, n, "%d:%02d saved as Music/%.80s", (int)secs / 60, (int)secs % 60, nm ? nm + 1 : BO.path);
+    app_log("bounce: %.1f s to %s%s; effects past the live limit: %lu slot-blocks", secs, BO.path,
+            BO.lost == 2 ? " (write failed)" : BO.lost ? " (the ring overflowed once)" : "", (unsigned long)dry);
     sync();
     return BO.lost == 2;
 }
@@ -659,6 +663,16 @@ double app_heard_step(const MdPlayerState *ps)
     return h < 0 ? 0 : h;
 }
 
+/* The effects on a catch's parts (Lite's, saved as hhFx): their memory taken once, here, and the live limit, past which
+   the extra effects play dry so the sound never breaks. A song recorded to a file (Master) is the live mix, so it has
+   the same limit; the bounce says how many effects were left out. */
+static void fx_on(MdEngine *e)
+{
+    if (md_fx_reserve(e)) { app_log("effects: no memory for them, so the parts play dry"); return; }
+    md_fx_limit(e, MD_FX_LIVE_LIMIT);
+    app_log("effects: ready, %d live at most", MD_FX_LIVE_LIMIT);
+}
+
 static void live_open(void)
 {
     SDL_AudioSpec want, have;
@@ -672,6 +686,7 @@ static void live_open(void)
     if (!g_live.e || (app.song && !(app.player = md_player_new(g_live.e, app.song, 1u)))) { app_log("sound: could not start the engine"); SDL_CloseAudioDevice(g_dev); g_dev = 0; return; }
     if (media_init(have.freq, have.samples)) app_log("media: could not start its decoder");
     md_set_pad_volume(g_live.e, app.pad_vol);
+    fx_on(g_live.e);
     output_apply(1);   /* the handheld's own sound, for the headphones or the speaker */
     app.rate = have.freq; app.buffer = have.samples; app.voices = 64;
     app_log("sound: %d Hz, buffer %d frames, 64 voices, SDL sound driver %s", have.freq, have.samples,
@@ -1470,6 +1485,7 @@ static void shots(const char *dir)
        so the meters and the pad's picture fill in */
     if (!app.song || !(g_live.e = md_create(APP_RATE, 64, 12345u)) || !(app.player = md_player_new(g_live.e, app.song, 1u))) return;
     md_set_output(g_live.e, 1, 0);
+    fx_on(g_live.e);
     {
         static float buf[2 * 1024];
         static const int SHOT_PADS[5] = { 0, 5, 7, 8, 12 };
@@ -1711,10 +1727,11 @@ int main(int argc, char **argv)
             }
             if (g_live.prio_msg[0] && !A.prio_logged) { app_log("sound thread: %s", g_live.prio_msg); A.prio_logged = 1; }
             app_log("%.0f s: %.1f frames a second, drawing thread %.1f%% of the chip (drawing %.1f%%, sending %.1f%%), %.0f rows a frame; "
-                    "sound %.1f%% (worst %.0f%%; its own work %.1f%%, worst %.0f%%; voices at most %d, %u notes cut short so far), gaps %d; screen %s",
+                    "sound %.1f%% (worst %.0f%%; its own work %.1f%%, worst %.0f%%; voices at most %d, %u notes cut short so far), gaps %d; "
+                    "effects %d working, %lu left out so far; screen %s",
                     t, M.frames / wall, 100 * (cpu_s() - M.c0) / wall, 100 * M.draw / wall, 100 * M.up / wall, M.frames ? (double)M.rows / M.frames : 0,
                     aud > 0 ? 100 * busy / aud : 0, 100 * pk, aud > 0 ? 100 * cpu / aud : 0, 100 * cpk, vs.voices_peak, vs.voices_stolen,
-                    g_live.gaps - M.gaps0, scr_title(A.cur));
+                    g_live.gaps - M.gaps0, vs.fx_live, (unsigned long)vs.fx_skipped, scr_title(A.cur));
             {
                 MediaState ms;
                 media_state(&ms);
