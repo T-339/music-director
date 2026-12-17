@@ -102,6 +102,30 @@ visible and reachable with the D-pad.
 (a fine step), with master moved to Help and Select + Volume. That gives up the always-on volume; say so before it's
 built.
 
+### Terry's decision (17 December): extra controls
+
+Terry chose **the volume buttons as extra controls**, over the recommendation above. The scheme that keeps the
+one-button-map rule: **Volume +/- always means "the level of the thing you're on"**, in fine steps.
+
+| Screen | Volume +/- sets |
+| --- | --- |
+| Band | the picked part's level (on a setting row such as Energy or Tempo: that setting, one fine step) |
+| Chords | the chords' own level |
+| Compose | the picked part's level in the catch |
+| Pads | the picked pad's level |
+| Song | the picked part's level in the song mix |
+| Player | the playback level |
+| Help | master volume |
+
+**Master volume** stays on **Power + Volume** (the system's own shortcut, which works with the screen off, so the
+screen-off objection above is covered) and on a Master row in Help. The hint bar names what Volume does on each screen.
+
+**First, on the device:** check that a plain Volume press reaches the app. The full app's button test can't show it
+(it lists only the buttons the app maps, and Volume isn't one). The Phase 0 test app (`handheld/phase0`) names every
+key it receives, Volume + and - included, so if it's still on the RG280V, press Volume there; otherwise the next Lite
+build can note any Volume press in its timing log. If the presses don't arrive on the stock system, this waits for the own-system
+image (section 2), where the power daemon's settings are ours.
+
 ## 5. Tests on the device before anything is built
 
 | Test | Why |
