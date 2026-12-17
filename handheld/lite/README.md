@@ -8,6 +8,36 @@ It is its own app beside the full one (`../app`, Build 6.5), with its own source
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
 
+## What's new in FX: effects on every part (milestone FX, `planning/09-effects.md`)
+
+- **The Effects page**: in Compose, Down to a part and **Right**; on Pads, **B** on a pad. Both show the **same
+  chain**: up to 4 effects on that part, then the part's own EQ and pan. A catch put on a pad takes its effects with
+  it; from then on the pad's are its own.
+- **Buttons**: Up/Down picks the part (top row: Left/Right to another part) or a slot. **Left/Right** the slot's main
+  setting. **A** adds an effect or swaps it: a list of all 30, commonest first, each with its cost, and three
+  starting points (Left/Right: Subtle, Classic, Wild). **X** takes it away. **Y** (or Start) hears the part alone
+  through its effects. **R1 held**: Left/Right the second setting, Up/Down the third (on the top row, the part's
+  level). **Volume +/-**: the part's level, if those keys reach the app (each press is written in the timing log, so
+  your log will tell). **B** back.
+- **The effects**: chorus, flanger, phaser, drive (overdrive, distortion, fuzz), filter (low, band, high-pass), echo,
+  ping-pong echo, tape echo, hall, room, plate and spring reverbs, EQ, pitch shift, harmoniser (in the song's key),
+  auto-wah, bitcrusher, tremolo, auto-pan, vibrato (these three follow the tempo or run free), ring mod, rotary
+  speaker, widener, compressor, gate, limiter, sidechain pump, stutter, tape stop, reverse swell. Pitch shift and the
+  harmoniser move and add the notes, so they cost no sound time. Room, hall and plate are three reverbs shared by the
+  whole song (the slots send to them).
+- **Each slot** is a tile in the part's colour with a small live picture of its effect, redrawn at most 20 times a
+  second and still when the motion is calm.
+- **Safety**: on the right, the sound's load (the cream mark at 75% is where the motion calms), what this part's
+  effects cost, and how many effects the pads use against the **live limit of 6**. Past it the page says so: the
+  extra effects play dry while pads play (the sound doesn't break), and a WAV still has them all, because it's made
+  offline. Each effect's cost and the limit come from timing under QEMU (the RG280V's processor on a PC): about 2% to
+  7% of the chip each, reverbs dearest; the demo song's busiest second goes from 55% to 75% with 6 working.
+  **To be confirmed on the device.**
+- **Saving**: in the phone's backup format, as an extra field on each catch (`hhFx`). The phone and the full app
+  (Build 6.5) open such a song and play it dry; their own settings are unchanged.
+
+![Effects](pictures/fx-two-view.png) ![The list](pictures/fx-list-view.png) ![A pad's effects](pictures/fx-pads-phaser-view.png)
+
 ## What's new in M5: a newcomer's first run, and polish
 
 - **`CHECKLIST.md`**: a one-page checklist for a friend trying Lite for the first time (what they managed alone and
@@ -226,7 +256,8 @@ make opk          # the RG280V build, packaged as opk/md-lite.opk
 ```
 
 On a PC the RG280V's buttons are keys: arrows, A = Left Ctrl, B = Left Alt, X = Space, Y = Left Shift, L1 = Tab,
-R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape.
+R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape; Volume + and - are + and -.
+`load-check` (run by `make test`) also lists each pad's effects and wants 3.
 
 ## The scripted test
 
@@ -234,14 +265,15 @@ R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape.
 make test         # the ASan build runs the script: pictures, sound and logs in shots/pc, then checked
 make test-qemu    # the RG280V build runs the same script under qemu-mipsel (shots/mips); pictures compared with the PC's
 make test-first  # the first run as a newcomer, cards on, to a WAV (shots/first); make test runs it too
-make pictures     # make test, then its M2, M3 and M4 pictures into pictures/ (m2-*, m3-*, m4-*), and a -view copy of every picture there
+make pictures     # make test, then its M2, M3, M4 and FX pictures into pictures/ (m2-*, m3-*, m4-*, fx-*), and a -view copy of every picture there
 ```
 
 The script (`SCRIPT` in the Makefile) goes through Band (energy up, down to Bass, its level down, Bass alone, Bass
 left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A; R1 held; then a take: L1, Y, X, L1,
 Start keeps it), back to Band (L1 catches), then Compose (Bass alone, all back, Pad left out, Bass's notes, a note put
-in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Pads (Catch 2 on pad 1; back in Compose
-every part but the drums left out; pad 2 just the drums; both started; L1 records song part A; pad 1 stopped; L1 keeps
+in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Catch 2's Bass effects (Right: chorus added,
+its amount and rate changed, ping-pong echo added from the list, Y heard alone through them, Volume - to 95%, B), then Pads (Catch 2 on pad 1; back in Compose
+every part but the drums left out; pad 2 just the drums, B: a phaser on its drums; both started; L1 records song part A; pad 1 stopped; L1 keeps
 it, 2 bars), then Song (Start plays and stops it, Make WAV, `wav` in MD_PRESS waits until it's made, Y plays it and
 stops it), then Help on Compose (Note length, down through Save, New song, Open, Motion to calm, First-run tips, Sleep)
 and Quit. The first-run cards are off in this run (`MD_TIPS=0`). Both runs use
@@ -250,11 +282,12 @@ test runs with `MD_STILL=1`, which holds the live readings (meters, beat, the ba
 RG280V build draw the same. In the same way a catch made with `MD_STILL` comes from a band of its own, with the same settings, run off the clock for
 5 bars, and a Chords take is set onto the beat, so both builds catch the same notes. With `MD_SOUND_CHECK=1` the app first gets every sampled sound in the
 set ready and plays a note of each (a kick and snare for the kits), logging each one's peak and the memory they all
-take. `tools/check_run.py` checks the 105 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
+take. `tools/check_run.py` checks the 139 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
 Bass alone and left out, the chords Am and Cmaj7, the take kept, the catch, Compose's solo, leave-out, note and undo,
 Motion calm, Quit and "quit: closed") the pads, the recording and the saves, with nothing stuck or
 crashed, that drawing only the changed areas gave the same picture as drawing it whole, that the timing log has its
-lines (Compose, Compose notes, Chords take, Pads and Song among them) and summary, that the WAV made is valid, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
+lines (Compose, Compose notes, Chords take, Pads, Song and Effects among them, and the Volume key's line) and
+summary, the effects added (and that the WAV was made with all 3 working, none left out), that the WAV made is valid, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
 ASan reports would end the run with an error.
 
 Settings for checking by hand: `MD_PRESS="wait:1,L2,+Right,Y,-Right"` presses buttons by itself (a name presses and
@@ -300,4 +333,4 @@ the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the
 `md-lite.pack`. Connect the
 RG280V to the PC, open **Apps**, copy `md-lite.opk` into it, unplug, and start **Music Director Lite** from the menu.
 It sits beside the full app (a different file name) and doesn't use the full app's sample pack.
-In M5 it is 8.0 MB (7,970,816 bytes), nearly all of it the sound set.
+In FX it is 8.0 MB (8,003,584 bytes), nearly all of it the sound set.

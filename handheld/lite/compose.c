@@ -630,6 +630,9 @@ static void comp_press1(int b, double t)
         CP.cur = c ? c->sh.loop_start : 0;
         lite_log("compose: %s notes", LITE_PART[CP.lane].name);
         lite_mark_all();
+    } else if (b == B_RIGHT && CP.sel > 0) {   /* the part's effects (effects.c) */
+        comp_stop();
+        fx_open(T_COMPOSE, CP.ci, -1, CP.lanes, CP.nl, CP.sel - 1, t);
     } else if (b == B_A) { CP.sel = 1; lite_mark_all(); }
     else if (b == B_B && CP.sel > 0) { CP.sel = 0; lite_mark_all(); }
 }
@@ -737,7 +740,7 @@ static void draw_rows(UiCanvas *c, const CNotes *n0)
     for (r = 0; r < CP.nl; r++) {
         int k = CP.lanes[r], y = row_y(r), sel = CP.sel == r + 1, kept = (int)(CP.keep >> k & 1), heard = CP.solo >= 0 ? CP.solo == k : kept;
         uint32_t col = LITE_PART[k].col, nc = heard ? col : ui_mix(col, C_PANEL, 30);
-        int lo = 999, hi = -999, b;
+        int lo = 999, hi = -999, b, eff_w;
         if (!lite_vis(c, 4, y, W - 8, ROWH)) continue;
         ui_round(c, 4, y, W - 8, ROWH - 2, 3, sel ? C_PANEL2 : C_PANEL);
         if (sel) ui_rframe(c, 4, y, W - 8, ROWH - 2, 1, C_CREAM);
@@ -760,6 +763,17 @@ static void draw_rows(UiCanvas *c, const CNotes *n0)
             if (xx + ww > TX + TW) ww = TX + TW - xx;
             yy = k == MD_LAY_DRUMS ? y + 3 + drum_row(x->drum) * (hh - 1) / 5 : y + 3 + (hi - x->m) * (hh - 2) / (hi - lo);
             ui_fill(c, xx, yy, ww, 2, nc);
+        }
+        {   /* its effects, over the row's end: the way in (Right) when it's picked, and how many it has */
+            int nf = fx_count(CP.ci, k);
+            if (sel || nf) {
+                char fs[16];
+                snprintf(fs, sizeof fs, nf ? "FX %d" : "FX", nf);
+                if (sel) strcat(fs, " " UI_RIGHT);
+                eff_w = ui_text_w(F_B9B, fs) + 8;
+                ui_round(c, W - 8 - eff_w, y + 3, eff_w, ROWH - 8, 2, nf ? ui_mix(col, C_PANEL, 70) : C_BG);
+                ui_text(c, W - 4 - eff_w, y + 3 + lite_dy(F_B9B, ROWH - 8), F_B9B, nf ? C_DARK : C_GOLD, fs);
+            }
         }
     }
     if (CP.ph_px >= 0 && lite_vis(c, CP.ph_px, ROW0, 1, ROWH * CP.nl))
@@ -868,12 +882,22 @@ const char *comp_hints(char *h, size_t n)
     else if (CP.edit && CP.r1) snprintf(h, n, UI_EM "Y" UI_EN " delete|" UI_EM "X" UI_EN " undo|" UI_EM "A" UI_EN " paste|" UI_EM "B" UI_EN " back");
     else if (CP.edit) snprintf(h, n, UI_EM "B" UI_EN UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN " notes|" UI_EM UI_TRL UI_TRR UI_EN " move|" UI_EM "R1" UI_EN " more|" UI_EM "Start" UI_EN " %s", CP.listen ? "stop" : "play");
     else if (CP.sel == 0) snprintf(h, n, UI_EM UI_TRL UI_TRR UI_EN " catch|" UI_EM UI_TRD UI_EN " parts|" UI_EM "Start" UI_EN " %s|" UI_EM "L1" UI_EN " catch", CP.listen ? "stop" : "play");
-    else snprintf(h, n, UI_EM "Y" UI_EN " alone|" UI_EM "X" UI_EN " %s|" UI_EM "A" UI_EN " notes|" UI_EM "Start" UI_EN " %s",
+    else snprintf(h, n, UI_EM "Y" UI_EN " alone|" UI_EM "X" UI_EN " %s|" UI_EM "A" UI_EN " notes|" UI_EM UI_TRR UI_EN " effects|" UI_EM "Start" UI_EN " %s",
                   CP.keep >> CP.lanes[CP.sel - 1] & 1 ? "leave out" : "back in", CP.listen ? "stop" : "play");
     return h;
 }
 
 int comp_current(void) { return CP.ci; }
+
+int comp_part_notes(int ci, int lane, MdNote *out, int max, int *loop_start, int *loop_len)
+{
+    CNotes *c = cn(ci);
+    int i, n = 0;
+    if (!c) return 0;
+    for (i = 0; i < c->n && n < max; i++) if (c->ev[i].lane == lane) out[n++] = c->ev[i];
+    *loop_start = c->sh.loop_start; *loop_len = c->sh.loop_len;
+    return n;
+}
 
 int comp_kept_notes(int ci, MdNote *out, int max, int *loop_start, int *loop_len)
 {

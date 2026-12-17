@@ -502,6 +502,11 @@ static void sound_open(void)
         return;
     }
     md_set_output(g_eng, 1, 0);   /* the handheld's own last stage */
+    if (md_fx_reserve(g_eng)) lite_log("effects: no memory for them, so the parts play dry");
+    else {   /* the live limit: past it, the extra effects play dry (a WAV has them all) */
+        md_fx_limit(g_eng, MD_FX_LIVE_LIMIT);
+        lite_log("effects: ready, %d live at most", MD_FX_LIVE_LIMIT);
+    }
     lite_log("sound: %d Hz, buffer %d frames (%.0f ms), 64 voices, SDL sound driver %s", have.freq, have.samples,
              1000.0 * have.samples / have.freq, SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?");
 }
@@ -636,6 +641,7 @@ double lite_heard_step(void)
 /* ------------------------------------------------------------------ the timing log (md-lite-timing.txt) */
 
 static FILE *g_tlog;
+static double g_last_load;
 static double g_tl_start, g_tl_next;
 static int g_tl_lines;
 typedef struct { int frames; double draw, draw_worst; long px; } FrameStats;
@@ -673,6 +679,7 @@ static void timing_tick(double t)
     lite_lock(); c = g_cb; g_cb.busy = g_cb.worst = 0; g_cb.calls = g_cb.gaps = 0; lite_unlock();
     load = 100.0 * c.busy / (secs > 0 ? secs : 1);
     worst = 100.0 * c.worst / buf;
+    g_last_load = load;
     if (g_dev) {
         if (load > 75 && !Lite.calm_auto) { Lite.calm_auto = 1; quiet = 0; lite_log("motion: calm (sound load %.0f%%)", load); lite_mark_all(); }
         else if (Lite.calm_auto && load < 60 && ++quiet >= 3) { Lite.calm_auto = 0; lite_log("motion: full again"); lite_mark_all(); }
@@ -693,6 +700,15 @@ static void timing_tick(double t)
     }
     memset(&g_fs, 0, sizeof g_fs);
 }
+
+/* a line of its own in the timing log (the Volume keys: whether they reach the app at all) */
+static void timing_note(double t, const char *what)
+{
+    lite_log("key: %s", what);
+    if (g_tlog && g_tl_lines < 7200) { fprintf(g_tlog, "%5.0f s  %s (%s)\n", t - g_tl_start, what, lite_screen_name()); fflush(g_tlog); g_tl_lines++; }
+}
+
+double lite_sound_load(void) { return g_last_load; }
 
 static void timing_close(void)
 {
@@ -795,6 +811,8 @@ static int key_button(SDL_Keycode k)   /* the RG280V's buttons arrive as these k
     case SDLK_LCTRL: return B_A; case SDLK_LALT: return B_B; case SDLK_SPACE: return B_X; case SDLK_LSHIFT: return B_Y;
     case SDLK_TAB: return B_L1; case SDLK_BACKSPACE: return B_R1; case SDLK_PAGEUP: return B_L2; case SDLK_PAGEDOWN: return B_R2;
     case SDLK_RETURN: return B_START; case SDLK_ESCAPE: return B_SELECT;
+    case SDLK_VOLUMEUP: case SDLK_KP_PLUS: case SDLK_EQUALS: return B_VOLUP;   /* (on a PC: + and -) */
+    case SDLK_VOLUMEDOWN: case SDLK_KP_MINUS: case SDLK_MINUS: return B_VOLDN;
     default: return -1;
     }
 }
@@ -813,7 +831,7 @@ static int g_auto_wav, g_shot;
 static int g_auto_rel = -1;
 static void auto_press(double t)
 {
-    static const char *names[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select" };
+    static const char *names[B_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Start", "Select", "VolUp", "VolDown" };
     char tok[32];
     const char *nm;
     int n = 0, i;
@@ -847,6 +865,7 @@ static void auto_press(double t)
     for (i = 0; i < B_COUNT; i++) if (!strcmp(nm, names[i])) {
         lite_log("auto: %s", tok);
         if (tok[0] == '-') { on_release(i, t); return; }
+        if (i == B_VOLUP || i == B_VOLDN) timing_note(t, i == B_VOLUP ? "Volume + pressed" : "Volume - pressed");
         if (g_auto_rel >= 0) { on_release(g_auto_rel, t); g_auto_rel = -1; }
         on_press(i, t);
         if (tok[0] != '+') { g_auto_rel = i; g_auto_rel_t = t + 0.6; }
@@ -931,6 +950,8 @@ int main(int argc, char **argv)
                 if (ev.type == SDL_QUIT) Lite.quit = 1;
                 if (ev.type == SDL_WINDOWEVENT && (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || ev.window.event == SDL_WINDOWEVENT_EXPOSED)) { fit_output(); lite_mark_all(); }
                 if (ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) continue;
+                if (ev.type == SDL_KEYDOWN && !ev.key.repeat && (ev.key.keysym.sym == SDLK_VOLUMEUP || ev.key.keysym.sym == SDLK_VOLUMEDOWN))
+                    timing_note(t, ev.key.keysym.sym == SDLK_VOLUMEUP ? "Volume + pressed" : "Volume - pressed");   /* do they reach the app? */
                 if ((b = key_button(ev.key.keysym.sym)) < 0) continue;
                 if (ev.type == SDL_KEYUP) { on_release(b, t); continue; }
                 if (ev.key.repeat && (b > B_RIGHT || Lite.tab == T_CHORDS)) continue;   /* only the D-pad repeats, and not on Chords (held there: a chord change) */

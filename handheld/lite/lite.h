@@ -9,12 +9,14 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "M5"
+#define LITE_BUILD "FX"
 #define W 320
 #define H 240
 
 /* The buttons, as the RG280V sends them (keys on a PC: see key_button in main.c) */
-enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_COUNT };
+enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT,
+       B_VOLUP, B_VOLDN,   /* the Volume keys, if they reach the app (the Effects page: the part's level) */
+       B_COUNT };
 
 /* The five tabs, in the strip's order. Lite opens on Band. */
 enum { T_CHORDS, T_BAND, T_COMPOSE, T_PADS, T_SONG, T_COUNT };
@@ -102,6 +104,22 @@ int comp_current(void);                  /* the catch Compose shows (md_song_cat
 /* catch ci's notes as Compose has them (with its edits), only the kept parts; its loop. Returns how many. */
 int comp_kept_notes(int ci, MdNote *out, int max, int *loop_start, int *loop_len);
 void comp_reload(void);                  /* the song changed under it (another song opened): the catches again */
+/* catch ci's notes of one part, as Compose has them (with its edits); its loop. Returns how many. */
+int comp_part_notes(int ci, int lane, MdNote *out, int max, int *loop_start, int *loop_len);
+
+/* effects.c: the Effects page (milestone FX), over Compose or Pads (from: T_COMPOSE or T_PADS; pad -1 from Compose).
+   lanes: the parts it can show (MdLayer), li the one first shown. */
+void fx_open(int from, int ci, int pad, const int *lanes, int nl, int li, double t);
+int fx_is_open(void);
+int fx_from(void);                       /* the tab it's over, -1 when closed */
+void fx_close(void);
+void fx_reset(void);                     /* another song: closed without touching the old one */
+void fx_press(int b, double t);
+void fx_release(int b, double t);
+int fx_tick(double t);
+void fx_draw(UiCanvas *c);
+const char *fx_hints(char *buf, size_t n);
+int fx_count(int ci, int lane);          /* effects on that part of catch ci */
 
 /* pads.c: the Pads tab and recording the song */
 void pads_init(void);
@@ -115,6 +133,8 @@ const char *pads_hints(char *buf, size_t n);
 int pads_recording(void);
 unsigned pads_parts_of(const char *name, int nth);                /* 0 no, 1 counting in, 2 recording */
 int pads_playing(void);
+unsigned pads_parts(int pad);            /* the parts a pad plays (bit per MdLayer), 0 for an empty pad */
+int pads_catch(int pad);                 /* its catch (md_song_catch index), -1 for an empty pad */
 void lite_init(double t);                /* after the sound has started */
 void lite_press(int b, double t);        /* a button pressed */
 void lite_release(int b, double t);      /* and let go of */
@@ -172,6 +192,7 @@ int lite_save_now(const char *why);
 const char *lite_song_file(void);        /* the file it's saved in (its name, in the home folder) */
 const char *lite_song_text(size_t *len); /* the song as last saved (the backup's text), NULL if none */
 const char *lite_home(void);
+double lite_sound_load(void);            /* the sound's share of the chip in the last second, % (the timing log's) */
 /* Help's songs: Lite's songs in the home folder (newest first), opening one, or a new one. 0 done. */
 int lite_song_list(char names[][64], int max);
 int lite_open_song(const char *file);    /* NULL: a new song */

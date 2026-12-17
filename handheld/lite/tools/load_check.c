@@ -2,7 +2,7 @@
  * with md-core's md_song_load and plays its pads and song from that, so this does the same and prints what it finds:
  * the catches, the pads (each one's catch and the parts it plays) and the song's parts.
  *
- *   load_check <song.json> [<pads wanted> [<song parts wanted>]]
+ *   load_check <song.json> [<pads wanted> [<song parts wanted> [<effects wanted on the pads' parts>]]]
  *
  * Exits 1 if it doesn't load, or if the counts given aren't what it holds. Plain C99, md-core unchanged. */
 #include <stdio.h>
@@ -18,7 +18,7 @@ int main(int argc, char **argv)
     long n;
     MdSong *s;
     MdSongInfo inf;
-    int i, pads = 0, bad = 0;
+    int i, pads = 0, bad = 0, nfx = 0;
     if (argc < 2) { fprintf(stderr, "load_check <song.json> [pads [parts]]\n"); return 2; }
     if (!(f = fopen(argv[1], "rb"))) { perror(argv[1]); return 1; }
     fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -42,6 +42,15 @@ int main(int argc, char **argv)
         printf("  pad %d: %s, %d bars, parts", i + 1, ci.name ? ci.name : "?", ci.bars);
         for (k = 0; k < 8; k++) if (lanes >> k & 1) printf(" %s", md_layer_name((MdLayer)k));
         printf("\n");
+        for (k = 0; k < 8; k++) if (lanes >> k & 1) {   /* the handheld's effects (milestone FX: the catch's hhFx) */
+            MdFxChain fc;
+            int q;
+            if (!md_song_catch_fx(s, pi.catch_index, k, &fc)) continue;
+            printf("    %s effects, level %.2f:", md_layer_name((MdLayer)k), fc.level);
+            for (q = 0; q < fc.n; q++) printf(" %s (%.2f %.2f %.2f)", md_fx_key(fc.slot[q].type), fc.slot[q].p[0], fc.slot[q].p[1], fc.slot[q].p[2]);
+            printf("\n");
+            nfx += fc.n;
+        }
         pads++;
     }
     printf("  song: \"%s\"", inf.order);
@@ -49,6 +58,7 @@ int main(int argc, char **argv)
     printf(", %d bars to play\n", inf.song_bars);
     if (argc > 2 && pads != atoi(argv[2])) { printf("load_check: %d pads, wanted %s\n", pads, argv[2]); bad = 1; }
     if (argc > 3 && (int)strlen(inf.order) != atoi(argv[3])) { printf("load_check: %d song parts, wanted %s\n", (int)strlen(inf.order), argv[3]); bad = 1; }
+    if (argc > 4 && nfx != atoi(argv[4])) { printf("load_check: %d effects on the pads' parts, wanted %s\n", nfx, argv[4]); bad = 1; }
     md_song_free(s);
     free(text);
     return bad;

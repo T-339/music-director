@@ -1211,6 +1211,12 @@ void lite_press(int b, double t)
         lite_mark_all();
         return;
     }
+    if (fx_is_open() && Lite.tab == fx_from()) {   /* the Effects page takes the buttons but the tabs, Help and recording */
+        if (b == B_L2 || b == B_R2) fx_close();
+        else if (b == B_L1) { if (pads_recording()) pads_l1(t); return; }
+        else if (b != B_SELECT) { fx_press(b, t); lite_mark(0, H - HINT_H, W, HINT_H); return; }
+    }
+    if (b == B_VOLUP || b == B_VOLDN) return;   /* only the Effects page uses them */
     switch (b) {
     case B_L2: go_tab(Lite.tab - 1, t); return;
     case B_R2: go_tab(Lite.tab + 1, t); return;
@@ -1241,6 +1247,7 @@ void lite_press(int b, double t)
 void lite_release(int b, double t)
 {
     g_now = t;
+    if (fx_is_open() && Lite.tab == fx_from() && !Lite.help) { fx_release(b, t); lite_mark(0, H - HINT_H, W, HINT_H); return; }
     if (b >= 0 && b < B_COUNT && !Lite.help && Lite.tab == T_CHORDS) { release_chords(b, t); return; }
     if (b >= 0 && b < B_COUNT && Lite.tab == T_COMPOSE) comp_release(b, t);
     if (b >= 0 && b < B_COUNT) CH.held[b] = 0;
@@ -1268,6 +1275,7 @@ int lite_tick(double t)
     moving |= comp_tick(t);   /* (the catch's playhead runs on whichever tab) */
     moving |= pads_tick(t);   /* (recording the song carries on on any tab) */
     moving |= song_tick(t);   /* (and a WAV being made) */
+    moving |= fx_tick(t);
     moving |= tips_tick(t);
     moving |= fly_tick(t);
     if (g_toast.on && t - g_toast.t0 >= TOAST_S) { g_toast.on = 0; lite_mark(g_toast.x, TOAST_Y, g_toast.w, TOAST_H); }
@@ -1277,6 +1285,7 @@ int lite_tick(double t)
 const char *lite_screen_name(void)
 {
     if (Lite.help) return "Help";
+    if (fx_is_open() && Lite.tab == fx_from()) return "Effects";
     if (Lite.tab == T_COMPOSE && comp_in_notes()) return "Compose notes";
     if (Lite.tab == T_CHORDS && TK.rec) return "Chords take";
     if (Lite.tab == T_PADS && pads_recording()) return pads_recording() == 1 ? "Pads count-in" : "Pads recording";
@@ -1293,6 +1302,7 @@ void lite_song_reset(void)
     memset(BD.snd, 0, sizeof BD.snd);
     BD.kit = 0; BD.sel = 0;
     TK.n = 0; TK.rec = 0;
+    fx_reset();
     band_init();
     comp_reload();
     pads_refresh();
@@ -1306,6 +1316,7 @@ void lite_draw(UiCanvas *c)
     tab_strip(c);
     if (Lite.tab == T_BAND) draw_band(c);
     else if (Lite.tab == T_CHORDS) draw_chords(c);
+    else if (fx_is_open() && Lite.tab == fx_from()) fx_draw(c);
     else if (Lite.tab == T_COMPOSE) comp_draw(c);
     else if (Lite.tab == T_PADS) pads_draw(c);
     else if (Lite.tab == T_SONG) song_draw(c);
@@ -1315,6 +1326,9 @@ void lite_draw(UiCanvas *c)
     if (Lite.help) {
         help_overlay(c);
         hints(c, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " back");
+    } else if (fx_is_open() && Lite.tab == fx_from()) {
+        char h[200];
+        hints(c, fx_hints(h, sizeof h));
     } else if (Lite.tab == T_BAND) {
         if (BD.sel >= R_PART0) {
             char h[160];

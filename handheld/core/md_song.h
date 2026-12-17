@@ -75,7 +75,8 @@ void md_song_set_stars(MdSong *s, int catch_index, int stars);
 void md_song_set_pad_fx(MdSong *s, int pad, const MdPadFx *fx);   /* applies from the pad's next notes */
 /* The handheld's effects on a part (lane, MdLayer) of a catch: its chain (milestone FX of Lite; saved as the catch's
  * hhFx, which the phone leaves out). A pad's catch and the catch listened to in Compose are copies of the catch, so they
- * carry its chain as it was when they were made. md_song_catch_fx returns 1 if the part has one. Heard from the part's
+ * carry its chain as it was when they were made; a song's sections play the chain of the catch they came from, as it is
+ * now, while that catch exists. md_song_catch_fx returns 1 if the part has one. Heard from the part's
  * next notes, once md_fx_reserve has been called on the player's engine (else everything plays as the phone plays it). */
 int md_song_catch_fx(const MdSong *s, int catch_index, int lane, MdFxChain *out);
 int md_song_set_catch_fx(MdSong *s, int catch_index, int lane, const MdFxChain *fx);

@@ -16,6 +16,11 @@ through this, a step at a time (1/6 to 6/6), and slide away as each is done.
 - **Pads**: 16 pads. A on an empty pad puts the catch there with the parts you kept. A starts or stops a pad on the
   bar, Y at once, X twice clears it. **L1 records the song** (4-3-2-1, then a red border); L1 again keeps it as the
   next part (A, B, C...).
+- **Effects** (Compose: Right on a part; Pads: B on a pad): up to 4 effects on that part, the same in both places
+  (a catch takes them onto its pad). A adds or swaps one (from a list of 30, each with its cost; Left/Right there:
+  Subtle, Classic, Wild), X takes it away, Left/Right its main setting, R1 held the others, Y hears the part alone
+  through them, Volume +/- the part's level. The right side shows the sound's load and how many effects are in use
+  against the live limit (6).
 - **Song**: the parts in order. Start plays it, A plays from a part, X twice takes one out. **Make WAV** (the last
   row): A makes it, B cancels, Y plays it back.
 
@@ -42,4 +47,8 @@ First-run tips (skip, or show again), Sleep (the power button wakes it) and Quit
 - Compose's note edits are saved only once that catch is on a pad.
 - Song parts can be taken out but not moved; up to 8 parts (A to H). Y plays back WAVs up to about 8 minutes.
 - Help's Open lists Lite's own songs only (not the full app's).
+- Effects: each one's cost and the live limit of 6 were measured under QEMU, not on the device. Whether the Volume
+  keys reach the app is unknown: each press is written in the timing log ("Volume + pressed"), so the log will say.
+  If they don't, R1 + Left/Right on the Effects page's top row sets the part's level. The phone and the full app play
+  a song's parts without Lite's effects (dry).
 - A WAV made on the PC and one made on the RG280V differ very slightly in their numbers (the pictures are the same).

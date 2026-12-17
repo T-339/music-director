@@ -17,44 +17,53 @@ import sys
 
 # What each picture of the script (the Makefile's SCRIPT) shows
 PICTURES = [
-    "Band as it opens (Energy picked)", "Energy up to 40%", "Style picked", "Tempo picked", "Key picked", "Kit picked",
-    "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Bass back in",
-    "A: Bass's next sound (Finger bass)", "Chords", "Y: i (Am) sounding",
-    "Am let go", "Right held: 7th lit", "A with Right held: III (Cmaj7) sounding", "Cmaj7 let go", "Right let go",
-    "R1 held: the upper chords", "R1 let go",
-    # M2: a Chords take, a band catch, Compose
-    "L1: a take recording (REC)", "the take's message gone", "Y: Am in the take", "Am let go", "X: Bdim in the take",
-    "Bdim let go", "L1: the take stopped, Start keeps it", "its message gone", "Start: kept as Chords 1, Caught!",
-    "Caught! gone", "Band again", "L1: Catch 2 caught, Caught!", "Caught! gone", "Compose: Catch 2, its name picked",
-    "Drums picked", "Bass picked", "Y: Bass alone, playing", "Y: all the kept parts", "Pad picked", "X: Pad left out",
-    "Bass picked", "A: Bass's notes", "Right: the line on step 1", "Right: step 2",
-    "B held and let go: a note, grown, the line moved on", "R1 held: the second layer", "R1 + X: undone",
-    "Undone gone", "R1 let go", "R1 held again", "R1 + B: back to the parts", "Up: Drums picked", "Up: the name picked",
-    "Right: Chords 1 (the older catch)", "Start: Chords 1 plays",
-    # M3: pads and recording the song
-    "Start: it stops", "Left: Catch 2", "R2: Pads", "A: Catch 2 on pad 1 (5 parts), its message", "the message gone",
-    "L2: Compose", "Drums picked", "Bass picked", "X: Bass left out", "Pad picked", "Arp picked", "X: Arp left out",
-    "Lead picked", "X: Lead left out", "Rising picked", "X: Rising left out (only Drums kept)", "R2: Pads",
-    "Right: pad 2 picked", "A: pad 2 has only the drums, its message", "the message gone", "Left: pad 1 picked",
+    "Band as it opens (Energy picked)", "Energy up to 40%", "Style picked", "Tempo picked", "Key picked",
+    "Kit picked", "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Bass back in",
+    "A: Bass's next sound (Finger bass)", "Chords", "Y: i (Am) sounding", "Am let go", "Right held: 7th lit",
+    "A with Right held: III (Cmaj7) sounding", "Cmaj7 let go", "Right let go", "R1 held: the upper chords",
+    "R1 let go", "L1: a take recording (REC)", "the take's message gone", "Y: Am in the take", "Am let go",
+    "X: Bdim in the take", "Bdim let go", "L1: the take stopped, Start keeps it", "its message gone",
+    "Start: kept as Chords 1, Caught!", "Caught! gone", "Band again", "L1: Catch 2 caught, Caught!", "Caught! gone",
+    "Compose: Catch 2, its name picked", "Drums picked", "Bass picked", "Y: Bass alone, playing",
+    "Y: all the kept parts", "Pad picked", "X: Pad left out", "Bass picked", "A: Bass's notes",
+    "Right: the line on step 1", "Right: step 2", "B held and let go: a note, grown, the line moved on",
+    "R1 held: the second layer", "R1 + X: undone", "Undone gone", "R1 let go", "R1 held again",
+    "R1 + B: back to the parts", "Up: Drums picked", "Up: the name picked", "Right: Chords 1 (the older catch)",
+    "Start: Chords 1 plays", "Start: it stops", "Left: Catch 2", "Down: Drums picked, FX on its row",
+    "Down: Bass picked", "Right: Bass's effects, slot 1 empty", "A: the list of effects, Chorus first",
+    "A: Chorus added (Classic), its message", "the message gone", "Right: Amount 55%",
+    "R1 held: the second and third settings", "R1 + Right: Rate 40%", "R1 let go", "Down: slot 2 (empty) picked",
+    "A: the list again", "Down: Flanger", "Down: Phaser", "Down: Drive", "Down: Filter", "Down: Echo",
+    "Down: Ping-pong echo", "A: Ping-pong echo added, its message", "the message gone",
+    "Y: Bass alone through its effects, playing", "Y: it stops", "Volume -: Bass level 95%, its message",
+    "the message gone", "B: back to Compose, Bass has FX 2", "Up: Drums picked", "Up: the name picked", "R2: Pads",
+    "A: Catch 2 on pad 1 (5 parts), its message", "the message gone", "L2: Compose", "Drums picked", "Bass picked",
+    "X: Bass left out", "Pad picked", "Arp picked", "X: Arp left out", "Lead picked", "X: Lead left out",
+    "Rising picked", "X: Rising left out (only Drums kept)", "R2: Pads", "Right: pad 2 picked",
+    "A: pad 2 has only the drums, its message", "the message gone", "B: pad 2's effects (Drums)",
+    "A: the list of effects", "Down: Flanger", "Down: Phaser", "A: Phaser added, its message", "the message gone",
+    "B: back to Pads, pad 2's Drums has FX 1", "Left: pad 1 picked",
     "after the count-in: recording part A, pads 1 and 2 playing, the red border", "Left: pad 1 picked",
-    "A: pad 1 stopped at the bar",
-    "L1: the take kept, Song part A: 2 bars", "its message gone",
-    # M4: the song, the WAV, Help
+    "A: pad 1 stopped at the bar", "L1: the take kept, Song part A: 2 bars", "its message gone",
     "R2: Song, part A's two pads in their parts' colours, Make WAV", "Start: the song plays", "its playhead",
-    "Start: it stops", "Down: Make WAV picked", "A: the WAV made, its waveform, Saved to SD card", "the message gone",
-    "Y: the WAV plays", "Y: it stops", "L2: Pads", "L2: Compose",
-    "Help on Compose", "Help: Note length picked", "Help: Note length 1/4", "Help: Save picked",
-    "Help: New song picked", "Help: Open picked", "Help: Motion picked", "Help: Motion calm",
-    "Help: First-run tips picked", "Help: Sleep picked", "Help: Quit picked",
+    "Start: it stops", "Down: Make WAV picked", "A: the WAV made, its waveform, Saved to SD card",
+    "the message gone", "Y: the WAV plays", "Y: it stops", "L2: Pads", "L2: Compose", "Help on Compose",
+    "Help: Note length picked", "Help: Note length 1/4", "Help: Save picked", "Help: New song picked",
+    "Help: Open picked", "Help: Motion picked", "Help: Motion calm", "Help: First-run tips picked",
+    "Help: Sleep picked", "Help: Quit picked",
 ]
 # The pictures kept in pictures/. The M1 and MS ones (m1-*.png, m-ms-*.png) stay as those builds made them.
-KEEP = [(22, "m2-chords-take.png"), (30, "m2-chords-kept.png"), (33, "m2-band-caught.png"), (35, "m2-compose.png"),
-        (38, "m2-compose-alone.png"), (41, "m2-compose-out.png"), (43, "m2-notes.png"), (46, "m2-notes-placed.png"),
-        (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"),
-        (60, "m3-pads-placed.png"), (72, "m3-compose-drums-kept.png"), (76, "m3-pads-drums.png"),
-        (78, "m3-pads-recording.png"), (81, "m3-pads-take-kept.png"),
-        (83, "m4-song.png"), (85, "m4-song-playing.png"), (88, "m4-wav-saved.png"), (90, "m4-wav-playing.png"),
-        (94, "m4-help-compose.png"), (101, "m4-help-motion-calm.png")]
+KEEP = [
+    (22, "m2-chords-take.png"), (30, "m2-chords-kept.png"), (33, "m2-band-caught.png"), (35, "m2-compose.png"),
+    (38, "m2-compose-alone.png"), (41, "m2-compose-out.png"), (43, "m2-notes.png"), (46, "m2-notes-placed.png"),
+    (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"), (60, "fx-compose-row.png"),
+    (61, "fx-page.png"), (62, "fx-list.png"), (66, "fx-r1.png"), (78, "fx-two.png"), (79, "fx-listen.png"),
+    (81, "fx-level.png"), (83, "fx-compose-back.png"), (87, "m3-pads-placed.png"), (99, "m3-compose-drums-kept.png"),
+    (103, "m3-pads-drums.png"), (104, "fx-pads-page.png"), (107, "fx-pads-list.png"), (109, "fx-pads-phaser.png"),
+    (110, "fx-pads-panel.png"), (112, "m3-pads-recording.png"), (115, "m3-pads-take-kept.png"), (117, "m4-song.png"),
+    (119, "m4-song-playing.png"), (122, "m4-wav-saved.png"), (124, "m4-wav-playing.png"),
+    (128, "m4-help-compose.png"), (135, "m4-help-motion-calm.png"),
+]
 LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
              "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed",
              "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play",
@@ -67,7 +76,12 @@ LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass lef
              "pads: counting in to record song part A", "pads: recording song part A", "pads: pad 1 stops",
              "pads: recorded song part A, 2 bars", "save: ",
              "song: playing from part 1 (A)", "song: stopped", "wav: saved Music/lite-001.wav", "wav: playing ",
-             "wav: played back to", "song: a new song, to be saved as music-director-lite-1.json")
+             "wav: played back to", "song: a new song, to be saved as music-director-lite-1.json",
+             # FX: effects in Compose and on Pads, heard in the WAV
+             "effects: ready, 6 live at most", "effects: Bass on Catch 2", "effects: Bass slot 1 Chorus (Classic)",
+             "effects: Bass slot 1 Chorus Amount 55%", "effects: Bass slot 2 Ping-pong echo (Classic)",
+             "effects: Bass alone, with its 2 effects", "key: Volume - pressed", "effects: Bass level 95%",
+             "effects: Drums on Pad 2", "effects: Drums slot 1 Phaser (Classic)", "wav: effects: up to 3 working at once, 0 left out")
 
 
 def main():
@@ -104,10 +118,12 @@ def main():
     if os.path.exists(tpath):
         tl = open(tpath, encoding="utf-8").read().splitlines()
         secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song", "Help", "notes", "take",
-                                                       "count-in", "recording"))]
-        for scr in ("Compose", "Compose notes", "Chords take", "Pads", "Pads count-in", "Pads recording", "Song"):   # the new screens are in the log too
+                                                       "count-in", "recording", "Effects"))]
+        for scr in ("Compose", "Compose notes", "Chords take", "Pads", "Pads count-in", "Pads recording", "Song", "Effects"):   # the new screens are in the log too
             if not any(l.strip().endswith(scr) for l in secs):
                 bad.append(f"the timing log has no line for {scr}")
+        if not any("Volume - pressed" in l for l in tl):
+            bad.append("the timing log has no line for the Volume key")
         summary = [l for l in tl if l.startswith("SUMMARY")]
         print(f"timing log: {len(secs)} lines a second; {summary[0] if summary else 'no summary'}")
         if not secs or not summary:

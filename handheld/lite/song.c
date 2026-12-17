@@ -155,6 +155,8 @@ static void *export_run(void *arg)
     int16_t *s16 = NULL;
     long done = 0, total;
     float colpk = 0;
+    MdStats st;
+    int fx_most = 0;
     int col = 0, ok = 0;
     struct timespec t_start;
     (void)arg;
@@ -169,6 +171,7 @@ static void *export_run(void *arg)
         snprintf(EX.err, sizeof EX.err, "out of memory"); goto out;
     }
     md_set_output(e, 1, 0);   /* the handheld's own last stage, as heard */
+    if (md_fx_reserve(e)) lite_log("wav: no memory for the effects, so they're left out");   /* else every one, no limit */
     md_player_song(p, 0);
     if (!(f = fopen(EX.part, "wb"))) { snprintf(EX.err, sizeof EX.err, "couldn't make the file"); lite_log("wav: %s: %s", EX.part, strerror(errno)); goto out; }
     {   /* the header, with the sizes it will have */
@@ -187,6 +190,8 @@ static void *export_run(void *arg)
         int n = total - done > 1024 ? 1024 : (int)(total - done), i;
         md_player_run(p, md_time(e) + 0.25);
         md_render(e, buf, n);
+        md_stats(e, &st);
+        if (st.fx_live > fx_most) fx_most = st.fx_live;
         md_output(e, buf, s16, n);
         if (fwrite(s16, 4, (size_t)n, f) != (size_t)n) { snprintf(EX.err, sizeof EX.err, "couldn't write (card full?)"); goto out; }
         for (i = 0; i < n; i++) {   /* the waveform: each column's peak */
@@ -211,6 +216,8 @@ static void *export_run(void *arg)
         }
     }
     if (EX.cancel) goto out;
+    md_stats(e, &st);
+    lite_log("wav: effects: up to %d working at once, %lu left out", fx_most, (unsigned long)st.fx_skipped);
     if (fflush(f) || fsync(fileno(f))) { snprintf(EX.err, sizeof EX.err, "couldn't write (card full?)"); goto out; }
     fclose(f); f = NULL;
     if (rename(EX.part, EX.path)) { snprintf(EX.err, sizeof EX.err, "couldn't name the file"); goto out; }

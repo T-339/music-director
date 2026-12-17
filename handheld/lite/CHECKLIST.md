@@ -21,7 +21,10 @@ Name: ______________________  Date: ____________  Started at: ________
 | 10 | **6/6** **R2** to Song, **Start** plays it | ☐ yes ☐ with help | | |
 | 11 | **6/6** Down to **Make WAV**, **A**, waits for "Saved to SD card" | ☐ yes ☐ with help | | |
 | 12 | **6/6** Plays the WAV with **Y** | ☐ yes ☐ with help | | |
-| 13 | Finds Help (**Select**) and quits from it | ☐ yes ☐ with help | | |
+| 13 | Effects: in Compose, Down to a part and **Right**; **A** adds an effect (say Chorus), **A** again | ☐ yes ☐ with help | | |
+| 14 | Effects: **Left/Right** changes it, **Y** hears the part alone with it, **B** back | ☐ yes ☐ with help | | |
+| 15 | Effects on a pad: on Pads, **B** on a pad, add one, hears it as the pad plays | ☐ yes ☐ with help | | |
+| 16 | Finds Help (**Select**) and quits from it | ☐ yes ☐ with help | | |
 
 Finished at: ________  Whole first run took: ________ minutes
 
@@ -29,7 +32,8 @@ Afterwards, ask them:
 
 - Which card was the least clear? What did they expect to happen?
 - Did anything they pressed do nothing, or something surprising?
-- Did they hear any clicks or drop-outs (especially while making the WAV or switching tabs)?
+- Did they hear any clicks or drop-outs (especially while making the WAV, switching tabs, or with several effects on)?
+- Did the effect pictures help them tell what each effect does?
 - Would they know how to find their WAV on the SD card? (It's in **Music**, as `lite-001.wav`.)
 
 Then copy these off the device (connect it to a PC, open **Home**): `md-lite-timing.txt`, `md-lite.log` and

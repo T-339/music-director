@@ -111,6 +111,8 @@ unsigned pads_parts_of(const char *name, int nth)
 }
 
 int pads_recording(void) { return PD.rec; }
+unsigned pads_parts(int pad) { return pad >= 0 && pad < NPAD && PD.v[pad].has ? PD.v[pad].parts : 0; }
+int pads_catch(int pad) { return pad >= 0 && pad < NPAD && PD.v[pad].has ? PD.v[pad].ci : -1; }
 int pads_playing(void) { return PD.playing != 0; }
 
 static void pads_stop_others(void)   /* a pad starting: the band and a catch being listened to stop */
@@ -272,6 +274,12 @@ void pads_press(int b, double t)
     else if (b == B_Y) { if (PD.v[s].has) press_pad(s, 1, t); }
     else if (b == B_X) clear_pad(s, t);
     else if (b == B_B && PD.rec == 1) pads_l1(t);
+    else if (b == B_B && PD.v[s].has) {   /* the pad's effects (effects.c): its parts, the same chains its catch brought */
+        int lanes[NPART], nl = 0, k;
+        for (k = 0; k < NPART; k++) if (PD.v[s].parts >> k & 1) lanes[nl++] = k;
+        if (nl) fx_open(T_PADS, PD.v[s].ci, s, lanes, nl, 0, t);
+        return;
+    }
     mark_hints();
 }
 
@@ -433,6 +441,10 @@ static void draw_panel(UiCanvas *c)
             }
             ui_round(c, RPX + 6, yy + 3, 5, 7, 1, LITE_PART[k].col);
             ui_text(c, RPX + 14, yy, F_B9M, C_DIM, LITE_PART[k].name);
+            {
+                int nf = fx_count(v->ci, k);
+                if (nf) { snprintf(s, sizeof s, "FX %d", nf); ui_text_right(c, RPX + RPW - 5, yy, F_B9B, C_GOLD, s); }
+            }
             yy += 11; shown++;
         }
     } else {
@@ -493,7 +505,7 @@ const char *pads_hints(char *h, size_t n)
     const PadView *v = &PD.v[PD.sel];
     if (PD.rec) snprintf(h, n, UI_EM "A" UI_EN " start / stop|" UI_EM "Y" UI_EN " at once|" UI_EM "L1" UI_EN " stop recording|" UI_EM "Start" UI_EN " stop all");
     else if (!v->has) snprintf(h, n, UI_EM "A" UI_EN " put your catch here|" UI_EM UI_PAD UI_EN " pick|" UI_EM "L1" UI_EN " record the song");
-    else snprintf(h, n, UI_EM "A" UI_EN " %s on the bar|" UI_EM "Y" UI_EN " at once|" UI_EM "X" UI_EN " clear|" UI_EM "L1" UI_EN " record",
+    else snprintf(h, n, UI_EM "A" UI_EN " %s on the bar|" UI_EM "Y" UI_EN " at once|" UI_EM "X" UI_EN " clear|" UI_EM "B" UI_EN " effects|" UI_EM "L1" UI_EN " record",
                   PD.playing >> PD.sel & 1 ? "stop" : "start");
     return h;
 }

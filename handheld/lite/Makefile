@@ -16,7 +16,7 @@
 
 CORE    = ../core/md_engine.c ../core/md_fx.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
 CORE_H  = ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_band.h ../core/md_json.h
-SRC     = main.c screens.c compose.c pads.c song.c tips.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
+SRC     = main.c screens.c compose.c pads.c song.c tips.c effects.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
 HDR     = lite.h ../screentest/ui_draw.h $(CORE_H)
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I. -I../screentest -I../core
 LIBS    = -lpthread -lrt -lm
@@ -49,8 +49,14 @@ SCRIPT  ?= wait:2,Right,wait:0.8,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,
            -R1,wait:0.6,L1,wait:2.2,Y,wait:1.2,X,wait:1.2,L1,wait:2.4,Start,wait:3,R2,wait:2.5,L1,wait:3,R2,wait:1.5,\
            Down,wait:0.6,Down,wait:0.6,Y,wait:1,Y,wait:1,Down,wait:0.6,X,wait:1,Up,wait:0.6,A,wait:1,Right,wait:0.4,Right,wait:0.4,\
            B,wait:1,+R1,wait:0.5,X,wait:2.2,-R1,wait:0.6,+R1,wait:0.4,B,wait:0.6,-R1,wait:0.6,Up,wait:0.4,Up,wait:0.4,Right,wait:1,Start,wait:1,\
-           Start,wait:1,Left,wait:1,R2,wait:1.5,A,wait:2.5,L2,wait:1.5,Down,wait:0.5,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,Down,wait:0.5,X,wait:0.8,\
-           Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,R2,wait:1.5,Right,wait:0.6,A,wait:2.5,Left,wait:1,A,bars:0.4,Right,bars:0.6,A,bars:1.5,\
+           Start,wait:1,Left,wait:1,\
+           Down,wait:0.5,Down,wait:0.5,Right,wait:1,A,wait:0.8,A,wait:2,Right,wait:0.6,+R1,wait:0.6,Right,wait:0.6,-R1,wait:0.6,\
+           Down,wait:0.5,A,wait:0.8,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,A,wait:2,\
+           Y,wait:2,Y,wait:1,VolDown,wait:2,B,wait:1,Up,wait:0.5,Up,wait:0.5,\
+           R2,wait:1.5,A,wait:2.5,L2,wait:1.5,Down,wait:0.5,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,Down,wait:0.5,X,wait:0.8,\
+           Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,R2,wait:1.5,Right,wait:0.6,A,wait:2.5,\
+           B,wait:1,A,wait:0.8,Down,wait:0.4,Down,wait:0.4,A,wait:2,B,wait:1,\
+           Left,wait:1,A,bars:0.4,Right,bars:0.6,A,bars:1.5,\
            L1,bars:2.5,Left,wait:0.4,A,bars:1.5,L1,wait:3,\
            R2,wait:1.5,Start,wait:2.5,Start,wait:1,Down,wait:0.6,A,wav,wait:2.5,Y,wait:2,Y,wait:1,L2,wait:1,L2,wait:1.5,\
            Select,wait:0.6,Down,wait:0.4,Right,wait:0.6,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,A,wait:0.6,\
@@ -67,7 +73,7 @@ FIRST   ?= wait:2.5,L2,wait:1.5,Y,wait:1.5,R2,wait:1.5,Right,wait:9,L1,wait:2.5,
            A,wav,wait:2.5,Y,wait:2,Y,wait:1.5,Select,wait:0.6,Down,wait:0.3,Down,wait:0.3,Down,wait:0.3,Down,wait:0.3,Down,wait:0.3,\
            Down,wait:0.3,Down,wait:0.6,A
 FIRST_ENV = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_WAV_PACE=2 MD_PRESS=$(subst $(space),,$(FIRST)) MD_TEST_SECONDS=160
-RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_TIPS=0 MD_SOUND_CHECK=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=160
+RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_TIPS=0 MD_SOUND_CHECK=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=220
 space   := $(empty) $(empty)
 
 .PHONY: desktop asan rg280v opk test test-first test-qemu pictures clean
@@ -104,7 +110,7 @@ load-check: tools/load_check.c $(CORE) $(CORE_H)
 test: md-lite-asan load-check
 	rm -rf shots/pc && mkdir -p shots/pc/home
 	HOME=shots/pc/home SDL_DISKAUDIOFILE=shots/pc/sound.raw MD_FRAMES=shots/pc $(RUN_ENV) ./md-lite-asan
-	./load-check shots/pc/home/music-director-lite-1.json 2 1
+	./load-check shots/pc/home/music-director-lite-1.json 2 1 3
 	$(PYTHON) tools/check_run.py shots/pc
 	$(MAKE) test-first
 

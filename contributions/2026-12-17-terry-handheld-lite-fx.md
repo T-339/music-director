@@ -3,8 +3,8 @@ title: Music Director Lite, milestone FX (effect slots)
 who: terry
 ai: Claude Code
 date: 2026-12-17
-status: trying it
-files: handheld/core/md_fx.c, handheld/core/md_core.h, handheld/core/md_internal.h, handheld/core/md_engine.c, handheld/core/md_gm.c, handheld/core/md_inst.c, handheld/core/md_song.c, handheld/core/md_song.h, handheld/core/README.md, handheld/tools/md_fx_test.c, handheld/Makefile and the other handheld Makefiles
+status: ready
+files: handheld/core/md_fx.c, handheld/core/md_core.h, handheld/core/md_internal.h, handheld/core/md_engine.c, handheld/core/md_gm.c, handheld/core/md_inst.c, handheld/core/md_song.c, handheld/core/md_song.h, handheld/core/README.md, handheld/tools/md_fx_test.c, handheld/lite/effects.c, handheld/lite/compose.c, handheld/lite/pads.c, handheld/lite/screens.c, handheld/lite/main.c, handheld/lite/song.c, handheld/lite/lite.h, handheld/lite/tools/, handheld/lite/opk/md-lite.opk, the handheld Makefiles and docs
 idea-board:
 ---
 
@@ -17,7 +17,11 @@ ignores, so the phone keeps playing the part dry.
 Milestone FX of Music Director Lite (handheld/lite/planning/09-effects.md): sound shaping on the handheld itself.
 
 ## How to try it
-Step 1 and 2 are in md-core only: `cd handheld && make test-fx`. The Effects page on the handheld comes in step 3.
+1. Put `handheld/lite/opk/md-lite.opk` in **Apps** on a spare card and start Music Director Lite.
+2. Catch something on Band (L1), R2 to Compose, Down to Bass, **Right**: the Effects page.
+3. **A** opens the list; **A** again adds Chorus. Left/Right changes its amount, **Y** hears Bass alone through it.
+4. On Pads, put the catch on a pad (A), then **B** on that pad: the same effects. Add a reverb and play the pad.
+5. Make a WAV on Song: it has every effect.
 
 ## Technical notes (for people and AIs)
 - New `hhFx` field on a catch in the backup: `{ "lane": { "level": 1, "fx": [["chorus", 0.5, 0.35, 0.5], ...] } }`.
@@ -30,7 +34,9 @@ Step 1 and 2 are in md-core only: `cd handheld && make test-fx`. The Effects pag
 
 ## Checked
 - [x] `make test` 75 of 75, `make test-api` 193 of 193 (PC and QEMU), `make test-fx` 49 of 49 (PC and QEMU)
-- [x] A save with effects opens and plays in the full app (`phone_load_check.js`)
+- [x] A save with effects opens and plays in the full app (`phone_load_check.js`) and in md-core (`load-check`)
+- [x] Lite `make test` under ASan: effects added in Compose and on Pads, a WAV made with all 3 working; first run ok
+- [x] `make test-qemu`: 139 of 139 pictures the same as the PC's
 - [x] Old saved catches, pads and songs still load and play the same
 - [ ] HANDOVER.md: not changed (the handheld has its own docs)
 
