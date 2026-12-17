@@ -429,6 +429,7 @@ static void place(int i, double t)   /* face button i at the line: a new note, o
     if (drum >= 0) snprintf(nm, sizeof nm, "%s", drum == MD_DRUM_TOM ? "tom" : DRUM_ROW[drum_row(drum)]);
     else name_of(m, nm, sizeof nm);
     lite_log("compose: %s note %s at step %d", LITE_PART[CP.lane].name, nm, CP.cur);
+    lite_tip_done(TIP_NOTES);
     mark_grid();
 }
 

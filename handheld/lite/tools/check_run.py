@@ -38,16 +38,23 @@ PICTURES = [
     "Right: pad 2 picked", "A: pad 2 has only the drums, its message", "the message gone", "Left: pad 1 picked",
     "after the count-in: recording part A, pads 1 and 2 playing, the red border", "Left: pad 1 picked",
     "A: pad 1 stopped at the bar",
-    "L1: the take kept, Song part A: 2 bars", "its message gone", "L2: Compose",
-    "Help on Compose", "Help: Note length picked",
-    "Help: Note length 1/4", "Help: Motion picked", "Help: Motion calm", "Help: Quit picked",
+    "L1: the take kept, Song part A: 2 bars", "its message gone",
+    # M4: the song, the WAV, Help
+    "R2: Song, part A's two pads in their parts' colours, Make WAV", "Start: the song plays", "its playhead",
+    "Start: it stops", "Down: Make WAV picked", "A: the WAV made, its waveform, Saved to SD card", "the message gone",
+    "Y: the WAV plays", "Y: it stops", "L2: Pads", "L2: Compose",
+    "Help on Compose", "Help: Note length picked", "Help: Note length 1/4", "Help: Save picked",
+    "Help: New song picked", "Help: Open picked", "Help: Motion picked", "Help: Motion calm",
+    "Help: First-run tips picked", "Help: Sleep picked", "Help: Quit picked",
 ]
 # The pictures kept in pictures/. The M1 and MS ones (m1-*.png, m-ms-*.png) stay as those builds made them.
 KEEP = [(22, "m2-chords-take.png"), (30, "m2-chords-kept.png"), (33, "m2-band-caught.png"), (35, "m2-compose.png"),
         (38, "m2-compose-alone.png"), (41, "m2-compose-out.png"), (43, "m2-notes.png"), (46, "m2-notes-placed.png"),
-        (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"), (84, "m2-help-compose.png"),
+        (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"),
         (60, "m3-pads-placed.png"), (72, "m3-compose-drums-kept.png"), (76, "m3-pads-drums.png"),
-        (78, "m3-pads-recording.png"), (81, "m3-pads-take-kept.png")]
+        (78, "m3-pads-recording.png"), (81, "m3-pads-take-kept.png"),
+        (83, "m4-song.png"), (85, "m4-song-playing.png"), (88, "m4-wav-saved.png"), (90, "m4-wav-playing.png"),
+        (94, "m4-help-compose.png"), (101, "m4-help-motion-calm.png")]
 LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
              "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed",
              "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play",
@@ -58,7 +65,9 @@ LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass lef
              "pads: pad 1 has Catch 2, 5 parts (kept parts)", "compose: Rising left out",
              "pads: pad 2 has Catch 2, 1 part (only Drums)", "pads: pad 1 starts", "pads: pad 2 starts",
              "pads: counting in to record song part A", "pads: recording song part A", "pads: pad 1 stops",
-             "pads: recorded song part A, 2 bars", "save: ", "song: a new song, to be saved as music-director-lite-1.json")
+             "pads: recorded song part A, 2 bars", "save: ",
+             "song: playing from part 1 (A)", "song: stopped", "wav: saved Music/lite-001.wav", "wav: playing ",
+             "wav: played back to", "song: a new song, to be saved as music-director-lite-1.json")
 
 
 def main():
@@ -96,7 +105,7 @@ def main():
         tl = open(tpath, encoding="utf-8").read().splitlines()
         secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song", "Help", "notes", "take",
                                                        "count-in", "recording"))]
-        for scr in ("Compose", "Compose notes", "Chords take", "Pads", "Pads count-in", "Pads recording"):   # the new screens are in the log too
+        for scr in ("Compose", "Compose notes", "Chords take", "Pads", "Pads count-in", "Pads recording", "Song"):   # the new screens are in the log too
             if not any(l.strip().endswith(scr) for l in secs):
                 bad.append(f"the timing log has no line for {scr}")
         summary = [l for l in tl if l.startswith("SUMMARY")]
@@ -105,6 +114,16 @@ def main():
             bad.append("the timing log has no per-second lines or no summary")
     else:
         bad.append("no md-lite-timing.txt")
+
+    wav = os.path.join(run, "home", "Music", "lite-001.wav")   # M4: the WAV made on the Song tab
+    if os.path.exists(wav):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from check_first import check_wav
+        check_wav(wav, bad)
+    else:
+        bad.append("no Music/lite-001.wav")
+    if glob.glob(os.path.join(run, "home", "Music", "*.part")):
+        bad.append("a .part file was left in Music")
 
     raw = os.path.join(run, "sound.raw")
     if os.path.exists(raw):

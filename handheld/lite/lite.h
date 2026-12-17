@@ -9,7 +9,7 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "M3"
+#define LITE_BUILD "M4"
 #define W 320
 #define H 240
 
@@ -112,7 +112,8 @@ void pads_l1(double t);                  /* L1: record the song (count-in), or s
 int pads_tick(double t);
 void pads_draw(UiCanvas *c);
 const char *pads_hints(char *buf, size_t n);
-int pads_recording(void);                /* 0 no, 1 counting in, 2 recording */
+int pads_recording(void);
+unsigned pads_parts_of(const char *name, int nth);                /* 0 no, 1 counting in, 2 recording */
 int pads_playing(void);
 void lite_init(double t);                /* after the sound has started */
 void lite_press(int b, double t);        /* a button pressed */
@@ -122,6 +123,32 @@ void lite_draw(UiCanvas *c);             /* the picture, inside the canvas's cli
 void lite_mark(int x, int y, int w, int h);   /* an area to draw again */
 void lite_mark_all(void);
 void lite_free(void);                    /* at the end (the long way, for ASan's leak check) */
+
+/* song.c: the Song tab and the WAV */
+void song_init(void);
+void song_refresh(void);                 /* the song as it is now (after a take, or another song opened) */
+void song_press(int b, double t);
+void song_start(double t);               /* Start: play the song, or stop it */
+int song_tick(double t);
+void song_draw(UiCanvas *c);
+const char *song_hints(char *buf, size_t n);
+const char *song_screen_name(void);      /* "Song", or "Song WAV" while one is made */
+int song_exporting(void);
+int song_blocks(void);
+void song_free(void);
+
+/* tips.c: the first-run cards, the brief's six steps (some steps have two cards) */
+enum { TIP_BAND, TIP_CATCH, TIP_CAUGHT, TIP_SHAPE, TIP_PAD1, TIP_PAD2, TIP_REC, TIP_SONG, TIP_WAV, TIP_COUNT };
+#define TIP_CHORDS 100                   /* the side cards: the first time on Chords, and in a part's notes */
+#define TIP_NOTES 101
+void lite_tip_done(int step);            /* a step was done: its card goes, the next comes */
+void tips_load(int step, unsigned seen); /* from md-lite-settings.txt */
+int tips_step(void);
+unsigned tips_seen(void);
+int tips_active(void);
+void tips_skip(int on);                  /* Help: 0 skip them, 1 show them again */
+int tips_tick(double t);
+void tips_draw(UiCanvas *c);
 
 /* The sampled sounds Lite offers (screens.c), from the sound set md-lite.pack (sounds/SOURCES.md) */
 #define LITE_NPACK 14
@@ -143,5 +170,19 @@ int lite_gm_want(int code);
 void lite_save_soon(double t);
 int lite_save_now(const char *why);
 const char *lite_song_file(void);        /* the file it's saved in (its name, in the home folder) */
+const char *lite_song_text(size_t *len); /* the song as last saved (the backup's text), NULL if none */
+const char *lite_home(void);
+/* Help's songs: Lite's songs in the home folder (newest first), opening one, or a new one. 0 done. */
+int lite_song_list(char names[][64], int max);
+int lite_open_song(const char *file);    /* NULL: a new song */
+void lite_settings_save(void);           /* md-lite-settings.txt: Motion and how far the first-run cards got */
+void lite_sleep(void);                   /* Help's Sleep: saved, then the handheld sleeps; Power wakes it */
+/* Playing a WAV back (Song's Y): the file into memory, played instead of the engine while it lasts. 1 playing. */
+int lite_wav_play(const char *path);
+void lite_wav_stop(void);
+int lite_wav_playing(void);
+double lite_wav_pos(void);               /* 0..1 */
+/* screens.c: another song was opened: the band, the catches, the pads and the song read again */
+void lite_song_reset(void);
 
 #endif

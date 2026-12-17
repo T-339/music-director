@@ -93,6 +93,23 @@ void pads_refresh(void)
 
 void pads_init(void) { pads_refresh(); }
 
+/* the parts of the nth pad (in pad order) whose catch is called name, or of the last one so called; 0 for none.
+   The Song tab's rows name catches, not pads, and two pads can hold catches of the same name. */
+unsigned pads_parts_of(const char *name, int nth)
+{
+    MdSong *s = lite_song();
+    unsigned last = 0;
+    int i;
+    if (!s || !name) return 0;
+    for (i = 0; i < NPAD; i++) {
+        MdCatchInfo ci;
+        if (!PD.v[i].has || !md_song_catch(s, PD.v[i].ci, &ci) || !ci.name || strcmp(ci.name, name)) continue;
+        last = PD.v[i].parts;
+        if (nth-- == 0) break;
+    }
+    return last;
+}
+
 int pads_recording(void) { return PD.rec; }
 int pads_playing(void) { return PD.playing != 0; }
 
@@ -129,6 +146,8 @@ static void put_catch(int pad, double t)
     lite_log("pads: pad %d has %s, %d part%s (%s%s)", pad + 1, PD.v[pad].name, PD.v[pad].nparts, PD.v[pad].nparts == 1 ? "" : "s",
              PD.v[pad].nparts == 1 ? "only " : "", PD.v[pad].nparts == 1 ? LITE_PART[k].name : "kept parts");
     lite_save_soon(t);
+    for (k = 0, nc = 0; k < NPAD; k++) nc += PD.v[k].has;
+    lite_tip_done(nc >= 2 ? TIP_PAD2 : TIP_PAD1);
     mark_tile(pad); mark_panel(); mark_hints();
 }
 
@@ -207,6 +226,8 @@ static void rec_finish(double t)
         snprintf(msg, sizeof msg, "Song part %c: %d bar%s", PD.sec, bars, bars == 1 ? "" : "s");
         lite_log("pads: recorded song part %c, %d bars", PD.sec, bars);
         lite_save_soon(t);
+        song_refresh();
+        lite_tip_done(TIP_REC);
     } else snprintf(msg, sizeof msg, "Nothing recorded: no pad played");
     if (bars <= 0) lite_log("pads: recording stopped, nothing kept");
     lite_toast(msg, t);

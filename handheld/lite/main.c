@@ -132,6 +132,8 @@ static MdSong *g_song;
 static MdPlayer *g_player;
 static char *g_song_text;
 static float g_buf[2 * 512];
+static int16_t *g_wav;            /* a WAV playing back, and where it is (frames) */
+static long g_wav_n, g_wav_pos;
 static char g_prio[96];
 static int g_rate = APP_RATE, g_frames = APP_FRAMES;
 
@@ -169,6 +171,14 @@ static void SDLCALL audio_cb(void *ud, Uint8 *stream, int len)
     if (g_cb.last_start > 0 && t0 - g_cb.last_start > 1.5 * frames / (double)g_rate) g_cb.gaps++;
     g_cb.last_start = t0;
     g_cb.t_at_start = md_time(g_eng);
+    if (g_wav) {   /* a WAV playing back (Song's Y): its frames instead of the engine's */
+        long left = g_wav_n - g_wav_pos;
+        int m = left < frames ? (int)(left > 0 ? left : 0) : frames;
+        memcpy(out, g_wav + 2 * g_wav_pos, (size_t)m * 4);
+        if (m < frames) memset(out + 2 * m, 0, (size_t)(frames - m) * 4);
+        g_wav_pos += m;
+        done = frames;
+    }
     while (done < frames) {
         int n = frames - done > 512 ? 512 : frames - done;
         if (g_player) md_player_run(g_player, md_time(g_eng) + (double)n / g_rate + 0.25);
@@ -190,6 +200,7 @@ static size_t g_song_len;         /* g_song_text's length: md_song_save starts f
 static double g_song_t;           /* when it was loaded or saved (now_s) */
 static double g_save_due;         /* lite_save_soon: when to save (0: nothing waiting) */
 #define LITE_PREFIX "music-director-lite-"
+extern const char LITE_BLANK[];
 
 const char *lite_song_file(void) { return g_file; }
 
@@ -224,7 +235,7 @@ static int lite_songs(char *newest, size_t n)
         if (L <= P + 5 || strncmp(e->d_name, LITE_PREFIX, P) || strcmp(e->d_name + L - 5, ".json")) continue;
         num = atoi(e->d_name + P);
         if (num >= next) next = num + 1;
-        snprintf(path, sizeof path, "%s/%s", g_home, e->d_name);
+        snprintf(path, sizeof path, "%s/%.255s", g_home, e->d_name);
         if (newest && !stat(path, &st) && st.st_mtime >= best) { best = st.st_mtime; snprintf(newest, n, "%s", e->d_name); }
     }
     if (d) closedir(d);
@@ -269,16 +280,162 @@ int lite_save_now(const char *why)
 
 void lite_save_soon(double t) { if (!g_save_due) g_save_due = t + 1.5; }
 
+const char *lite_song_text(size_t *len) { *len = g_song_len; return g_song_text; }
+const char *lite_home(void) { return g_home; }
+
+/* Lite's songs in the home folder, newest first */
+int lite_song_list(char names[][64], int max)
+{
+    DIR *d = opendir(g_home);
+    struct dirent *e;
+    time_t when[64];
+    int n = 0, i, j;
+    while (d && (e = readdir(d)) != NULL && n < max && n < 64) {
+        size_t L = strlen(e->d_name), P = strlen(LITE_PREFIX);
+        char path[1400];
+        struct stat st;
+        if (L <= P + 5 || L >= 64 || strncmp(e->d_name, LITE_PREFIX, P) || strcmp(e->d_name + L - 5, ".json")) continue;
+        snprintf(path, sizeof path, "%s/%s", g_home, e->d_name);
+        if (stat(path, &st)) continue;
+        for (i = n; i > 0 && when[i - 1] < st.st_mtime; i--) { when[i] = when[i - 1]; memcpy(names[i], names[i - 1], 64); }
+        when[i] = st.st_mtime; memcpy(names[i], e->d_name, L + 1);   /* L < 64 checked above */
+        n++;
+    }
+    if (d) closedir(d);
+    (void)j;
+    return n;
+}
+
+/* Help's Open and New song: this song saved, then another (or a new one) in its place, with the player made anew */
+int lite_open_song(const char *file)
+{
+    char err[160], path[1400], name[256];
+    size_t len = 0;
+    char *text = NULL;
+    MdSong *ns = NULL;
+    MdPlayer *np = NULL;
+    if (!g_eng) return 1;
+    lite_save_now("opening another song");
+    if (file) {
+        snprintf(path, sizeof path, "%s/%s", g_home, file);
+        if (!(text = read_file(path, &len))) { lite_log("song: couldn't read %s", file); return 1; }
+        snprintf(name, sizeof name, "%s", file);
+    } else {
+        len = strlen(LITE_BLANK);
+        if (!(text = (char *)malloc(len + 1))) return 1;
+        memcpy(text, LITE_BLANK, len + 1);
+        snprintf(name, sizeof name, "%s%d.json", LITE_PREFIX, lite_songs(NULL, 0));
+    }
+    if (!(ns = md_song_load(text, len, err, sizeof err))) { lite_log("song: %s didn't open: %s", name, err); free(text); return 1; }
+    md_song_set_rec_loops(ns, 0);
+    lite_wav_stop();
+    lite_lock();
+    md_player_stop(g_player);
+    np = md_player_new(g_eng, ns, 1u);
+    if (np) { md_player_free(g_player); g_player = np; }
+    lite_unlock();
+    if (!np) { md_song_free(ns); free(text); lite_log("song: no player for %s", name); return 1; }
+    md_song_free(g_song);
+    free(g_song_text);
+    g_song = ns; g_song_text = text; g_song_len = len; g_song_t = now_s();
+    snprintf(g_file, sizeof g_file, "%s", name);
+    lite_log("song: %s %s", file ? "opened" : "a new song, to be saved as", name);
+    lite_song_reset();
+    return 0;
+}
+
+/* md-lite-settings.txt in the home folder: Motion, and how far the first-run cards got */
+static void settings_load(void)
+{
+    char path[1400], key[32];
+    FILE *f;
+    int v, step = 0;
+    unsigned seen = 0;
+    snprintf(path, sizeof path, "%s/md-lite-settings.txt", g_home);
+    if ((f = fopen(path, "r")) != NULL) {
+        while (fscanf(f, "%31s %d", key, &v) == 2) {
+            if (!strcmp(key, "motion")) Lite.motion = v ? MOTION_CALM : MOTION_FULL;
+            else if (!strcmp(key, "tips")) step = v;
+            else if (!strcmp(key, "seen")) seen = (unsigned)v;
+        }
+        fclose(f);
+    }
+    tips_load(step, seen);
+}
+void lite_settings_save(void)
+{
+    char path[1400];
+    FILE *f;
+    snprintf(path, sizeof path, "%s/md-lite-settings.txt", g_home);
+    if (!(f = fopen(path, "w"))) return;
+    fprintf(f, "motion %d\ntips %d\nseen %u\n", Lite.motion == MOTION_CALM, tips_step(), tips_seen());
+    fclose(f);
+}
+
+/* Help's Sleep, as the full app's (Build 5.8): saved first, the sound paused, then suspend to memory; the power button
+   wakes it where it was. MD_SLEEP_FILE: write somewhere else (to check it on a PC). */
+void lite_sleep(void)
+{
+#ifdef MD_HANDHELD
+    const char *path = getenv("MD_SLEEP_FILE") ? getenv("MD_SLEEP_FILE") : "/sys/power/state";
+#else
+    const char *path = getenv("MD_SLEEP_FILE");   /* a PC isn't put to sleep: only a test's file (MD_SLEEP_FILE) */
+#endif
+    int fd, ok;
+    time_t w0 = time(NULL);
+    lite_save_now("sleeping");
+    if (g_dev) SDL_PauseAudioDevice(g_dev, 1);
+    fd = !path ? -1 : getenv("MD_SLEEP_FILE") ? open(path, O_WRONLY | O_CREAT, 0644) : open(path, O_WRONLY);
+    ok = fd >= 0 && write(fd, "mem", 3) == 3;   /* returns once awake again */
+    if (fd >= 0) close(fd);
+    if (g_dev) SDL_PauseAudioDevice(g_dev, 0);
+    SDL_PumpEvents();
+    SDL_FlushEvents(SDL_KEYDOWN, SDL_KEYUP);   /* the press that woke it isn't a new press */
+    lite_log("sleep: %s (%ld s)", ok ? "back" : "couldn't", (long)(time(NULL) - w0));
+    lite_toast(ok ? "Awake" : "Couldn't sleep here", now_s() - g_t0);
+    lite_mark_all();
+}
+
+/* Song's Y: the WAV just made, played back (64 MB at most: about 8 minutes) */
+int lite_wav_play(const char *path)
+{
+    size_t len = 0;
+    char *b;
+    unsigned char *h;
+    int16_t *pcm;
+    long n;
+    lite_wav_stop();
+    if (!(b = read_file(path, &len)) || len < 44) { free(b); return 0; }
+    h = (unsigned char *)b;
+    if (memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4) || h[22] != 2 || h[34] != 16 || (h[24] | h[25] << 8 | h[26] << 16) != g_rate) { free(b); return 0; }
+    n = (long)((len - 44) / 4);
+    if (!(pcm = (int16_t *)malloc((size_t)n * 4 + 4))) { free(b); return 0; }
+    memcpy(pcm, b + 44, (size_t)n * 4);
+    free(b);
+    if (g_player) { lite_lock(); md_player_stop(g_player); lite_unlock(); }
+    lite_lock(); g_wav_n = n; g_wav_pos = 0; g_wav = pcm; lite_unlock();
+    lite_log("wav: playing %s back (%.1f s)", path, (double)n / g_rate);
+    return 1;
+}
+void lite_wav_stop(void)
+{
+    int16_t *w;
+    if (!g_wav) return;
+    lite_lock(); w = g_wav; g_wav = NULL; lite_unlock();
+    free(w);
+    lite_log("wav: played back to %.1f s", (double)g_wav_pos / g_rate);
+}
+int lite_wav_playing(void) { if (g_wav && g_wav_pos >= g_wav_n) lite_wav_stop(); return g_wav != NULL; }
+double lite_wav_pos(void) { return g_wav && g_wav_n ? (double)g_wav_pos / g_wav_n : 0; }
+
 static void save_tick(double t)
 {
     if (g_save_due && t >= g_save_due && !pads_recording()) lite_save_now("by itself");
 }
 
-/* The newest of Lite's songs in the home folder, or a new one (A minor, 100 bpm, the band's usual sounds, as the full
-   app makes when it finds no backup), saved as the next music-director-lite-N.json */
-static void song_new(void)
-{
-    static const char BLANK[] =
+/* A new song (A minor, 100 bpm, the band's usual sounds), as the full app makes when it finds no backup; pads start on
+   the bar, no drum arrangement under the song */
+const char LITE_BLANK[] =
         "{\"app\":\"music-director\",\"format\":1,\"saved\":\"2026-12-11T00:00:00.000Z\",\"data\":{"
         "\"music-director\":\"{\\\"mode\\\":\\\"reactive\\\",\\\"meter\\\":30,\\\"danger\\\":0.3,\\\"nerf\\\":false,\\\"autoplay\\\":false,"
         "\\\"gameFx\\\":true,\\\"launchQ\\\":\\\"bar\\\",\\\"recLoops\\\":1,\\\"lite\\\":true,\\\"steady\\\":false,\\\"steadyV\\\":2,"
@@ -298,8 +455,13 @@ static void song_new(void)
         "\"music-director-song2\":\"{\\\"sections\\\":{},\\\"order\\\":[],\\\"cur\\\":null,\\\"drums\\\":{\\\"on\\\":false,"
         "\\\"style\\\":\\\"rock\\\",\\\"kit\\\":null,\\\"intro\\\":true,\\\"fills\\\":true,\\\"end\\\":true,\\\"phrase\\\":false,"
         "\\\"own\\\":\\\"keep\\\",\\\"secPart\\\":{},\\\"edits\\\":{},\\\"mine\\\":{}}}\"}}";
+
+/* The newest of Lite's songs in the home folder, or a new one (A minor, 100 bpm, the band's usual sounds, as the full
+   app makes when it finds no backup), saved as the next music-director-lite-N.json */
+static void song_new(void)
+{
     char err[160], newest[256], path[1400];
-    size_t len = sizeof BLANK - 1;
+    size_t len = sizeof LITE_BLANK - 1;
     int next = lite_songs(newest, sizeof newest);
     g_song_t = now_s();
     if (newest[0]) {
@@ -313,10 +475,10 @@ static void song_new(void)
         }
         lite_log("song: %s didn't open (%s), so a new song", newest, g_song_text ? err : "couldn't read it");
         free(g_song_text); g_song_text = NULL;
-        len = sizeof BLANK - 1;
+        len = sizeof LITE_BLANK - 1;
     }
     if (!(g_song_text = (char *)malloc(len + 1))) return;
-    memcpy(g_song_text, BLANK, len + 1);
+    memcpy(g_song_text, LITE_BLANK, len + 1);
     g_song_len = len;
     if (!(g_song = md_song_load(g_song_text, len, err, sizeof err))) { lite_log("song: the new song didn't load (%s)", err); return; }
     md_song_set_rec_loops(g_song, 0);
@@ -575,7 +737,16 @@ static void save_frame(void)
         UiCanvas c;
         ui_canvas(&c, whole, W, H, W);
         lite_draw(&c);
-        if (memcmp(whole, g_fb, sizeof whole)) lite_log("dirty areas: mismatch in picture %d", g_nframes);
+        if (memcmp(whole, g_fb, sizeof whole)) {
+            int x0 = W, y0 = H, x1 = -1, y1 = -1;
+            for (k = 0; k < W * H; k++) if (whole[k] != g_fb[k]) {
+                if (k % W < x0) x0 = k % W;
+                if (k % W > x1) x1 = k % W;
+                if (k / W < y0) y0 = k / W;
+                y1 = k / W;
+            }
+            lite_log("dirty areas: mismatch in picture %d, at x %d-%d, y %d-%d", g_nframes, x0, x1, y0, y1);
+        }
     }
     snprintf(path, sizeof path, "%s/frame-%03d.ppm", g_frames_dir, g_nframes++);
     if (!(f = fopen(path, "wb"))) return;
@@ -635,9 +806,10 @@ static void on_release(int b, double t) { lite_release(b, t); g_input = 1; }
 
 /* MD_PRESS: buttons pressed by the app itself, "wait:1,R2,+Right,Y,-Right": a name presses the button and lets it
    go 0.6 s later, +name presses and holds it, -name lets it go, wait:s waits s seconds, bars:x waits until the music
-   is x bars on from the start of the bar playing (bars:1.5: the middle of the next bar) */
+   is x bars on from the start of the bar playing (bars:1.5: the middle of the next bar), wav waits until the WAV is made, shot takes a picture */
 static const char *g_auto;
 static double g_auto_next, g_auto_rel_t, g_auto_step = -1;
+static int g_auto_wav, g_shot;
 static int g_auto_rel = -1;
 static void auto_press(double t)
 {
@@ -653,11 +825,17 @@ static void auto_press(double t)
         g_auto_step = -1;
         g_auto_next = t;
     }
+    if (g_auto_wav) {
+        if (song_exporting() && t < g_auto_next) return;
+        g_auto_wav = 0; g_auto_next = t;
+    }
     if (!g_auto || !*g_auto || t < g_auto_next) return;
     while (g_auto[n] && g_auto[n] != ',' && n < 31) { tok[n] = g_auto[n]; n++; }
     tok[n] = 0;
     g_auto += n; if (*g_auto == ',') g_auto++;
     if (!strncmp(tok, "wait:", 5)) { g_auto_next = t + atof(tok + 5); return; }
+    if (!strcmp(tok, "shot")) { g_shot = 1; return; }   /* a picture now, moving or not (the first run's WAV drawing in) */
+    if (!strcmp(tok, "wav")) { g_auto_wav = 1; g_auto_next = t + 300; return; }   /* until the WAV is made (5 minutes at most) */
     if (!strncmp(tok, "bars:", 5)) {   /* until x bars after the start of the bar playing (or 20 s at most) */
         double hs = lite_heard_step();
         g_auto_step = hs < 0 ? -1 : (floor(hs / 16) + atof(tok + 5)) * 16;
@@ -703,6 +881,7 @@ int main(int argc, char **argv)
     g_t0 = now_s();      /* the app's own clock (and MD_PRESS's) starts after the check */
     memset(&Lite, 0, sizeof Lite);
     Lite.tab = T_BAND;
+    settings_load();     /* Motion, and the first-run cards (md-lite-settings.txt) */
     lite_mark_all();
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) { lite_log("SDL_Init failed: %s", SDL_GetError()); return 1; }
@@ -767,6 +946,7 @@ int main(int argc, char **argv)
                 draw_frame();
                 if (g_frames_dir && !moving) save_frame();
             } else if (g_frames_dir && !moving && !Lite.ndirty && t - last_draw < 0.2 && last_draw >= 0) save_frame();
+            if (g_shot && !Lite.ndirty && last_draw >= 0) { g_shot = 0; if (g_frames_dir) save_frame(); }
             timing_tick(t);
             save_tick(t);
             SDL_Delay(Lite.ndirty ? 2 : 8);   /* nothing to draw: the chip is left to the sound */

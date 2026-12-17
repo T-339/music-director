@@ -25,12 +25,6 @@ const LitePart LITE_PART[NPART] = {
 static const char *TAB_NAME[T_COUNT] = { "Chords", "Band", "Compose", "Pads", "Song" };
 const char *lite_tab_name(int tab) { return tab >= 0 && tab < T_COUNT ? TAB_NAME[tab] : "?"; }
 
-static const char *TAB_ABOUT[T_COUNT] = {
-    "", "",
-    "A catch's parts as rows. Y hears a part alone, X leaves it out, A edits its notes.",
-    "The 4 x 4 pads. A puts your catch on an empty pad. L1 records the pads into the song.",
-    "The song's parts in order. Start plays it; Make WAV saves it to the SD card.",
-};
 
 static const char *const SHARP[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 /* md-core's scales (MdBandSet.scale), their notes and names */
@@ -161,6 +155,8 @@ static void go_tab(int tab, double t)
     Lite.tab = tab;
     lite_mark_all();
     lite_log("tab: %s", TAB_NAME[tab]);
+    if (tab == T_COMPOSE && comp_catches()) lite_tip_done(TIP_CAUGHT);
+    if (tab == T_PADS && comp_catches()) lite_tip_done(TIP_SHAPE);
 }
 
 /* ------------------------------------------------------------------ short messages, and a catch flying into Compose */
@@ -423,7 +419,9 @@ static void band_init(void)
             const char *cur = k == 1 ? snd.bass : k == 2 ? snd.pad : k == 3 ? snd.arp : k == 4 ? snd.tone : k == 7 ? snd.ac : NULL;
             int i;
             for (i = 0; cur && i < snd_n(k); i++) if (SND[k][i].key && !strcmp(cur, SND[k][i].key)) BD.snd[k] = i;
+            if (cur && md_gm_code(cur) >= 0) lite_gm_want(md_gm_code(cur));   /* an opened song's sampled sounds */
         }
+        if (md_gm_code(KIT_KEY[BD.kit]) >= 0) lite_gm_want(md_gm_code(KIT_KEY[BD.kit]));
     }
     BD.set.inten = 0.35f;              /* the band starts softly */
     BD.set.follow = MD_FOLLOW_CHORDS;  /* and follows the chords played on Chords */
@@ -453,7 +451,7 @@ static void band_value(int r, char *o, size_t n)
 static void band_change(int d)   /* Left/Right on the picked row */
 {
     int r = BD.sel;
-    if (r == R_ENERGY) { BD.set.inten = clampf(roundf(BD.set.inten * 20 + d) / 20, 0, 1); band_set(); lite_mark(RX, EN_Y - 2, RW, EN_H + 6); }
+    if (r == R_ENERGY) { BD.set.inten = clampf(roundf(BD.set.inten * 20 + d) / 20, 0, 1); band_set(); lite_mark(RX, EN_Y - 2, RW, EN_H + 6); lite_tip_done(TIP_BAND); }
     else if (r == R_STYLE) { BD.set.style = (BD.set.style + d + MD_BSTYLE_COUNT) % MD_BSTYLE_COUNT; BD.set.blend = 1; band_set(); }
     else if (r == R_TEMPO) {
         BD.bpm = clampf(BD.bpm + 5 * d, 60, 180);
@@ -534,6 +532,7 @@ static void band_catch(double t)   /* L1: the last 4 bars, flashing and flying i
     unsigned parts = 0;
     int k;
     if (comp_catch_band(t) < 0) return;
+    lite_tip_done(TIP_CATCH);
     for (k = 0; k < NPART; k++) if (heard(k) > 0) parts |= 1u << k;
     if (Lite.tab == T_BAND) lite_fly(RX, COL_Y, RW, COL_B - COL_Y, parts, t);
     else lite_fly(4, BODY_Y + 2, W - 8, 22, parts, t);
@@ -841,6 +840,7 @@ static void ch_play(int face, double t)
     }
     CH.bloom_t = t; CH.ripple_t = t; CH.ripple_face = face; CH.anim = !lite_calm();
     lite_log("chords: %s (%s)", CH.cur.name, CH.cur.roman);
+    lite_tip_done(TIP_CHORDS);
     lite_mark(0, BODY_Y, W, BODY_H);
 }
 static void ch_stop_at(double t)
@@ -1048,74 +1048,111 @@ static void draw_chords(UiCanvas *c)
     }
 }
 
-/* ------------------------------------------------------------------ the tabs still to come */
-
-static void placeholder(UiCanvas *c)
-{
-    const char *name = TAB_NAME[Lite.tab];
-    int y = TOP_H + 26;
-    ui_text(c, (W - ui_text_w(F_B26B, name)) / 2, y, F_B26B, C_CREAM, name);
-    y += ui_lh(F_B26B) + 10;
-    ui_round(c, 16, y, W - 32, 74, 3, C_PANEL);
-    ui_rframe(c, 16, y, W - 32, 74, 1, C_EDGE);
-    ui_wrap(c, 26, y + 8, W - 52, 4, F_B11M, C_CREAM, TAB_ABOUT[Lite.tab]);
-    y += 74 + 10;
-    ui_text(c, (W - ui_text_w(F_B10S, "Coming in the next builds")) / 2, y, F_B10S, C_DIM, "Coming in the next builds");
-}
-
 /* ------------------------------------------------------------------ Help */
 
-enum { HI_CARRY, HI_LEN, HI_MOTION, HI_QUIT, HI_COUNT };
-static int help_rows(int *out)   /* the rows Help has on this tab */
+enum { HI_CARRY, HI_LEN, HI_KEY, HI_SCALE, HI_CSND, HI_SAVE, HI_NEW, HI_OPEN, HI_MOTION, HI_TIPS, HI_SLEEP, HI_QUIT, HI_COUNT };
+static int help_rows(int *out)   /* the rows Help has on this tab: this screen's settings, then the song and the app */
 {
     int n = 0;
     out[n++] = HI_CARRY;
     if (Lite.tab == T_COMPOSE) out[n++] = HI_LEN;
-    out[n++] = HI_MOTION; out[n++] = HI_QUIT;
+    if (Lite.tab == T_CHORDS) { out[n++] = HI_KEY; out[n++] = HI_SCALE; out[n++] = HI_CSND; }
+    out[n++] = HI_SAVE; out[n++] = HI_NEW; out[n++] = HI_OPEN; out[n++] = HI_MOTION; out[n++] = HI_TIPS;
+    out[n++] = HI_SLEEP; out[n++] = HI_QUIT;
     return n;
 }
 
+/* Help's Open: Lite's songs in the home folder, newest first, the one picked with Left/Right */
+static struct { char names[32][64]; int n, pick; } HO;
+static void song_label(const char *file, char *o, size_t n)   /* "music-director-lite-3.json" is "Song 3" */
+{
+    const char *p = strstr(file, "lite-");
+    snprintf(o, n, "Song %d", p ? atoi(p + 5) : 0);
+}
+
+/* each screen's buttons, as Help shows them (the button between \x0e and \x0f) */
+static const char *const HELP_BTN[T_COUNT][8] = {
+    { UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " play chords", UI_EM "R1" UI_EN " held: four more",
+      UI_EM UI_PAD UI_EN " held: change them", UI_EM "L1" UI_EN " record a take", UI_EM "Start" UI_EN " keep the take", NULL },
+    { UI_EM UI_TRU UI_TRD UI_EN " pick a row", UI_EM UI_TRL UI_TRR UI_EN " change it", UI_EM "A" UI_EN UI_EM "B" UI_EN " a part's sound",
+      UI_EM "Y" UI_EN " a part alone", UI_EM "X" UI_EN " leave it out", UI_EM "L1" UI_EN " catch 4 bars", UI_EM "Start" UI_EN " band on / off", NULL },
+    { UI_EM UI_TRL UI_TRR UI_EN " the catch (on top)", UI_EM "Y" UI_EN " a part alone", UI_EM "X" UI_EN " leave it out",
+      UI_EM "A" UI_EN " edit its notes", UI_EM "Start" UI_EN " play the catch", UI_EM "B" UI_EN UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN " notes, inside",
+      UI_EM "R1" UI_EN " held: undo, copy...", NULL },
+    { UI_EM "A" UI_EN " put a catch / start", UI_EM "Y" UI_EN " start at once", UI_EM "X" UI_EN " clear (twice)",
+      UI_EM "L1" UI_EN " record the song", UI_EM "Start" UI_EN " stop all", NULL },
+    { UI_EM "Start" UI_EN " play the song", UI_EM "A" UI_EN " play from a part", UI_EM "X" UI_EN " take a part out",
+      UI_EM "A" UI_EN " on Make WAV: save it", UI_EM "B" UI_EN " cancel the WAV", UI_EM "Y" UI_EN " play the WAV", NULL },
+};
+
 static void help_overlay(UiCanvas *c)
 {
-    static const char *MAP[][2] = {
-        { "L2 R2", "previous / next tab" }, { "Start", "play / stop" }, { "Select", "this help" },
-        { "L1", "catch or record" }, { "A", "do it" }, { "B", "back" }, { "X", "take away" }, { "Y", "listen" },
-    };
     static const char *const CREDIT[3] = {   /* the sound set's credits (CREDITS.md; Salamander's is CC BY 3.0's) */
         "Piano: Salamander Grand Piano, Alexander Holm, CC BY 3.0.",
         "Strings, brass, marimba: VSCO 2 CE, Versilian Studios.",
         "Bass: Karoryfer Samples. Others: GeneralUser GS, S. Christian Collins.",
     };
     int rows[HI_COUNT], nr = help_rows(rows);
-    int rh = nr > 3 ? 16 : 19, tip = nr > 3 ? 0 : 18;   /* Compose's extra row: closer rows, no tip */
-    int x0 = 16, y0 = TOP_H + 4, w = W - 32, h = 26 + 4 * 15 + 8 + nr * rh + tip + 3 * 11 + 2, i, y;
+    int x0 = 6, y0 = TOP_H + 2, w = W - 12, h = H - TOP_H - HINT_H - 4, i, y, rx = x0 + 156, rw = w - 162, rh = 13;
+    char s[64];
     ui_fill(c, 0, TOP_H, W, H - TOP_H - HINT_H, 0xB0140E0Cu);   /* the screen dimmed behind it */
     ui_round(c, x0, y0, w, h, 3, C_PANEL);
     ui_rframe(c, x0, y0, w, h, 1, C_EDGE);
-    ui_text(c, x0 + 10, y0 + 5, F_B13B, C_GOLD, "Help");
-    ui_text_right(c, x0 + w - 10, y0 + 8, F_B10S, C_DIM, TAB_NAME[Lite.tab]);
-    y = y0 + 26;
-    for (i = 0; i < 8; i++) {   /* the button map, in two columns */
-        int cx = x0 + 10 + (i % 2) * (w / 2 - 4), cy = y + (i / 2) * 15;
-        char item[64];
-        snprintf(item, sizeof item, UI_EM "%s" UI_EN " %s", MAP[i][0], MAP[i][1]);
-        hint_item(c, cx, cy, item, 1);
-    }
-    y += 4 * 15 + 8;
-    for (i = 0; i < nr; i++) {
+    ui_text(c, x0 + 8, y0 + 2, F_B13B, C_GOLD, "Help");
+    snprintf(s, sizeof s, "%s " UI_MID " %s", TAB_NAME[Lite.tab], lite_song_file()[0] ? "" : "");
+    song_label(lite_song_file(), s, sizeof s);
+    ui_text_right(c, x0 + w - 8, y0 + 5, F_B10S, C_DIM, s);
+    /* this screen's buttons, then everywhere's */
+    y = y0 + 20;
+    snprintf(s, sizeof s, "On %s", TAB_NAME[Lite.tab]);
+    ui_text(c, x0 + 8, y, F_B9B, C_GOLD, s);
+    y += 12;
+    for (i = 0; i < 8 && HELP_BTN[Lite.tab][i]; i++, y += 13) hint_item(c, x0 + 8, y, HELP_BTN[Lite.tab][i], 1);
+    y += 3;
+    ui_text(c, x0 + 8, y, F_B9B, C_GOLD, "Everywhere");
+    y += 12;
+    hint_item(c, x0 + 8, y, UI_EM "L2" UI_EN UI_EM "R2" UI_EN " tabs  " UI_EM "Start" UI_EN " play / stop", 1);
+    hint_item(c, x0 + 8, y + 13, UI_EM "Select" UI_EN " help  " UI_EM "L1" UI_EN " catch or record", 1);
+    /* the rows: this screen's settings, the song, the app */
+    y = y0 + 20;
+    for (i = 0; i < nr; i++, y += rh) {
         int sel = i == Lite.help_sel, r = rows[i];
-        char lab[48];
-        if (r == HI_LEN) snprintf(lab, sizeof lab, "Note length: %s", comp_len_name());
-        else snprintf(lab, sizeof lab, "%s", r == HI_CARRY ? "Carry on" : r == HI_QUIT ? "Quit" : Lite.motion == MOTION_CALM ? "Motion: calm" : "Motion: full");
-        if (sel) ui_round(c, x0 + 8, y - 1, w - 16, rh - 2, 3, C_MAROON);
-        ui_text(c, x0 + 16, y - 1 + dy(F_B11B, rh - 2), F_B11B, sel ? C_CREAM : C_DIM, lab);
-        if (r == HI_LEN) ui_text_right(c, x0 + w - 16, y - 1 + dy(F_B9M, rh - 2), F_B9M, sel ? C_CREAM : C_FAINT, "a tapped note; " UI_TRL UI_TRR " or A");
-        if (r == HI_MOTION) ui_text_right(c, x0 + w - 16, y - 1 + dy(F_B9M, rh - 2), F_B9M, sel ? C_CREAM : C_FAINT,
-                                          Lite.calm_auto && !Lite.still ? "calm for now: the sound is busy" : "A changes it");
-        y += rh;
+        const char *lab = "", *val = "";
+        char v[48];
+        v[0] = 0;
+        switch (r) {
+        case HI_CARRY: lab = "Carry on"; break;
+        case HI_LEN: lab = "Note length"; val = comp_len_name(); break;
+        case HI_KEY: lab = "Key"; val = SHARP[BD.set.key % 12]; break;
+        case HI_SCALE: lab = "Scale"; val = SCALE_NAME[BD.set.scale]; break;
+        case HI_CSND: lab = "Chords' sound"; val = SND[2][BD.snd[2]].name; break;
+        case HI_SAVE: lab = "Save"; song_label(lite_song_file(), v, sizeof v); val = v; break;
+        case HI_NEW: lab = "New song"; break;
+        case HI_OPEN: lab = "Open"; if (HO.n) { song_label(HO.names[HO.pick], v, sizeof v); val = v; } else val = "no others yet"; break;
+        case HI_MOTION: lab = "Motion"; val = Lite.motion == MOTION_CALM ? "calm" : Lite.calm_auto && !Lite.still ? "full (calm now)" : "full"; break;
+        case HI_TIPS: lab = "First-run tips"; val = tips_active() ? "skip them" : "show again"; break;
+        case HI_SLEEP: lab = "Sleep"; val = "Power wakes it"; break;
+        case HI_QUIT: lab = "Quit"; break;
+        }
+        if (sel) ui_round(c, rx, y, rw, rh - 1, 2, C_MAROON);
+        ui_text(c, rx + 5, y + dy(F_B10B, rh - 1), F_B10B, sel ? C_CREAM : C_DIM, lab);
+        if (val[0]) {
+            int lr = r == HI_LEN || r == HI_KEY || r == HI_SCALE || r == HI_CSND || (r == HI_OPEN && HO.n > 1);
+            char vv[64];
+            snprintf(vv, sizeof vv, "%s%s", val, lr && sel ? " " UI_TRL UI_TRR : "");
+            ui_text_right(c, rx + rw - 4, y + dy(F_B9M, rh - 1), F_B9M, sel ? C_GOLD : C_FAINT, vv);
+        }
     }
-    if (tip) ui_text(c, x0 + 16, y + 1, F_B9M, C_FAINT, "Calm keeps only the beat lights moving.");
-    for (i = 0; i < 3; i++) ui_text(c, x0 + 10, y + tip + i * 11, F_B9M, C_DIM, CREDIT[i]);
+    for (i = 0; i < 3; i++) ui_text(c, x0 + 8, y0 + h - 33 + i * 10, F_B9M, C_FAINT, CREDIT[i]);
+}
+
+static void help_open_list(void)
+{
+    int i;
+    HO.n = lite_song_list(HO.names, 32);
+    HO.pick = 0;
+    for (i = 0; i < HO.n; i++) if (strcmp(HO.names[i], lite_song_file())) { HO.pick = i; break; }   /* the newest other one */
+    if (HO.n == 1 && !strcmp(HO.names[0], lite_song_file())) HO.n = 0;
 }
 
 /* ------------------------------------------------------------------ buttons, ticks and the picture */
@@ -1128,6 +1165,7 @@ void lite_init(double t)
     band_init();
     comp_init();
     pads_init();
+    song_init();
     lite_mark_all();
 }
 
@@ -1135,16 +1173,35 @@ void lite_press(int b, double t)
 {
     g_now = t;
     if (Lite.help) {   /* the overlay takes the buttons while it's open */
-        int rows[HI_COUNT], nr = help_rows(rows), r;
+        int rows[HI_COUNT], nr = help_rows(rows), r, lr = b == B_LEFT || b == B_RIGHT, d = b == B_LEFT ? -1 : 1;
         if (Lite.help_sel >= nr) Lite.help_sel = nr - 1;
         r = rows[Lite.help_sel];
         if (b == B_UP && Lite.help_sel > 0) Lite.help_sel--;
         else if (b == B_DOWN && Lite.help_sel < nr - 1) Lite.help_sel++;
         else if (b == B_B || b == B_SELECT) Lite.help = 0;
-        else if (r == HI_LEN && (b == B_LEFT || b == B_RIGHT || b == B_A)) { comp_len_change(b == B_LEFT ? -1 : 1); lite_log("help: note length %s", comp_len_name()); }
+        else if (r == HI_LEN && (lr || b == B_A)) { comp_len_change(b == B_LEFT ? -1 : 1); lite_log("help: note length %s", comp_len_name()); }
+        else if (r == HI_KEY && lr) { int o = BD.sel; BD.sel = R_KEY; band_change(d); BD.sel = o; }
+        else if (r == HI_SCALE && lr) { BD.set.scale = (BD.set.scale + d + 6) % 6; band_set(); lite_save_soon(t); lite_log("help: scale %s", SCALE_NAME[BD.set.scale]); }
+        else if (r == HI_CSND && (lr || b == B_A)) part_sound(2, b == B_LEFT ? -1 : 1);
+        else if (r == HI_OPEN && lr && HO.n > 1) HO.pick = (HO.pick + d + HO.n) % HO.n;
         else if (b == B_A) {
+            int busy = pads_recording() || song_exporting();
             if (r == HI_QUIT) { Lite.quit = 1; lite_log("help: Quit"); return; }
-            if (r == HI_MOTION) { Lite.motion = !Lite.motion; lite_log("help: motion %s", Lite.motion ? "calm" : "full"); }
+            if (r == HI_MOTION) { Lite.motion = !Lite.motion; lite_log("help: motion %s", Lite.motion ? "calm" : "full"); lite_settings_save(); }
+            else if (r == HI_TIPS) { tips_skip(!tips_active()); Lite.help = 0; }
+            else if (r == HI_SAVE) { lite_log("help: Save"); lite_toast(lite_save_now("Help") ? "Couldn't save (see md-lite.log)" : "Saved", t); Lite.help = 0; }
+            else if ((r == HI_NEW || r == HI_OPEN) && busy) lite_toast(pads_recording() ? "Stop recording first (L1)" : "Wait for the WAV", t);
+            else if (r == HI_NEW) { lite_log("help: New song"); Lite.help = 0; if (lite_open_song(NULL)) lite_toast("Couldn't start a new song", t); else { char m[48]; song_label(lite_song_file(), m, sizeof m); strcat(m, ": new"); lite_toast(m, t); } }
+            else if (r == HI_OPEN && HO.n) {
+                char m[48];
+                lite_log("help: Open %s", HO.names[HO.pick]);
+                Lite.help = 0;
+                song_label(HO.names[HO.pick], m, sizeof m);
+                if (!strcmp(HO.names[HO.pick], lite_song_file())) lite_toast("That's the song open now", t);
+                else if (lite_open_song(HO.names[HO.pick])) lite_toast("Couldn't open it (see md-lite.log)", t);
+                else { strcat(m, " opened"); lite_toast(m, t); }
+            }
+            else if (r == HI_SLEEP) { Lite.help = 0; lite_log("help: Sleep"); lite_sleep(); }
             else Lite.help = 0;
         } else return;
         lite_mark_all();
@@ -1155,10 +1212,11 @@ void lite_press(int b, double t)
     case B_R2: go_tab(Lite.tab + 1, t); return;
     case B_SELECT:
         if (CH.face >= 0) ch_stop();
-        Lite.help = 1; Lite.help_sel = 0; lite_mark_all(); return;
+        Lite.help = 1; Lite.help_sel = 0; help_open_list(); lite_mark_all(); return;
     case B_START:
         if (Lite.tab == T_COMPOSE) { comp_press(b, t); return; }
         if (Lite.tab == T_PADS) { pads_start(t); return; }
+        if (Lite.tab == T_SONG) { song_start(t); return; }
         if (Lite.tab == T_CHORDS && TK.n && !TK.rec) { take_keep(t); return; }
         band_play(!BD.on); if (Lite.tab == T_CHORDS) lite_mark(0, BODY_Y, W, 26);
         return;
@@ -1173,6 +1231,7 @@ void lite_press(int b, double t)
     else if (Lite.tab == T_CHORDS) press_chords(b, t);
     else if (Lite.tab == T_COMPOSE) comp_press(b, t);
     else if (Lite.tab == T_PADS) pads_press(b, t);
+    else if (Lite.tab == T_SONG) { song_press(b, t); lite_mark(0, H - HINT_H, W, HINT_H); }
 }
 
 void lite_release(int b, double t)
@@ -1204,6 +1263,8 @@ int lite_tick(double t)
     if (Lite.tab == T_CHORDS && !Lite.help) moving |= chords_tick(t);
     moving |= comp_tick(t);   /* (the catch's playhead runs on whichever tab) */
     moving |= pads_tick(t);   /* (recording the song carries on on any tab) */
+    moving |= song_tick(t);   /* (and a WAV being made) */
+    moving |= tips_tick(t);
     moving |= fly_tick(t);
     if (g_toast.on && t - g_toast.t0 >= TOAST_S) { g_toast.on = 0; lite_mark(g_toast.x, TOAST_Y, g_toast.w, TOAST_H); }
     return moving;
@@ -1215,10 +1276,25 @@ const char *lite_screen_name(void)
     if (Lite.tab == T_COMPOSE && comp_in_notes()) return "Compose notes";
     if (Lite.tab == T_CHORDS && TK.rec) return "Chords take";
     if (Lite.tab == T_PADS && pads_recording()) return pads_recording() == 1 ? "Pads count-in" : "Pads recording";
+    if (Lite.tab == T_SONG) return song_screen_name();
     return TAB_NAME[Lite.tab];
 }
 
-void lite_free(void) { comp_free(); }
+void lite_free(void) { comp_free(); song_free(); lite_wav_stop(); }
+
+/* another song was opened (Help's Open or New song): everything read from it again */
+void lite_song_reset(void)
+{
+    memset(BD.off, 0, sizeof BD.off);
+    memset(BD.snd, 0, sizeof BD.snd);
+    BD.kit = 0; BD.sel = 0;
+    TK.n = 0; TK.rec = 0;
+    band_init();
+    comp_reload();
+    pads_refresh();
+    song_refresh();
+    lite_mark_all();
+}
 
 void lite_draw(UiCanvas *c)
 {
@@ -1228,8 +1304,9 @@ void lite_draw(UiCanvas *c)
     else if (Lite.tab == T_CHORDS) draw_chords(c);
     else if (Lite.tab == T_COMPOSE) comp_draw(c);
     else if (Lite.tab == T_PADS) pads_draw(c);
-    else if (vis(c, 0, BODY_Y, W, BODY_H)) placeholder(c);
+    else if (Lite.tab == T_SONG) song_draw(c);
     fly_draw(c);
+    if (!Lite.help) tips_draw(c);
     toast_draw(c);
     if (Lite.help) {
         help_overlay(c);
@@ -1252,6 +1329,9 @@ void lite_draw(UiCanvas *c)
     } else if (Lite.tab == T_PADS) {
         char h[200];
         hints(c, pads_hints(h, sizeof h));
+    } else if (Lite.tab == T_SONG) {
+        char h[200];
+        hints(c, song_hints(h, sizeof h));
     }
     else hints(c, UI_EM "L2" UI_EN " " UI_EM "R2" UI_EN " tabs|" UI_EM "Select" UI_EN " help and quit");
 }

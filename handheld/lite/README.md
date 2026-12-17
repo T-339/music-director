@@ -8,6 +8,47 @@ It is its own app beside the full one (`../app`, Build 6.5), with its own source
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
 
+## What's new in M4: the song, the WAV, Help and the first run
+
+- **Song** (R2 from Pads): a row for each part of the song (A, B...) in the order it plays, its bars, and a stripe
+  for each pad that played in it, bar by bar, split into the colours of that pad's parts (the same colours as
+  everywhere else). **Start** plays the song from the top or stops it; **A** plays from the part picked, with a
+  cream playhead; **X** (twice) takes a part out of the song.
+- **Make WAV**, the last row: **A** makes the whole song into a WAV (32 kHz, 16-bit stereo), with the handheld's own
+  sound, in the **Music** folder of the home folder, as `lite-001.wav`, `lite-002.wav`... (the full app's Music
+  folder). It checks the card has room first (the WAV and 2 MB to spare). While it's made, the percentage and a
+  waveform drawing in are redrawn about once a second; **B** cancels it and leaves no file (it writes to a `.part`
+  file and renames it only when it's whole). Then: "Saved to SD card: Music/lite-001.wav", its waveform and length;
+  **Y** plays the WAV back, **A** makes another, **B** goes back to the song.
+- **Help** (Select) on every tab: the buttons of this screen on the left, and on the right this screen's settings
+  (Note length on Compose; Key, Scale and Chords' sound on Chords), then **Save**, **New song**, **Open** (Left/Right
+  picks one of your songs, newest first), **Motion** full or calm, **First-run tips** (skip them, or show them
+  again), **Sleep** (saves, then the RG280V sleeps; the power button wakes it) and **Quit**. The sound credits are
+  at the bottom.
+- **The first run**: a card slides up above the hint bar for each step of the brief's path (1/6 to 6/6): change the
+  band, catch, Compose (a part alone, a part left out), a pad, a drums-only pad, record the song, Song, Make WAV, play
+  it. Each slides away when its step is done. Chords and a part's notes get a card of their own the first time.
+  They are shown once: `md-lite-settings.txt` in the home folder remembers how far you got (and Motion).
+- **Timing log:** `Song` and `Song WAV` (while it's made) in its last column.
+- **The first-run test** (`make test-first`, part of `make test`): a fresh home folder, the cards on, and the
+  buttons a newcomer following them would press, from the band to a WAV: it cancels the first WAV part-way (`MD_WAV_PACE=2`
+  slows the making to 2 s of sound a second so it can), makes it again and plays it. `tools/check_first.py` checks
+  all 9 cards came and went in order, the cancelled one left nothing, and `Music/lite-001.wav` is a valid WAV (RIFF,
+  PCM, 32 kHz, 16-bit stereo, the size its header says, not silent).
+
+![Song](pictures/m4-song-view.png) ![Making the WAV](pictures/m4-wav-making-view.png) ![Saved](pictures/m4-wav-saved-view.png)
+![Help](pictures/m4-help-compose-view.png) ![The first card](pictures/m4-first-card-band-view.png) ![The last card](pictures/m4-first-card-saved-view.png)
+
+## Trying M4 on the RG280V
+
+1. Copy `opk/md-lite.opk` into **Apps**. To see the first-run cards from the start, delete `md-lite-settings.txt`
+   from **Home** first (or pick **First-run tips: show again** in Help).
+2. Follow the cards from the band to the WAV. On **Song**, Down to **Make WAV**, **A**: note how long it takes for a
+   song of a few bars, and try **B** part-way once (no file should be left in Music).
+3. **Y** plays the WAV. Copy `Music/lite-001.wav` to a PC and listen: it should sound like the song on the handheld.
+4. **Select**: try **Sleep** (power button wakes it; the song is saved first), **New song**, **Open**.
+5. Send back `md-lite-timing.txt`, especially the `Song WAV` lines (is the sound clean while the WAV is made?).
+
 ## What's new in M3: Pads and the song
 
 - **Pads** (R2 from Compose): the 4 x 4 pads, with a panel on the right for the picked pad and the song so far. The
@@ -178,7 +219,8 @@ R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape.
 ```sh
 make test         # the ASan build runs the script: pictures, sound and logs in shots/pc, then checked
 make test-qemu    # the RG280V build runs the same script under qemu-mipsel (shots/mips); pictures compared with the PC's
-make pictures     # make test, then its M2 and M3 pictures into pictures/ (m2-*, m3-*), and a -view copy of every picture there
+make test-first  # the first run as a newcomer, cards on, to a WAV (shots/first); make test runs it too
+make pictures     # make test, then its M2, M3 and M4 pictures into pictures/ (m2-*, m3-*, m4-*), and a -view copy of every picture there
 ```
 
 The script (`SCRIPT` in the Makefile) goes through Band (energy up, down to Bass, its level down, Bass alone, Bass
@@ -186,22 +228,27 @@ left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A;
 Start keeps it), back to Band (L1 catches), then Compose (Bass alone, all back, Pad left out, Bass's notes, a note put
 in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Pads (Catch 2 on pad 1; back in Compose
 every part but the drums left out; pad 2 just the drums; both started; L1 records song part A; pad 1 stopped; L1 keeps
-it, 2 bars), then Help (Note length, Motion to calm) and Quit. Both runs use
+it, 2 bars), then Song (Start plays and stops it, Make WAV, `wav` in MD_PRESS waits until it's made, Y plays it and
+stops it), then Help on Compose (Note length, down through Save, New song, Open, Motion to calm, First-run tips, Sleep)
+and Quit. The first-run cards are off in this run (`MD_TIPS=0`). Both runs use
 SDL's dummy video and disk sound drivers. A picture is saved each time the screen settles (nothing moving), and the
 test runs with `MD_STILL=1`, which holds the live readings (meters, beat, the band's chord) steady so the PC and the
 RG280V build draw the same. In the same way a catch made with `MD_STILL` comes from a band of its own, with the same settings, run off the clock for
 5 bars, and a Chords take is set onto the beat, so both builds catch the same notes. With `MD_SOUND_CHECK=1` the app first gets every sampled sound in the
 set ready and plays a note of each (a kick and snare for the kits), logging each one's peak and the memory they all
-take. `tools/check_run.py` checks the 63 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
+take. `tools/check_run.py` checks the 105 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
 Bass alone and left out, the chords Am and Cmaj7, the take kept, the catch, Compose's solo, leave-out, note and undo,
 Motion calm, Quit and "quit: closed") the pads, the recording and the saves, with nothing stuck or
 crashed, that drawing only the changed areas gave the same picture as drawing it whole, that the timing log has its
-lines (Compose, Compose notes and Chords take among them) and summary, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
+lines (Compose, Compose notes, Chords take, Pads and Song among them) and summary, that the WAV made is valid, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
 ASan reports would end the run with an error.
 
 Settings for checking by hand: `MD_PRESS="wait:1,L2,+Right,Y,-Right"` presses buttons by itself (a name presses and
-lets go 0.6 s later, `+name` holds, `-name` lets go), `MD_FRAMES=dir` saves each settled picture (PPM),
-`MD_STILL=1` holds the live readings steady, `MD_TEST_SECONDS=n` quits after n seconds, `MD_FORCE_ABGR=1` draws in
+lets go 0.6 s later, `+name` holds, `-name` lets go, `wait:s` waits, `bars:x` waits on the music's clock, `wav` until
+the WAV is made, `shot` saves a picture even while something moves), `MD_FRAMES=dir` saves each settled picture (PPM),
+`MD_STILL=1` holds the live readings steady, `MD_TEST_SECONDS=n` quits after n seconds, `MD_TIPS=0` turns the
+first-run cards off (`MD_TIPS=1` starts them afresh), `MD_WAV_PACE=n` makes the WAV at n seconds of sound a second at
+most, `MD_SLEEP_FILE=file` writes Sleep's "mem" there instead (a PC build doesn't sleep without it), `MD_FORCE_ABGR=1` draws in
 the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the long way.
 
 ## Trying M2 on the RG280V
@@ -239,4 +286,4 @@ the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the
 `md-lite.pack`. Connect the
 RG280V to the PC, open **Apps**, copy `md-lite.opk` into it, unplug, and start **Music Director Lite** from the menu.
 It sits beside the full app (a different file name) and doesn't use the full app's sample pack.
-In M3 it is 7.9 MB (7,954,432 bytes), nearly all of it the sound set.
+In M4 it is 8.0 MB (7,970,816 bytes), nearly all of it the sound set.
