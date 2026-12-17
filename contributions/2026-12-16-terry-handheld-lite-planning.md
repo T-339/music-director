@@ -28,5 +28,9 @@ md-core. Nothing in handheld/app or handheld/core changes in this step.
 - [x] No code changed, so no tests needed for this step
 - [x] No personal data, backups or firmware files added
 
+## Revised 17 December
+Terry's answer: the catch, shape in Compose, play-the-pads-into-a-song loop is essential; Chords is an extra. The
+brief and build plan were revised to match.
+
 ## Open questions
 Whether the new app's songs should also load in the phone app (see the brief).

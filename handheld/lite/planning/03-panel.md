@@ -17,3 +17,10 @@ engineer who knows the RG280V. What each said, and what we agreed.*
 | Export | "Music/lite-001.wav" means nothing; where is it? | One press | Offline render may take minutes; a progress bar redrawn every frame slows it; the card may be full | Full path shown; free space checked first; an estimate; progress redrawn once a second; B cancels |
 | Saving | — | Never lose a take | SD writes can be cut off by power-off | Autosave after every kept take, written safely (temporary file, then a rename) |
 | 10 minutes | — | — | — | Steps planned to 8 minutes, leaving room for mistakes |
+
+## Terry's answer (17 December)
+
+Terry kept the core of the current app: **catch band moments, isolate and edit parts, compose a song on pads in real
+time**. Compose is essential; Chords is "a nice addition". The brief was revised: Band is home, L1 catches, Compose
+shapes a catch's parts and notes, A puts a catch on a pad with just the parts kept, and L1 on Pads records the song.
+Chords stays as a fifth tab. Everything else the panel agreed stands. The first run is now planned for 9 minutes.
