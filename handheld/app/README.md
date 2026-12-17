@@ -66,6 +66,7 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | A on "Delete pad" ("Delete"), twice | the pad is emptied (the phone's "Empty this pad"). The catch stays on the shelf; a playing pad stops |
 | | A on "Reset sound", twice | all eight settings back to the start |
 | | A on "Notes" | edit its notes in Compose. A quick tap of L1 there comes back to Edit pad, on this pad |
+| | A on "Effects" | new in Build 6.6: the Effects page (below) for the parts this pad plays. The first change gives the pad its own copy of its catch ("... (edited)"), so other pads with that catch keep theirs; "Put original back" still returns it |
 | | A on "Put original back" | only for a pad playing a fitted catch: it goes back to the catch it was fitted from, with the settings it had then |
 | | Y | start or stop the pad straight away, to hear it |
 | | B | back to Pads |
@@ -129,7 +130,12 @@ sound stopped); a press of the power button wakes it where it was, the music car
 | | L2 | undo |
 | | Start | play it round, or stop (with the pad picked in "Play along with", if any) |
 | | R1 | the options (below) |
-| Compose options | Left/Right or A | **Part** (bass, lead, drums, pad, arp, guitar), **Notes** (chord or scale), **Length** (1, 2, 4, 8 or 16 bars), **Go to bar**, **Chords** (ready-made ones, your own, or any pad's), **This bar's chord** (the key's chords first, then all 24), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Copy from this bar** (1, 2, 4 or 8 bars, this part or every part; A copies), **Paste at this bar** (A), **Quantise** (A: below), **Clear this bar**, **Clear this part** (twice), **Start from a catch** (pick one; A, twice if not saved), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Compose options | Left/Right or A | **Part** (bass, lead, drums, pad, arp, guitar), **Notes** (chord or scale), **Length** (1, 2, 4, 8 or 16 bars), **Go to bar**, **Chords** (ready-made ones, your own, or any pad's), **This bar's chord** (the key's chords first, then all 24), **Play along with** (a pad), **Sound** (the part's instrument; X goes to the sampled ones, then to all 128), **Effects** (A: the Effects page, below), **Copy from this bar** (1, 2, 4 or 8 bars, this part or every part; A copies), **Paste at this bar** (A), **Quantise** (A: below), **Clear this bar**, **Clear this part** (twice), **Start from a catch** (pick one; A, twice if not saved), **Save to a free pad**, **Start again** (twice if not saved). B or R1 closes |
+| Effects page (Edit pad, Compose and Edit notes options) | Up/Down | new in Build 6.6: the part (the top row) or one of its 4 slots |
+| | Left/Right | on the top row, the part; on a slot, which of its three settings L2/R2 turn (1 is the main one) |
+| | L2 / R2 | turn it (hold to keep turning); on the top row, the part's level (0 to 150%) |
+| | A | add an effect, or swap it: the list of 30, Left/Right for Subtle, Classic or Wild, A to choose |
+| | X, Y, B | X takes the effect away; Y hears the part alone through its effects (again stops); B goes back |
 | Quantise (Compose and Edit notes options) | Up/Down, Left/Right | new in Build 6.5: **From bar** and **To bar** (the range: in Compose the whole piece to start with, in Edit notes the loop's bars), **Grid** (1/8, 1/4 a beat, 1/2 bar, a bar), **Strength** (all the way, or halfway so some feel stays), **Lengths** (as they are, or to the grid), **Drums** (quantised too, or left as they are, for shuffles and flams) |
 | | A | quantise every note of every part that starts inside the range. Where two notes of a melody part land on one step, the one that was nearer stays (chords and drums can stack). L2 afterwards undoes it. B goes back to the options |
 | Media | Up/Down | pick a file (music, then videos, by folder) |
@@ -265,6 +271,17 @@ extra ones play dry so the sound never breaks. A mastered copy (Master on Song) 
 limit, and its message says when some effects played dry. The phone plays the parts without effects.
 - Try it: copy a song saved by Lite into Home as the backup, open it, play its pads and the song: the parts have
   their effects. (The page to set them comes in step 2.)
+
+**Step 2: the Effects page.** Opens from Edit pad ("Effects", beside "Notes"), and from Compose's options (R1,
+"Effects", under "Sound") in Compose and in Edit notes. Each slot shows a small moving picture of what its effect does;
+the panel on the right shows the sound's load, what this part's effects cost and how many effects are in use against
+the live limit. On a pad, the first change gives that pad its own copy of its catch, so other pads using the catch
+keep theirs. In Compose the effects are heard as you write and saved with the piece; in Edit notes they're written
+with the notes ("Write over pad N"), and leaving without saving leaves them as they were.
+- Try it: Pads, pick a pad, X (Edit pad), the D-pad down to "Effects", A. A on slot 1, pick Chorus, A. L2/R2 turn its
+  amount; Left/Right for its other settings; Y to hear the part alone. B back.
+- In Compose: write a few notes, R1, down to "Effects", A, and add one the same way. Y plays the part alone through it.
+  "Save to a free pad" keeps them with the piece.
 
 ## Build 6.5: master without the drums, and quantise
 
@@ -487,7 +504,7 @@ and then I want to be able to edit the notes in between, and then from there tha
   the cursor, ◀▶ moves it a beat. The loop is at least a beat long.
 - **Start** hears the loop as the pad plays it (its one layer or its kept layers, its sound settings and strip); every
   change is heard straight away. If the pad was playing it stops, so it isn't heard twice.
-- **L2** undoes (24 steps, loop changes too). R1, **Clear this step** takes out this layer's notes that start here. R1, **Quantise** pulls notes into time (from the loop's bars to start with; see Quantise above).
+- **L2** undoes (24 steps, loop changes too). R1, **Clear this step** takes out this layer's notes that start here. R1, **Quantise** pulls notes into time (from the loop's bars to start with; see Quantise above). R1, **Effects** (Build 6.6) sets each layer's effects, written with the notes.
 - **Write over pad N** (A twice) puts the edited version on the pad as a new catch, "<name> (edited)", with the pad's
   sound settings. The original stays in Catches, and **Put original back** on Pad sound returns to it (edit an edited
   catch again and it still goes back to the first). You stay in the editor, on the new catch, and can write again.

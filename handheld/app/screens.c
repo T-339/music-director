@@ -4,7 +4,9 @@
 #include "screens.h"
 #include "app.h"
 #include "media.h"
+#include "effects.h"
 #include <math.h>
+#include <stdarg.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,7 +117,9 @@ static struct {
     int bars, chords, with, mode, win[NPART], snd[NPART], saved, with_set;
     int own[16], has_own;        /* your own chords (CP.chords 99): root * 2 + minor, a bar each */
     int dset, cpy, from;         /* drums: the kit or the toms; how much Copy takes; which catch "Start from" offers */
+    MdFxChain fx[8];             /* each part's effects (Build 6.6), by MdLayer: heard as it's written, saved with it */
 } CP;
+static int g_comp_only = -1;   /* comp_json: only this part (the Effects page hearing it alone), -1 all */
 /* what Copy took (Compose and Edit notes share it): notes as heard, from the start of what was copied */
 typedef struct { int lay, rel, m, d, drum; } ClipNote;
 static struct { int n, len, off, one; ClipNote *ev; char what[48]; } CLIP;
@@ -199,6 +203,7 @@ void scr_fit_cancel(void)   /* a fitting being listened to ends without keeping 
 void scr_close_popup(void)   /* also puts back a pad being moved, and ends a fitting */
 {
     if (S.pop == 10) scr_fit_cancel();
+    if (S.pop == 20) fxp_close();
     if (S.pop) { S.pop = 0; scr_ver++; }
     CH.r1 = 0;
     S.sure = 0;
@@ -216,6 +221,7 @@ void scr_init(void)
     S.band.catch_len = 4; S.band.solo = -1;
     S.comp.cur = 0; S.comp.len = 2; S.comp.flash = -1;
     CP.bars = 4; CP.with = -1; CP.snd[1] = 5; CP.snd[4] = 2;   /* 4 bars, a plucked lead, a square arp (as the band) */
+    { int l; for (l = 0; l < 8; l++) md_fx_chain_init(&CP.fx[l]); }   /* no effects */
     S.media.sel = 0; S.media.under = 1; S.media.osd_t = -10;
     S.last_bar = -1;
     real_init();
@@ -549,10 +555,12 @@ static int in_padsound(int cur) { return cur == S_PADS && S.pop == 1 && app.song
 static int in_partsound(int cur) { return cur == S_BAND && (S.pop == 12 || S.pop == 14) && app.song && app.player; }
 static void part_context(char *o, size_t n);
 static void edit_context(char *o, size_t n);
+static int g_top_load;   /* the load the top bar shows (the Effects page's panel shows the same) */
 void scr_draw_top(UiCanvas *c, int cur, int load)
 {
     char ctx[96], pct[16];
     int k, lit = (load + 5) / 10;
+    g_top_load = load;
     const char *name = in_padsound(cur) ? "EDIT PAD" : in_partsound(cur) ? "PART SOUND" : cur == S_BAND && S.pop == 13 ? "EFFECTS" : cur == S_BAND && S.pop == 18 ? "BAND STYLE"
                      : cur == S_COMPOSE && scr_comp_editing() ? "EDIT NOTES" : cur == S_CHORDS && S.pop == 16 ? "CHORD SET" : TNAME[cur];
     ui_fill(c, 0, 0, 320, 17, C_GOLD);
@@ -1403,27 +1411,27 @@ static void pf_value(const MdPadFx *f, int r, char *v, size_t n)
 /* ---- Pad sound (X on a pad): Terry's mock-up. The pad's loop as heard, seven knobs, the turnaround, the volume
    fader, and its buttons. The D-pad picks, L2 and R2 turn, A does a button, Y hears it, B closes. ---- */
 enum { PS_BASS, PS_MID, PS_TREB, PS_TONE, PS_REV, PS_ECHO, PS_PAN, PS_TURN, PS_VOL, PS_BTN };
-enum { PB_MOVE, PB_FIT, PB_EMPTY, PB_RESET, PB_ORIG, PB_EDIT };
+enum { PB_MOVE, PB_FIT, PB_EMPTY, PB_RESET, PB_ORIG, PB_EDIT, PB_FX };
 static const int PS_FIELD[7] = { PF_LOW, PF_MID, PF_HIGH, PF_TONE, PF_REVERB, PF_ECHO, PF_PAN };
 static int ps_buttons(int *ids)
 {
     int n = 0;
-    ids[n++] = PB_MOVE; ids[n++] = PB_FIT; ids[n++] = PB_EDIT; ids[n++] = PB_EMPTY; ids[n++] = PB_RESET;
+    ids[n++] = PB_MOVE; ids[n++] = PB_FIT; ids[n++] = PB_EDIT; ids[n++] = PB_FX; ids[n++] = PB_EMPTY; ids[n++] = PB_RESET;
     if (md_song_fitted_from(app.song, S.sel) >= 0) ids[n++] = PB_ORIG;
     return n;
 }
 static int g_ps_long;   /* the buttons' longer names ("Move pad"), when they fit */
 static const char *ps_btn_label(int id)
 {
-    static const char *const L[2][6] = { { "Move", "Fit", "Delete", "Reset", "Original back", "Notes" },
-                                         { "Move pad", "Fit to a pad", "Delete pad", "Reset sound", "Put original back", "Edit notes" } };
+    static const char *const L[2][7] = { { "Move", "Fit", "Delete", "Reset", "Original back", "Notes", "Effects" },
+                                         { "Move pad", "Fit to a pad", "Delete pad", "Reset sound", "Put original back", "Edit notes", "Effects" } };
     if ((id == PB_EMPTY && S.sure == 1) || (id == PB_RESET && S.sure == 3)) return "Sure? A again";
     return L[g_ps_long][id];
 }
 /* where each part of the screen is (body coordinates); returns how many there are */
 static int ps_rects(int r[][4])
 {
-    int ids[6], nb = ps_buttons(ids), k, n = 0, tw[6], sum = 0, room, x = 3;
+    int ids[7], nb = ps_buttons(ids), k, n = 0, tw[7], sum = 0, room, x = 3;
     for (k = 0; k < 8; k++) { r[n][0] = 3 + 65 * (k % 4); r[n][1] = k < 4 ? 72 : 130; r[n][2] = 63; r[n][3] = 56; n++; }
     r[n][0] = 264; r[n][1] = 72; r[n][2] = 53; r[n][3] = 114; n++;
     for (g_ps_long = 1;; g_ps_long = 0) {
@@ -1537,7 +1545,7 @@ static void draw_padfx(UiCanvas *c)
 {
     static const char *const KN[7] = { "Bass", "Middle", "Treble", "Tone", "Reverb", "Echo", "Pan" };
     static const char *const TURN[3] = { "Off", "At end", "Every loop" };
-    int r[16][4], n = ps_rects(r), bh = body_h(), k, ids[6], nb = ps_buttons(ids), playing, pc = -1, bars;
+    int r[16][4], n = ps_rects(r), bh = body_h(), k, ids[7], nb = ps_buttons(ids), playing, pc = -1, bars;
     MdPadInfo pi;
     MdCatchInfo ci;
     uint32_t col;
@@ -2351,7 +2359,7 @@ static char *comp_json(const char *name, size_t *len)
     if (!b || !srt) { free(b); free(srt); return NULL; }
     memcpy(srt, CP.ev, sizeof(CNote) * (size_t)CP.n);
     qsort(srt, (size_t)CP.n, sizeof(CNote), cmp_cnote);
-    for (i = 0; i < CP.n; i++) if (srt[i].s < total) any[srt[i].part % NPART] = 1;
+    for (i = 0; i < CP.n; i++) if (srt[i].s < total && (g_comp_only < 0 || srt[i].part == g_comp_only)) any[srt[i].part % NPART] = 1;
     snprintf(bpm, sizeof bpm, "%g", g_inf.bpm);
     o += (size_t)snprintf(b + o, cap - o, "{\"id\":\"\",\"name\":\"%s\",\"bars\":%d,\"key\":%d,\"scale\":\"%s\",\"bpm\":%s,\"chords\":[", name, CP.bars, g_inf.key, g_inf.scale, bpm);
     for (b2 = 0; b2 < CP.bars; b2++) {
@@ -2380,13 +2388,21 @@ static char *comp_json(const char *name, size_t *len)
     return b;
 }
 static int comp_listening(void) { return S.have && S.ps.listening == MD_SCRATCH; }
+/* the parts' effects on the composition being listened to (hold the lock): it's made again each time, dry */
+static void fx_to_scratch(const MdFxChain *fx) { int l; for (l = 0; l < 8; l++) md_song_set_catch_fx(app.song, MD_SCRATCH, l, &fx[l]); }
+static void fx_value(const MdFxChain *c, const char *part, char *o, size_t n)   /* the options' "Effects" row */
+{
+    if (!c->n) { snprintf(o, n, "none on %s", part); return; }
+    if (c->n == 1) snprintf(o, n, "%s on %s", md_fx_name(c->slot[0].type), part);
+    else snprintf(o, n, "%s and %d more on %s", md_fx_name(c->slot[0].type), c->n - 1, part);
+}
 static void comp_update(void)   /* what plays changes to what's written (from where it was) */
 {
     size_t n;
     char *j;
     if (!app.player || !comp_listening()) return;
     if (!(j = comp_json("composing", &n))) return;
-    app_lock(); md_song_scratch(app.song, j, n); app_unlock();
+    app_lock(); if (!md_song_scratch(app.song, j, n)) fx_to_scratch(CP.fx); app_unlock();
     free(j);
 }
 static void comp_keep(void)   /* for undo: the notes, the length and the chords */
@@ -2435,6 +2451,7 @@ static void comp_play(double t)
     if (!(j = comp_json("composing", &n))) return;
     app_lock();
     if (!md_song_scratch(app.song, j, n)) {
+        fx_to_scratch(CP.fx);
         md_player_state(app.player, &S.ps);
         if (CP.with >= 0 && !(S.ps.pads_playing >> CP.with & 1) && !(S.ps.pads_queued >> CP.with & 1)) md_player_pad_now(app.player, CP.with);
         md_player_listen(app.player, MD_SCRATCH);
@@ -2455,6 +2472,7 @@ static void comp_save(double t)
     app_lock();
     md_song_set_clock(app.song, app_clock());
     ci = md_song_add_catch(app.song, app.player, j, n, &pad);
+    if (ci >= 0) for (i = 0; i < 8; i++) if (md_fx_chain_on(&CP.fx[i])) md_song_set_catch_fx(app.song, ci, i, &CP.fx[i]);   /* its effects */
     md_song_info(app.song, &g_inf);
     app_unlock();
     free(j);
@@ -2474,6 +2492,11 @@ static void draw_compose(UiCanvas *c, double t);
    a button puts a note at the cursor (again takes it out), the loop's start and end are set from the cursor, and "Write
    over pad N" puts a new catch on the pad. The original stays on the shelf ("Put original back" on Pad sound). ---- */
 #define EMAX 4096                /* notes the editor holds */
+enum { FXK_PAD, FXK_COMP, FXK_EDIT };   /* what the Effects page (pop 20) works on: a pad's own catch, Compose, Edit notes */
+static int g_fxk, g_fx_pad = -1, g_fx_ci = -1, g_fx_back, g_fx_back_sel;
+static void fx_open_comp(double t);
+static void fx_open_edit(double t);
+static void fx_close_page(void);
 static struct {
     int on, pad, src, lane, n, nu, ls, ll, shift, changed, dset, has0, pad_lane, cpy;
     const MdSong *song;
@@ -2482,6 +2505,7 @@ static struct {
     struct { int n, ls, ll; MdNote *ev; } undo[24];
     char name[80], id[48];
     unsigned char was[sizeof S.comp];   /* Compose as it was: put back on leaving */
+    MdFxChain fx[8];             /* each layer's effects (Build 6.6): the catch's, changed here, written with the notes */
 } ED;
 int scr_goto = -1;
 int scr_comp_editing(void) { return ED.on; }
@@ -2510,6 +2534,7 @@ static int ed_load(int ci)   /* the catch's notes into the editor: 0, -1 (no mem
     for (ED.has0 = 0, k = 0; k < n; k++) ED.has0 |= 1 << ED.ev[k].lane;
     snprintf(ED.name, sizeof ED.name, "%s", inf.name ? inf.name : "");
     snprintf(ED.id, sizeof ED.id, "%s", inf.id ? inf.id : "");
+    for (k = 0; k < 8; k++) md_song_catch_fx(app.song, ci, k, &ED.fx[k]);
     ed_undo_free();
     return 0;
 }
@@ -2522,6 +2547,7 @@ static void ed_end(void)   /* back to Compose as it was */
     memcpy(&S.comp, ED.was, sizeof S.comp);
     S.comp.flash = -1;
     if (S.pop == 15) S.pop = 0;
+    if (S.pop == 20 && fxp_is_open() && g_fxk == FXK_EDIT) { fxp_close(); S.pop = 0; }
 }
 void scr_edit_end(void) { ed_end(); scr_ver++; }
 static void edit_context(char *o, size_t n) { snprintf(o, n, "Pad %d " UI_MID " %.60s", ED.pad + 1, ED.name); }
@@ -2620,7 +2646,7 @@ static void ed_keep(void)   /* for undo */
 static void ed_update(void)   /* what plays changes to what's written */
 {
     if (!app.player || !comp_listening()) return;
-    app_lock(); md_song_notes_scratch(app.song, ED.src, ED.ev, ED.n, ED.ls, ED.ll); app_unlock();
+    app_lock(); if (!md_song_notes_scratch(app.song, ED.src, ED.ev, ED.n, ED.ls, ED.ll)) fx_to_scratch(ED.fx); app_unlock();
 }
 static void ed_preview(const MdNote *e)
 {
@@ -2637,6 +2663,7 @@ static void ed_play(double t)
     app_lock();
     if (comp_listening()) md_player_listen(app.player, -1);
     else if (!md_song_notes_scratch(app.song, ED.src, ED.ev, ED.n, ED.ls, ED.ll)) {
+        fx_to_scratch(ED.fx);
         md_player_state(app.player, &S.ps);
         if (S.ps.pads_playing >> ED.pad & 1) md_player_pad_now(app.player, ED.pad);   /* (not twice over) */
         md_player_listen_pad(app.player, MD_SCRATCH, ED.pad);
@@ -2652,6 +2679,7 @@ static void ed_write(double t)   /* "Write over pad N" */
     app_lock();
     md_song_set_clock(app.song, app_clock());
     r = md_song_pad_overwrite(app.song, app.player, pad, ED.src, ED.ev, ED.n, ED.ls, ED.ll);
+    if (r >= 0) { int l; for (l = 0; l < 8; l++) md_song_set_catch_fx(app.song, r, l, &ED.fx[l]); }   /* the effects as set here */
     md_song_info(app.song, &g_inf);
     app_unlock();
     if (r < 0) { scr_toast("Couldn't write it (out of memory?)", t); return; }
@@ -2891,6 +2919,9 @@ static void comp_from(int ci, double t)
         }
     }
     free(nv);
+    memset(CP.fx, 0, sizeof CP.fx);   /* its parts' effects, on the parts they came into */
+    for (k = 0; k < 8; k++) md_fx_chain_init(&CP.fx[k]);
+    for (k = 7; k >= 0; k--) { MdFxChain f; if (md_song_catch_fx(app.song, ci, k, &f)) CP.fx[PLAY[part_of_lay(k)]] = f; }
     CP.bars = bars;
     if (sh.nchords) {
         CP.chords = OWN_CHORDS; CP.has_own = 1;
@@ -3008,7 +3039,7 @@ static void draw_edit(UiCanvas *c, double t)
 }
 
 /* Edit notes' options (R1) */
-enum { EO_LANE, EO_NOTES, EO_GOTO, EO_LSTART, EO_LEND, EO_CLRSTEP, EO_COPY, EO_PASTE, EO_QUANT, EO_SAVE, EO_LEAVE, EO_COUNT };
+enum { EO_LANE, EO_FX, EO_NOTES, EO_GOTO, EO_LSTART, EO_LEND, EO_CLRSTEP, EO_COPY, EO_PASTE, EO_QUANT, EO_SAVE, EO_LEAVE, EO_COUNT };
 static void q_open(int ed);
 static void press_q_pop(int b, double t);
 static void ed_end_text(char *o, size_t n)
@@ -3020,7 +3051,7 @@ static void ed_end_text(char *o, size_t n)
 }
 static void draw_ed_pop(UiCanvas *c)
 {
-    static const char *const L[EO_COUNT] = { "Layer", "Notes", "Go to bar", "Loop starts", "Loop ends", "Clear this step", "Copy from this bar", "Paste at this bar", "Quantise", "", "" };
+    static const char *const L[EO_COUNT] = { "Layer", "Effects", "Notes", "Go to bar", "Loop starts", "Loop ends", "Clear this step", "Copy from this bar", "Paste at this bar", "Quantise", "", "" };
     Row r[EO_COUNT];
     char v[EO_COUNT][64], save[48], title[40];
     int k, bh = body_h(), w = 300, h;
@@ -3034,6 +3065,7 @@ static void draw_ed_pop(UiCanvas *c)
     copy_text(v[EO_COPY], 64, ED.cpy, 1);
     snprintf(v[EO_PASTE], 64, "%s", CLIP.n ? CLIP.what : "nothing copied yet");
     snprintf(v[EO_QUANT], 64, "pull notes into time");
+    fx_value(&ED.fx[ED.lane & 7], part_name(ED.lane), v[EO_FX], 64);
     for (k = 0; k < EO_COUNT; k++) if (v[k][0]) r[k].v = v[k];
     snprintf(save, sizeof save, "Write over pad %d", ED.pad + 1);
     r[EO_SAVE].l = S.sure == 40 ? "Sure? Press A again" : save;
@@ -3072,6 +3104,7 @@ static void press_ed_pop(int b, double t)
     case EO_COPY: if (b == B_A) { S.pop = 0; ed_copy(t); } else ED.cpy = (ED.cpy + d + 10) % 10; break;
     case EO_PASTE: if (b == B_A) { S.pop = 0; ed_paste(t); } break;
     case EO_QUANT: if (b == B_A) q_open(1); break;
+    case EO_FX: if (b == B_A) fx_open_edit(t); break;
     case EO_LSTART: {
         int ns = d ? ED.ls + 4 * d : S.comp.cur, ne = end;
         if (ns < 0) ns = 0;
@@ -3261,6 +3294,7 @@ static void press_edit(int b, double t)
     int i = b == B_B ? 0 : b == B_Y ? 1 : b == B_X ? 2 : b == B_A ? 3 : -1, k, total = ED.sh.bars * 16;
     if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (!ed_valid(t)) return;
+    if (S.pop == 20) { if (fxp_press(b, t)) fx_close_page(); return; }
     if (S.pop == 15) { press_ed_pop(b, t); return; }
     if (S.pop == 19) { press_q_pop(b, t); return; }
     if (i >= 0 && S.comp.r2) { S.comp.r2_used = 1; ed_delete(i, t); return; }
@@ -3404,7 +3438,7 @@ static void draw_compose(UiCanvas *c, double t)
 }
 
 /* the composition's options (R1) */
-enum { CO_PART, CO_NOTES, CO_BARS, CO_GOTO, CO_CHORDS, CO_BARCHORD, CO_WITH, CO_SOUND, CO_COPY, CO_PASTE, CO_QUANT, CO_CLRBAR, CO_CLRPART, CO_FROM, CO_SAVE, CO_NEW, CO_COUNT };
+enum { CO_PART, CO_NOTES, CO_BARS, CO_GOTO, CO_CHORDS, CO_BARCHORD, CO_WITH, CO_SOUND, CO_FX, CO_COPY, CO_PASTE, CO_QUANT, CO_CLRBAR, CO_CLRPART, CO_FROM, CO_SAVE, CO_NEW, CO_COUNT };
 static void chords_text(char *o, size_t n)
 {
     int b, root, minor;
@@ -3419,7 +3453,7 @@ static void chords_text(char *o, size_t n)
 static void draw_comp_pop(UiCanvas *c)
 {
     static const char *const L[CO_COUNT] = { "Part", "Notes", "Length", "Go to bar", "Chords", "This bar's chord", "Play along with", "Sound",
-                                             "Copy from this bar", "Paste at this bar", "Quantise", "Clear this bar", "Clear this part", "Start from a catch",
+                                             "Effects", "Copy from this bar", "Paste at this bar", "Quantise", "Clear this bar", "Clear this part", "Start from a catch",
                                              "Save to a free pad", "Start again" };
     Row r[CO_COUNT];
     char v[CO_COUNT][64];
@@ -3435,6 +3469,7 @@ static void draw_comp_pop(UiCanvas *c)
     if (CP.with >= 0) snprintf(v[CO_WITH], 64, "pad %d " UI_LEFT UI_RIGHT, CP.with + 1); else snprintf(v[CO_WITH], 64, "nothing " UI_LEFT UI_RIGHT);
     snprintf(v[CO_SOUND], 64, "%s%s " UI_LEFT UI_RIGHT, comp_snd_name(p), CP.snd[p] >= MD_GM && !md_gm_ready(CP.snd[p]) ? " (loading)" : "");
     if (CP.snd[p] >= MD_GM) r[CO_SOUND].l = "Sampled";
+    fx_value(&CP.fx[PLAY[p]], PARTS[p], v[CO_FX], 64);
     copy_text(v[CO_COPY], 64, CP.cpy, 0);
     snprintf(v[CO_PASTE], 64, "%s", CLIP.n ? CLIP.what : "nothing copied yet");
     snprintf(v[CO_QUANT], 64, "pull notes into time");
@@ -3523,6 +3558,7 @@ static void press_comp_pop(int b, double t)
     case CO_COPY: if (b == B_A) { S.pop = 0; comp_copy(t); } else CP.cpy = (CP.cpy + d + 8) % 8; break;
     case CO_PASTE: if (b == B_A) { S.pop = 0; comp_paste(t); } break;
     case CO_QUANT: if (b == B_A) q_open(0); break;
+    case CO_FX: if (b == B_A) fx_open_comp(t); break;
     case CO_CLRBAR: if (b == B_A) {
         int b0 = S.comp.cur / 16 * 16, j = 0;
         comp_keep();
@@ -3545,7 +3581,7 @@ static void press_comp_pop(int b, double t)
     case CO_SAVE: if (b == B_A) { S.pop = 0; comp_save(t); } break;
     case CO_NEW: if (b == B_A) {
         if (!CP.saved && CP.n && !confirmed(30, t)) return;
-        comp_keep(); CP.n = 0; S.comp.cur = 0; comp_update(); S.pop = 0; scr_toast("A new composition", t);
+        comp_keep(); CP.n = 0; S.comp.cur = 0; for (k = 0; k < 8; k++) md_fx_chain_init(&CP.fx[k]); comp_update(); S.pop = 0; scr_toast("A new composition", t);
     } break;
     default: break;
     }
@@ -3686,6 +3722,7 @@ static void press_compose(int b, double t)
     if (!app.song) return;
     if (HOLD.on && b != HOLD.btn) hold_end(t);
     if (ED.on) { press_edit(b, t); return; }
+    if (S.pop == 20) { if (fxp_press(b, t)) fx_close_page(); return; }
     if (S.pop == 11) { press_comp_pop(b, t); return; }
     if (S.pop == 19) { press_q_pop(b, t); return; }
     if (S.comp.cur >= total) S.comp.cur = 0;
@@ -4095,6 +4132,7 @@ void scr_song_leaving(void)
     HOLD.on = 0;
     if (CH.tag) { CH.tag = 0; CH.arp = 0; CH.btn = -1; CH.btn_idx = -1; }
     ed_end();
+    if (fxp_is_open()) { fxp_close(); if (S.pop == 20) S.pop = 0; }
 }
 void scr_song_switched(void)
 {
@@ -4443,6 +4481,202 @@ static void press_rec_pop(int b, double t)
     }
 }
 
+
+/* ---- The Effects page (pop 20 over Pads or Compose; Build 6.6, from Lite: effects.c draws it and takes its buttons).
+   Here: what it works on. From Edit pad, the pad's own catch: the first change makes the pad a copy of its own
+   ("<name> (edited)", as Edit notes does), unless it has one already, so other pads with that catch stay as they were;
+   "Put original back" still returns it. From Compose, the parts being written: heard as they're written, saved with
+   them. From Edit notes, the catch's effects as changed there, written with the notes ("Write over pad N"). ---- */
+static MdNote g_fx_nv[EMAX];
+static double g_fx_copied_t = -1;   /* the pad was just given its own copy: that message stays up */
+static void fx_open_page(int kind, int pad, const int *lanes, int nl, int li, const char *name, double t)
+{
+    FxTarget tg;
+    memset(&tg, 0, sizeof tg);
+    tg.pad = pad; tg.written = kind != FXK_PAD; tg.nl = nl > 8 ? 8 : nl; tg.li = li;
+    memcpy(tg.lanes, lanes, sizeof(int) * (size_t)tg.nl);
+    snprintf(tg.name, sizeof tg.name, "%s", name);
+    g_fxk = kind; g_fx_pad = pad;
+    g_fx_back = S.pop; g_fx_back_sel = S.popsel;
+    fxp_open(&tg, t);
+    S.pop = 20; S.sure = 0;
+}
+static void fx_close_page(void)   /* back where it opened from */
+{
+    fxp_close();
+    if (S.pop == 20) { S.pop = g_fx_back; S.popsel = g_fx_back_sel; }
+}
+static void fx_open_pad(int pad, double t)   /* Edit pad's "Effects": the parts the pad plays */
+{
+    MdPadInfo pi;
+    MdCatchInfo ci;
+    int lanes[8], nl = 0, k;
+    char name[24];
+    if (!md_song_pad(app.song, pad, &pi) || !md_song_catch(app.song, pi.catch_index, &ci)) return;
+    g_fx_ci = pi.catch_index;
+    if (pi.lane >= 0) lanes[nl++] = pi.lane;
+    else for (k = 0; k < 8; k++) if (ci.keep & ci.layers & (1u << k)) lanes[nl++] = k;
+    if (!nl) for (k = 0; k < 8; k++) if (ci.layers & (1u << k)) lanes[nl++] = k;
+    if (!nl) { scr_toast("This pad has no parts to put effects on", t); return; }
+    snprintf(name, sizeof name, "Pad %d", pad + 1);
+    fx_open_page(FXK_PAD, pad, lanes, nl, 0, name, t);
+}
+static void fx_open_comp(double t)   /* Compose's "Effects": its six parts, the one being written first */
+{
+    int lanes[NPART], k;
+    for (k = 0; k < NPART; k++) lanes[k] = PLAY[k];
+    fx_open_page(FXK_COMP, -1, lanes, NPART, S.comp.part % NPART, "Composing", t);
+}
+static void fx_open_edit(double t)   /* Edit notes' "Effects": the layers it can write, the one picked first */
+{
+    int lanes[8], nl = 0, li = 0, k;
+    char name[32];
+    for (k = 0; k < 8; k++) if (ed_lane_ok(k) || (ED.has0 >> k & 1)) { if (k == ED.lane) li = nl; lanes[nl++] = k; }
+    if (!nl) { lanes[nl++] = ED.lane; li = 0; }
+    snprintf(name, sizeof name, "Editing pad %d", ED.pad + 1);
+    fx_open_page(FXK_EDIT, ED.pad, lanes, nl, li, name, t);
+}
+/* the pad's own catch, made the first time its effects change; 0 when it has one */
+static int fx_pad_own(double t)
+{
+    MdPadInfo pi, o;
+    MdCatchShape sh;
+    MdCatchInfo ci;
+    char m[160], nm[48];
+    int k, shared = 0, n, r, pad = g_fx_pad;
+    if (!md_song_pad(app.song, pad, &pi) || pi.catch_index < 0) return -1;
+    g_fx_ci = pi.catch_index;
+    for (k = 0; k < 16; k++) if (k != pad && md_song_pad(app.song, k, &o) && o.catch_index == pi.catch_index) shared = 1;
+    if (md_song_fitted_from(app.song, pad) >= 0 && !shared) return 0;   /* an edited copy only this pad plays */
+    if (S.have && S.ps.recording) { scr_toast("Not while recording", t); return -1; }
+    if (ED.on && ED.pad == pad) {
+        if (ED.changed) { scr_toast("Write or leave this pad's notes in Edit notes first", t); return -1; }
+        ed_end();
+    }
+    n = md_song_catch_notes(app.song, pi.catch_index, g_fx_nv, EMAX, &sh);
+    if (n < 0 || n > EMAX) { scr_toast("Couldn't copy the pad (too many notes?)", t); return -1; }
+    app_lock();
+    md_song_set_clock(app.song, app_clock());
+    r = md_song_pad_overwrite(app.song, app.player, pad, pi.catch_index, g_fx_nv, n, sh.loop_start, sh.loop_len);
+    md_song_info(app.song, &g_inf);
+    app_unlock();
+    if (r < 0) { scr_toast("Couldn't give the pad its own copy (out of memory?)", t); return -1; }
+    real_init();
+    g_fx_ci = r;
+    plain(md_song_catch(app.song, r, &ci) && ci.name ? ci.name : "", nm, sizeof nm);
+    snprintf(m, sizeof m, "Pad %d has its own copy now, \"%.40s\" (the original is kept)", pad + 1, nm);
+    scr_toast(m, t); g_fx_copied_t = t;
+    app_log("effects: pad %d given its own copy, %s (catch %d from %d)", pad + 1, nm, r + 1, pi.catch_index + 1);
+    return 0;
+}
+int scr_fx_get(int lane, MdFxChain *out)
+{
+    md_fx_chain_init(out);
+    if (lane < 0 || lane > 7) return 0;
+    if (g_fxk == FXK_COMP) { *out = CP.fx[lane]; return out->n > 0; }
+    if (g_fxk == FXK_EDIT) { *out = ED.fx[lane]; return out->n > 0; }
+    { int r; app_lock(); r = md_song_catch_fx(app.song, g_fx_ci, lane, out); app_unlock(); return r; }
+}
+int scr_fx_set(int lane, const MdFxChain *c, double t)
+{
+    if (lane < 0 || lane > 7 || !app.song) return -1;
+    if (g_fxk == FXK_COMP || g_fxk == FXK_EDIT) {
+        if (g_fxk == FXK_COMP) { CP.fx[lane] = *c; CP.saved = 0; } else { ED.fx[lane] = *c; ED.changed = 1; }
+        if (comp_listening()) { app_lock(); fx_to_scratch(g_fxk == FXK_COMP ? CP.fx : ED.fx); app_unlock(); }
+        return 0;
+    }
+    if (fx_pad_own(t)) return -1;
+    { int r; app_lock(); r = md_song_set_catch_fx(app.song, g_fx_ci, lane, c); app_unlock(); return r ? -1 : 0; }
+}
+/* the part alone, through its effects, as the composition being listened to (MD_SCRATCH) */
+int scr_fx_hear(int lane, int start)
+{
+    int n = 0, k, r = -1;
+    if (!app.player || !app.song) { if (start) scr_toast("No sound", g_tnow); return 0; }
+    if (g_fxk == FXK_COMP) {
+        int part = -1;
+        size_t len;
+        char *j;
+        for (k = 0; k < NPART; k++) if (PLAY[k] == lane) part = k;
+        for (k = 0; k < CP.n; k++) if (CP.ev[k].part == part && CP.ev[k].s < CP.bars * 16) n++;
+        if (!n) { if (start) scr_toast("This part has no notes yet", g_tnow); return 0; }
+        g_comp_only = part; j = comp_json("composing", &len); g_comp_only = -1;
+        if (!j) return 0;
+        app_lock();
+        if (!(r = md_song_scratch(app.song, j, len))) { fx_to_scratch(CP.fx); if (start) md_player_listen(app.player, MD_SCRATCH); }
+        md_player_state(app.player, &S.ps);
+        app_unlock();
+        free(j);
+        return !r;
+    }
+    if (g_fxk == FXK_EDIT) {
+        for (k = 0; k < ED.n && n < EMAX; k++) if (ED.ev[k].lane == lane) g_fx_nv[n++] = ED.ev[k];
+        if (!n) { if (start) scr_toast("This part has no notes yet", g_tnow); return 0; }
+        app_lock();
+        if (!(r = md_song_notes_scratch(app.song, ED.src, g_fx_nv, n, ED.ls, ED.ll))) fx_to_scratch(ED.fx);
+    } else {
+        MdCatchShape sh;
+        int m = md_song_catch_notes(app.song, g_fx_ci, g_fx_nv, EMAX, &sh), j2 = 0;
+        if (m > EMAX) m = EMAX;
+        for (k = 0; k < m; k++) if (g_fx_nv[k].lane == lane) g_fx_nv[j2++] = g_fx_nv[k];
+        n = j2;
+        if (!n) { if (start) scr_toast("This part has no notes", g_tnow); return 0; }
+        app_lock();
+        if (!(r = md_song_notes_scratch(app.song, g_fx_ci, g_fx_nv, n, sh.loop_start, sh.loop_len))) {
+            MdFxChain f;
+            md_song_catch_fx(app.song, g_fx_ci, lane, &f);
+            md_song_set_catch_fx(app.song, MD_SCRATCH, lane, &f);
+        }
+    }
+    if (!r && start) {   /* as the pad plays it (its sound and channel strip), the pad itself stopped (not twice over) */
+        md_player_state(app.player, &S.ps);
+        if (S.ps.pads_playing >> g_fx_pad & 1) md_player_pad_now(app.player, g_fx_pad);
+        md_player_listen_pad(app.player, MD_SCRATCH, g_fx_pad);
+    }
+    md_player_state(app.player, &S.ps);
+    app_unlock();
+    return !r;
+}
+void scr_fx_hear_stop(void)
+{
+    if (!app.player) return;
+    app_lock(); md_player_listen(app.player, -1); md_player_state(app.player, &S.ps); app_unlock();
+}
+int scr_fx_hearing(void) { return comp_listening(); }
+static int fx_busy(const MdFxChain *c) { int k, n = 0; for (k = 0; k < c->n; k++) n += !md_fx_on_notes(c->slot[k].type); return n; }
+int scr_fx_in_use(void)   /* every pad's, as if they all played, and the parts being written */
+{
+    int k, l, n = 0;
+    if (!app.song) return 0;
+    app_lock();
+    for (k = 0; k < 16; k++) {
+        MdPadInfo pi;
+        MdCatchInfo ci;
+        unsigned parts;
+        if (g_fxk == FXK_EDIT && k == ED.pad) continue;   /* (counted below, as changed) */
+        if (!md_song_pad(app.song, k, &pi) || !md_song_catch(app.song, pi.catch_index, &ci)) continue;
+        parts = pi.lane >= 0 ? 1u << pi.lane : ci.keep & ci.layers;
+        for (l = 0; l < 8; l++) if (parts >> l & 1) { MdFxChain f; if (md_song_catch_fx(app.song, pi.catch_index, l, &f)) n += fx_busy(&f); }
+    }
+    app_unlock();
+    if (g_fxk == FXK_COMP) for (k = 0; k < NPART; k++) {
+        int has = 0, i;
+        for (i = 0; i < CP.n && !has; i++) has = CP.ev[i].part == k;
+        if (has || k == S.comp.part % NPART) n += fx_busy(&CP.fx[PLAY[k]]);
+    }
+    if (g_fxk == FXK_EDIT) for (l = 0; l < 8; l++) if ((ED.has0 >> l & 1) || l == ED.lane) n += fx_busy(&ED.fx[l]);
+    return n;
+}
+int scr_fx_load(void) { return g_top_load; }
+void scr_fx_toast(const char *msg, double t) { if (t != g_fx_copied_t) scr_toast(msg, t); }
+void scr_fx_log(const char *fmt, ...)
+{
+    char b[256];
+    va_list ap;
+    va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    app_log("%s", b);
+}
+
 static void put_fx(int pad, const MdPadFx *fx) { app_lock(); md_song_set_pad_fx(app.song, pad, fx); app_unlock(); }
 
 /* the D-pad on Pad sound: to the nearest thing that way */
@@ -4461,7 +4695,7 @@ static int rect_move(int r[][4], int n, int from, int dx, int dy_)
 static int ps_move(int from, int dx, int dy_) { int r[16][4], n = ps_rects(r); return rect_move(r, n, from, dx, dy_); }
 static void press_padsound(int b, double t, const MdPadInfo *pi, const MdCatchInfo *ci)
 {
-    int r[16][4], n = ps_rects(r), ids[6], nb = ps_buttons(ids), sel = S.popsel;
+    int r[16][4], n = ps_rects(r), ids[7], nb = ps_buttons(ids), sel = S.popsel;
     char m[96];
     if (sel >= n) sel = S.popsel = n - 1;
     if (b <= B_RIGHT) {
@@ -4495,6 +4729,7 @@ static void press_padsound(int b, double t, const MdPadInfo *pi, const MdCatchIn
         int id = ids[sel - PS_BTN];
         if (id != PB_EMPTY && id != PB_RESET) S.sure = 0;
         if (id == PB_MOVE) { S.pop = 0; S.move = 1; S.move_from = S.sel; }
+        else if (id == PB_FX) fx_open_pad(S.sel, t);   /* the Effects page (Build 6.6) */
         else if (id == PB_EDIT) {   /* Compose, with the pad's notes */
             if (ed_open(S.sel, t)) { S.pop = 0; scr_goto = S_COMPOSE; }
         }
@@ -4726,6 +4961,7 @@ static void press_pads(int b, double t)
     int has;
     if (!app.song) return;
     has = pad_catch(S.sel, &pi, &ci, &col);
+    if (S.pop == 20) { if (!has) { fxp_close(); S.pop = 0; } else if (fxp_press(b, t)) fx_close_page(); return; }
     if (S.pop == 1) { if (has) press_padsound(b, t, &pi, &ci); else S.pop = 0; return; }
     if (S.pop == 4) { press_rec_pop(b, t); return; }
     if (S.pop == 10) { press_fit(b, t); return; }
@@ -6163,6 +6399,7 @@ int scr_no_repeat(int s) { return s == S_CHORDS && S.pop != 16 && S.pop != 17 &&
 int scr_repeat_ok(int s, int b)
 {
     if (b != B_L2 && b != B_R2) return 0;
+    if ((s == S_PADS || s == S_COMPOSE) && S.pop == 20) return fxp_repeat_ok(b);   /* the Effects page's settings */
     switch (s) {
     case S_PADS: return S.pop == 1 && (S.popsel < 7 || S.popsel == PS_VOL);   /* Edit pad: its knobs and volume */
     case S_BAND: return (S.pop == 12 && ((S.popsel >= PI_KNOB && S.popsel < PI_KNOB + PK_COUNT) || S.popsel == PI_VOL))
@@ -6180,6 +6417,12 @@ void scr_draw(UiCanvas *c, int s, double t)
 {
     tick(t);
     ui_fill(c, 0, 0, 320, 240 - scr_top_h(), C_BG);
+    if ((s == S_PADS || s == S_COMPOSE) && S.pop == 20 && fxp_is_open()) {   /* the Effects page (Build 6.6) */
+        char h[200];
+        fxp_draw(c, t, body_h(), h, sizeof h);
+        hints(c, body_h(), h);
+        return;
+    }
     if (s == S_PADS && S.pop == 1) { draw_padfx(c); return; }
     if (s == S_PADS && S.pop == 10) { draw_fit(c); return; }
     if (s == S_SONG && S.pop >= 7) { draw_cells(c); return; }
@@ -6203,6 +6446,7 @@ void scr_draw(UiCanvas *c, int s, double t)
 int scr_anim(int s, double t)
 {
     tick(t);
+    if ((s == S_PADS || s == S_COMPOSE) && S.pop == 20 && fxp_is_open()) { int k = fxp_anim(t); return k >= 0 ? k : (int)(t * 4); }   /* the pictures; the load */
     switch (s) {
     case S_PADS: return S.have && (S.ps.running || S.ps.pads_queued) ? S.mtick : -1;   /* waiting, playing, the meters (20 a second) */
     case S_CATCHES: return S.have ? S.ps.listening + 1 : -1;

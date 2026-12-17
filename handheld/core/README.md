@@ -313,15 +313,16 @@ the speed is the number of float operations per sample, and the next savings mus
 ## Effect slots (milestone FX of Music Director Lite)
 
 Not in the web app, and nothing changes until a program calls `md_fx_reserve(e)` (about 17 MB: each slot's delay line,
-one second a side, and three shared reverbs). The full app doesn't call it, so it plays exactly as before, and a song
-with effects plays there (and on the phone) without them.
+one second a side, and three shared reverbs). Lite calls it, and so does the full app from Build 6.6 (with the live
+limit); the phone plays a song with effects without them.
 
 - **Where they live.** Each part (lane) of a catch can have an `MdFxChain`: up to 4 `MdFxSlot`s (a type and three
   settings, 0..1, the first the main one) and the part's own level. md_song keeps it as the catch's `hhFx` field
   (`{ "bass": { "level": 1, "fx": [["chorus", 0.5, 0.35, 0.5], ...] } }`), which the phone ignores and keeps. A pad's
   catch is a copy, so a catch put on a pad takes its chain along (and then has its own). The song's sections play the
   chain of the catch they came from, as it is now, while that catch exists (their own copy if it was deleted).
-  `md_song_catch_fx` and `md_song_set_catch_fx` read and change it.
+  `md_song_catch_fx` and `md_song_set_catch_fx` read and change it. With `MD_SCRATCH` for the catch (Build 6.6) they
+  read and change the composition being listened to (`md_song_scratch`): heard, never saved, and gone when it's made again.
 - **How they play.** A part with a chain plays through a channel strip (the pad's own, or one of its own when it has no
   pad settings, at the level the pads' path would give it), with `md_note_chain` naming the chain for its notes. The
   strip runs the slots in stereo, in order, then its EQ, drive, tone, the level, the pan and its sends. A strip with an

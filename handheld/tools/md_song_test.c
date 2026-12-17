@@ -338,6 +338,32 @@ static const char BLANK[] = "{\"name\":\"Blank 1\",\"bars\":2,\"key\":9,\"scale\
     "\"layers\":{\"drums\":[],\"bass\":[],\"pad\":[],\"arp\":[],\"guitar\":[],\"lead\":[],\"rise\":[],\"acoustic\":[]},"
     "\"keep\":{\"drums\":true,\"bass\":true,\"pad\":true,\"arp\":true,\"guitar\":true,\"lead\":true,\"rise\":true,\"acoustic\":true},"
     "\"stars\":0,\"loopStart\":0,\"loopLen\":32}";
+/* Build 6.6: effects on the composition being listened to (Compose's and Edit notes' Effects, not yet saved) */
+static void scratch_fx(const char *text, size_t len)
+{
+    char err[200];
+    MdSong *S = md_song_load(text, len, err, sizeof err);
+    MdFxChain fx, got, cat0, cat1;
+    unsigned ch0;
+    if (!S) { CHECK(0, "6.6: the backup loads (%s)", err); return; }
+    md_fx_chain_init(&fx);
+    fx.n = 2; fx.slot[0].type = MD_FX_ECHO; fx.slot[0].p[0] = 0.6f; fx.slot[0].p[1] = 0.3f; fx.slot[0].p[2] = 0.5f;
+    fx.slot[1].type = MD_FX_HALL; fx.slot[1].p[0] = 0.4f; fx.slot[1].p[1] = 0.5f; fx.slot[1].p[2] = 0.5f; fx.level = 1.2f;
+    CHECK(md_song_set_catch_fx(S, MD_SCRATCH, MD_LAY_BASS, &fx) == -1, "6.6: no composition being listened to, so nothing to put effects on");
+    md_song_catch_fx(S, 0, MD_LAY_BASS, &cat0);
+    CHECK(md_song_scratch(S, BLANK, strlen(BLANK)) == 0, "6.6: a blank composition to listen to");
+    ch0 = md_song_changes(S);
+    CHECK(md_song_set_catch_fx(S, MD_SCRATCH, MD_LAY_BASS, &fx) == 0 && md_song_catch_fx(S, MD_SCRATCH, MD_LAY_BASS, &got) == 1
+          && got.n == 2 && got.slot[0].type == MD_FX_ECHO && got.slot[1].type == MD_FX_HALL && got.level > 1.19f && got.level < 1.21f,
+          "6.6: an echo and a hall on the composition's bass, heard as it is written");
+    md_song_catch_fx(S, 0, MD_LAY_BASS, &cat1);
+    CHECK(md_song_changes(S) == ch0 && cat1.n == cat0.n, "6.6: nothing to save from that, and catch 1 left as it was");
+    md_song_scratch(S, BLANK, strlen(BLANK));
+    CHECK(md_song_catch_fx(S, MD_SCRATCH, MD_LAY_BASS, &got) == 0, "6.6: a new version of the composition starts dry (the screen puts them back)");
+    md_song_scratch_drop(S);
+    md_song_free(S);
+}
+
 static void lite_notes(const char *text, size_t len)
 {
     char err[200], nm0[64], *t0 = NULL, *t2 = NULL, *t3 = NULL;
@@ -1266,6 +1292,7 @@ done:
     build55(text, len);
     build56(text, len);
     lite_notes(text, len);
+    scratch_fx(text, len);
     build63(text, len);
     {   /* the shelf's Delete (Build 5.8; Build 6.1: pads playing it keep it, off the shelf) */
         MdSong *D = md_song_load(text, len, err, sizeof err);

@@ -1524,10 +1524,14 @@ static void shots(const char *dir)
                 { S_BAND, "rrrXdl", "band-part-pad" }, { S_BAND, "llXA", "band-arp-list" }, { S_BAND, "1X", "band-effects" }, { S_BAND, "1Xddrr", "band-automix" },
                 { S_BAND, "llX", "band-part-rising" },
                 { S_PADS, "XddrrA", "edit-notes" }, { S_PADS, "XddrrA1ddd", "edit-options" },
-                { S_COMPOSE, "1dddddddd", "compose-copy" }, { S_COMPOSE, "1dddddddddddddrA", "compose-from" },
-                { S_COMPOSE, "1ddddddddddA", "compose-quantise" }, { S_PADS, "XddrrA1ddddddddA", "edit-quantise" },
+                { S_COMPOSE, "1ddddddddd", "compose-copy" }, { S_COMPOSE, "1ddddddddddddddrA", "compose-from" },
+                { S_COMPOSE, "1dddddddddddA", "compose-quantise" }, { S_PADS, "XddrrA1dddddddddA", "edit-quantise" },
                 { S_COMPOSE, "1rrr1", "compose-pad" }, { S_COMPOSE, "1l1BuBYd", "compose-drums" }, { S_CATCHES, "dA", "catch-layer" },
-                { S_SONG, "L", "master" }, { S_SONG, "R", "songs" }, { S_CATCHES, "AuA", "catch-delete" }, { S_BAND, "B", "band-style" } };
+                { S_SONG, "L", "master" }, { S_SONG, "R", "songs" }, { S_CATCHES, "AuA", "catch-delete" }, { S_BAND, "B", "band-style" },
+                /* the Effects page (Build 6.6): last, as adding effects changes the song and Compose */
+                { S_PADS, "XddrrrA", "pad-effects" }, { S_PADS, "XddrrA1dA", "edit-effects" }, { S_COMPOSE, "1ddddddddA", "compose-effects" },
+                { S_COMPOSE, "1ddddddddAA", "compose-effects-list" }, { S_COMPOSE, "1ddddddddAAAdAdddddAr", "compose-effects-two" },
+                { S_COMPOSE, "1dddddddd", "compose-options-effects" }, { S_PADS, "XddrrrAAA", "pad-effects-chorus" } };
             for (s = 0; s < (int)(sizeof POPS / sizeof POPS[0]); s++) {
                 FILE *f;
                 const char *q;

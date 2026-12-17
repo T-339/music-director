@@ -5114,7 +5114,7 @@ static void play_fx(MdPlayer *p, const Clip *c, int lane, const Ev *e, double t,
 
 int md_song_catch_fx(const MdSong *s, int ci, int lane, MdFxChain *out)
 {
-    int c = cat_clip(s, ci);
+    int c = ci == MD_SCRATCH ? s->scratch : cat_clip(s, ci);
     md_fx_chain_init(out);
     if (c < 0 || lane < 0 || lane >= NLANE || !(s->clips[c].fxc_on >> lane & 1)) return 0;
     *out = s->clips[c].fxc[lane];
@@ -5164,7 +5164,7 @@ static int write_hhfx(MdJson *j, const Clip *c)
 
 int md_song_set_catch_fx(MdSong *s, int ci, int lane, const MdFxChain *fx)
 {
-    int c = cat_clip(s, ci), k;
+    int c = ci == MD_SCRATCH ? s->scratch : cat_clip(s, ci), k;
     Clip *cl;
     MdJson *j;
     if (c < 0 || lane < 0 || lane >= NLANE) return -1;
@@ -5180,6 +5180,7 @@ int md_song_set_catch_fx(MdSong *s, int ci, int lane, const MdFxChain *fx)
         }
     }
     if (cl->fxc[lane].n || cl->fxc[lane].level != 1.0f) cl->fxc_on |= 1u << lane; else cl->fxc_on &= ~(1u << lane);
+    if (ci == MD_SCRATCH) return 0;   /* the composition being listened to: heard, never saved */
     cl->fxc_set = 1;
     s->changes++;
     j = clip_json(s, c);   /* the catch's own object too, so copies made from it (a pad's, the one listened to) carry them */
