@@ -32,5 +32,9 @@ md-core. Nothing in handheld/app or handheld/core changes in this step.
 Terry's answer: the catch, shape in Compose, play-the-pads-into-a-song loop is essential; Chords is an extra. The
 brief and build plan were revised to match.
 
+Later on 17 December Terry asked for the leftover budget to go on look, motion and "a smaller choice of really good
+sounding standard instruments ... from the highest rated sources". That is Terry agreeing to samples beyond
+`sounds/gm/` (AGENTS.md asks for that agreement). Added 06-look-motion-sound.md; the build plan and brief follow it.
+
 ## Open questions
 Whether the new app's songs should also load in the phone app (see the brief).

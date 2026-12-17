@@ -33,6 +33,7 @@ is a nice addition but the composition screen is essential." Two pages at most. 
 | The 4×4 pads, started on the bar or at once | Section's bars and the grid editor |
 | Recording pads into song sections | The Master screen (applied for you on export: one "Loudness" choice) |
 | Chords (the Build 6.4 layout) as an extra | Media player, Drums screen (style and kit sit on Band), most Settings |
+| A small, curated set of top-rated instruments (06-look-motion-sound.md) | The full 128-instrument General MIDI list |
 | The phone's backup file format | The Songs list (New song and Open in the Help menu) |
 
 The full app stays as it is. A Lite song opens in the full app for deeper work.
