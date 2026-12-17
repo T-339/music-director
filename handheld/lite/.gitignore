@@ -1,0 +1,10 @@
+# Music Director Lite: build output stays out of git, except the OPK Terry plays (opk/md-lite.opk)
+md-lite
+md-lite.full
+md-lite-desktop
+md-lite-asan
+gen/
+build-opk/
+shots/
+*.opk
+!opk/md-lite.opk

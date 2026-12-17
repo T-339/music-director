@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Music Director Lite
+Comment=Catch the band's best moments, shape them, play them into a song on the pads, and save a WAV
+Exec=md-lite
+Terminal=false
+Type=Application
+StartupNotify=true
+Icon=icon
+Categories=applications;
