@@ -122,7 +122,7 @@ static void play_from(int block, double t)
 {
     MdPlayer *p = lite_player();
     if (!p) return;
-    if (!SG.nb) { lite_toast("No song yet: L1 on Pads records it", t); return; }
+    if (!SG.nb) { lite_toast("No song yet: R1 on Pads records it", t); return; }
     comp_stop();
     lite_band_stop();
     lite_wav_stop();
@@ -266,7 +266,7 @@ static void export_start(double t)
     size_t len;
     const char *text;
     if (EX.state == 1) return;
-    if (!SG.nb || !lite_song()) { lite_toast("No song yet: L1 on Pads records it", t); return; }
+    if (!SG.nb || !lite_song()) { lite_toast("No song yet: R1 on Pads records it", t); return; }
     if (SG.playing) stop_song();
     lite_wav_stop();
     lite_save_now("before the WAV");
@@ -524,7 +524,7 @@ void song_draw(UiCanvas *c)
     }
     if (EX.state && SG.sel == SG.nb) { draw_wav(c); return; }
     if (!SG.nb && lite_vis(c, 0, ROW0, W, RH * 3)) {
-        ui_wrap(c, 14, ROW0 + RH + 6, W - 28, 3, F_B11M, C_DIM, "Nothing recorded yet. On Pads, L1 records: start and stop pads, then L1 again. Each take is a part of the song.");
+        ui_wrap(c, 14, ROW0 + RH + 6, W - 28, 3, F_B11M, C_DIM, "Nothing recorded yet. On Pads, R1 records: start and stop pads, then R1 again. Each take is a part of the song.");
     }
     for (r = SG.top; r <= SG.nb && r < SG.top + NVIS; r++) draw_row(c, r);
 }

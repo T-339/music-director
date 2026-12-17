@@ -14,11 +14,11 @@ import sys
 
 STEPS = 9
 # pictures kept from this run (index: name); the indexes are checked against what the log says each shows
-KEEP = [(0, "m4-first-card-band.png"), (6, "m4-first-card-caught.png"), (14, "m4-first-card-pads.png"),
-        (33, "m4-first-card-recording.png"), (43, "m4-wav-making.png"), (44, "m4-wav-cancelled.png"),
-        (45, "m4-first-card-saved.png"),
-        (1, "m5-card-chords.png"), (3, "m5-card-away.png"), (15, "m5-help-pads.png"), (18, "m5-card-pad2.png"),
-        (49, "m5-help-song.png")]
+KEEP = [(0, "m4-first-card-band.png"), (8, "m4-first-card-caught.png"), (20, "m4-first-card-pads.png"),
+        (43, "m4-first-card-recording.png"), (56, "m4-wav-making.png"), (57, "m4-wav-cancelled.png"),
+        (58, "m4-first-card-saved.png"),
+        (3, "m5-card-chords.png"), (5, "m5-card-away.png"), (21, "m5-help-pads.png"), (24, "m5-card-pad2.png"),
+        (62, "m5-help-song.png")]
 
 
 def check_wav(path, bad):

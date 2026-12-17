@@ -129,7 +129,7 @@ static void put_catch(int pad, double t)
     int ci = comp_current(), n, ls = 0, ll = 0, p, nc, k;
     char msg[64];
     if (!s) return;
-    if (ci < 0) { lite_toast("Catch something first: L1 on Band", t); return; }
+    if (ci < 0) { lite_toast("Catch something first: R1 on Band", t); return; }
     n = comp_kept_notes(ci, kept, 1024, &ls, &ll);
     if (n <= 0) { lite_toast("Its kept parts have no notes", t); return; }
     lite_lock();
@@ -448,7 +448,7 @@ static void draw_panel(UiCanvas *c)
             yy += 11; shown++;
         }
     } else {
-        ui_wrap(c, RPX + 6, y + 22, RPW - 10, 4, F_B9M, C_DIM, comp_current() >= 0 ? "Empty. A puts your catch here, with the parts you kept." : "Empty. Catch something on Band first (L1).");
+        ui_wrap(c, RPX + 6, y + 22, RPW - 10, 4, F_B9M, C_DIM, comp_current() >= 0 ? "Empty. A puts your catch here, with the parts you kept." : "Empty. Catch something on Band first (R1).");
     }
     y += 98;
     ui_round(c, RPX, y, RPW, 86, 3, C_PANEL);
@@ -463,7 +463,7 @@ static void draw_panel(UiCanvas *c)
         else if (Lite.still) snprintf(s, sizeof s, "recording");
         else snprintf(s, sizeof s, "bar %d", PD.recbars + 1);
         ui_text(c, RPX + 6, y + 42, F_B10S, C_GOLD, s);
-        ui_wrap(c, RPX + 6, y + 58, RPW - 10, 2, F_B9M, C_DIM, "L1 again stops");
+        ui_wrap(c, RPX + 6, y + 58, RPW - 10, 2, F_B9M, C_DIM, "R1 again stops");
     } else {
         MdSongInfo inf;
         int nb = 0;
@@ -472,7 +472,7 @@ static void draw_panel(UiCanvas *c)
         ui_text(c, RPX + 6, y + 5, F_B11B, C_GOLD, "Song");
         snprintf(s, sizeof s, "%d part%s, %d bar%s", (int)strlen(inf.order), strlen(inf.order) == 1 ? "" : "s", nb, nb == 1 ? "" : "s");
         ui_text_fit(c, RPX + 6, y + 22, RPW - 10, F_B9M, C_CREAM, s);
-        ui_wrap(c, RPX + 6, y + 38, RPW - 10, 4, F_B9M, C_DIM, "L1 records the pads into the song's next part.");
+        ui_wrap(c, RPX + 6, y + 38, RPW - 10, 4, F_B9M, C_DIM, "R1 records the pads into the song's next part.");
     }
 }
 
@@ -503,9 +503,9 @@ void pads_draw(UiCanvas *c)
 const char *pads_hints(char *h, size_t n)
 {
     const PadView *v = &PD.v[PD.sel];
-    if (PD.rec) snprintf(h, n, UI_EM "A" UI_EN " start / stop|" UI_EM "Y" UI_EN " at once|" UI_EM "L1" UI_EN " stop recording|" UI_EM "Start" UI_EN " stop all");
-    else if (!v->has) snprintf(h, n, UI_EM "A" UI_EN " put your catch here|" UI_EM UI_PAD UI_EN " pick|" UI_EM "L1" UI_EN " record the song");
-    else snprintf(h, n, UI_EM "A" UI_EN " %s on the bar|" UI_EM "Y" UI_EN " at once|" UI_EM "X" UI_EN " clear|" UI_EM "B" UI_EN " effects|" UI_EM "L1" UI_EN " record",
+    if (PD.rec) snprintf(h, n, UI_EM "A" UI_EN " start / stop|" UI_EM "Y" UI_EN " at once|" UI_EM "R1" UI_EN " stop recording|" UI_EM "Start" UI_EN " stop all");
+    else if (!v->has) snprintf(h, n, UI_EM "A" UI_EN " put your catch here|" UI_EM UI_PAD UI_EN " pick|" UI_EM "R1" UI_EN " record the song");
+    else snprintf(h, n, UI_EM "A" UI_EN " %s on the bar|" UI_EM "Y" UI_EN " at once|" UI_EM "X" UI_EN " clear|" UI_EM "B" UI_EN " effects|" UI_EM "R1" UI_EN " record",
                   PD.playing >> PD.sel & 1 ? "stop" : "start");
     return h;
 }

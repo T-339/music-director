@@ -17,14 +17,15 @@ import sys
 
 # What each picture of the script (the Makefile's SCRIPT) shows
 PICTURES = [
-    "Band as it opens (Energy picked)", "Energy up to 40%", "Style picked", "Tempo picked", "Key picked",
-    "Kit picked", "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Bass back in",
-    "A: Bass's next sound (Finger bass)", "Chords", "Y: i (Am) sounding", "Am let go", "Right held: 7th lit",
+    "Band as it opens (Energy picked)", "Energy up to 40%", "Style picked", "Tempo picked", "Key picked", "Kit picked",
+    "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Bass back in",
+    "A: Bass's next sound (Finger bass)", "L1 held: the screens around the middle", "Left: Chords picked",
+    "Chords (picked with L1 and Left)", "Y: i (Am) sounding", "Am let go", "Right held: 7th lit",
     "A with Right held: III (Cmaj7) sounding", "Cmaj7 let go", "Right let go", "R1 held: the upper chords",
-    "R1 let go", "L1: a take recording (REC)", "the take's message gone", "Y: Am in the take", "Am let go",
-    "X: Bdim in the take", "Bdim let go", "L1: the take stopped, Start keeps it", "its message gone",
-    "Start: kept as Chords 1, Caught!", "Caught! gone", "Band again", "L1: Catch 2 caught, Caught!", "Caught! gone",
-    "Compose: Catch 2, its name picked", "Drums picked", "Bass picked", "Y: Bass alone, playing",
+    "R1 let go", "Start: a take recording (REC)", "the take's message gone", "Y: Am in the take", "Am let go",
+    "X: Bdim in the take", "Bdim let go", "Start: the take stopped, Start keeps it", "its message gone",
+    "Start: kept as Chords 1, Caught!", "Caught! gone", "L1 tapped: back to Band", "R1: Catch 2 caught, Caught!",
+    "Caught! gone", "Compose: Catch 2, its name picked", "Drums picked", "Bass picked", "Y: Bass alone, playing",
     "Y: all the kept parts", "Pad picked", "X: Pad left out", "Bass picked", "A: Bass's notes",
     "Right: the line on step 1", "Right: step 2", "B held and let go: a note, grown, the line moved on",
     "R1 held: the second layer", "R1 + X: undone", "Undone gone", "R1 let go", "R1 held again",
@@ -44,27 +45,31 @@ PICTURES = [
     "A: the list of effects", "Down: Flanger", "Down: Phaser", "A: Phaser added, its message", "the message gone",
     "B: back to Pads, pad 2's Drums has FX 1", "Left: pad 1 picked",
     "after the count-in: recording part A, pads 1 and 2 playing, the red border", "Left: pad 1 picked",
-    "A: pad 1 stopped at the bar", "L1: the take kept, Song part A: 2 bars", "its message gone",
+    "A: pad 1 stopped at the bar", "R1: the take kept, Song part A: 2 bars", "its message gone",
     "R2: Song, part A's two pads in their parts' colours, Make WAV", "Start: the song plays", "its playhead",
-    "Start: it stops", "Down: Make WAV picked", "A: the WAV made, its waveform, Saved to SD card",
-    "the message gone", "Y: the WAV plays", "Y: it stops", "L2: Pads", "L2: Compose", "Help on Compose",
-    "Help: Note length picked", "Help: Note length 1/4", "Help: Save picked", "Help: New song picked",
-    "Help: Open picked", "Help: Motion picked", "Help: Motion calm", "Help: First-run tips picked",
-    "Help: Sleep picked", "Help: Quit picked",
+    "Start: it stops", "Down: Make WAV picked", "A: the WAV made, its waveform, Saved to SD card", "the message gone",
+    "Y: the WAV plays", "Y: it stops", "L2: Pads", "L2: Compose", "B: the name picked", "Left: the blank page, 4 bars",
+    "Up: 8 bars", "A: Blank 1 made, its message", "the message gone", "A: Drums' notes", "B: a kick",
+    "Right: the line moved on", "Right: again", "Y: a snare", "R1 held: the second layer",
+    "R1 + B: back to the parts, the kick and snare on Drums", "Help on Compose", "Help: Note length picked",
+    "Help: Note length 1/4", "Help: Save picked", "Help: New song picked", "Help: Open picked", "Help: Motion picked",
+    "Help: Motion calm", "Help: First-run tips picked", "Help: Sleep picked", "Help: Quit picked"
 ]
 # The pictures kept in pictures/. The M1 and MS ones (m1-*.png, m-ms-*.png) stay as those builds made them.
 KEEP = [
-    (22, "m2-chords-take.png"), (30, "m2-chords-kept.png"), (33, "m2-band-caught.png"), (35, "m2-compose.png"),
-    (38, "m2-compose-alone.png"), (41, "m2-compose-out.png"), (43, "m2-notes.png"), (46, "m2-notes-placed.png"),
-    (47, "m2-notes-r1.png"), (48, "m2-notes-undone.png"), (56, "m2-compose-take.png"), (60, "fx-compose-row.png"),
-    (61, "fx-page.png"), (62, "fx-list.png"), (66, "fx-r1.png"), (78, "fx-two.png"), (79, "fx-listen.png"),
-    (81, "fx-level.png"), (83, "fx-compose-back.png"), (87, "m3-pads-placed.png"), (99, "m3-compose-drums-kept.png"),
-    (103, "m3-pads-drums.png"), (104, "fx-pads-page.png"), (107, "fx-pads-list.png"), (109, "fx-pads-phaser.png"),
-    (110, "fx-pads-panel.png"), (112, "m3-pads-recording.png"), (115, "m3-pads-take-kept.png"), (117, "m4-song.png"),
-    (119, "m4-song-playing.png"), (122, "m4-wav-saved.png"), (124, "m4-wav-playing.png"),
-    (128, "m4-help-compose.png"), (135, "m4-help-motion-calm.png"),
+    (13, "radial-open.png"), (14, "radial-pick.png"), (24, "m2-chords-take.png"), (32, "m2-chords-kept.png"),
+    (35, "m2-band-caught.png"), (37, "m2-compose.png"), (40, "m2-compose-alone.png"), (43, "m2-compose-out.png"),
+    (45, "m2-notes.png"), (48, "m2-notes-placed.png"), (49, "m2-notes-r1.png"), (50, "m2-notes-undone.png"),
+    (58, "m2-compose-take.png"), (62, "fx-compose-row.png"), (63, "fx-page.png"), (64, "fx-list.png"),
+    (68, "fx-r1.png"), (80, "fx-two.png"), (81, "fx-listen.png"), (83, "fx-level.png"), (85, "fx-compose-back.png"),
+    (89, "m3-pads-placed.png"), (101, "m3-compose-drums-kept.png"), (105, "m3-pads-drums.png"),
+    (106, "fx-pads-page.png"), (109, "fx-pads-list.png"), (111, "fx-pads-phaser.png"), (112, "fx-pads-panel.png"),
+    (114, "m3-pads-recording.png"), (117, "m3-pads-take-kept.png"), (119, "m4-song.png"), (121, "m4-song-playing.png"),
+    (124, "m4-wav-saved.png"), (126, "m4-wav-playing.png"), (131, "blank-page.png"), (134, "blank-made.png"),
+    (139, "blank-notes.png"), (142, "m4-help-compose.png"), (149, "m4-help-motion-calm.png"),
 ]
-LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
+LOG_WANTS = ("band: on", "screens: Chords", "screens: back to Band", "compose: the blank page",
+             "compose: new blank piece Blank 1, 8 bars", "compose: Drums note Snare at step 4", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
              "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed",
              "band: Bass sound Finger bass", "sound check: 14 of 14 sampled sounds play",
              "chords: take recording", "chords: take stopped, 2 chords", "chords: kept the take as Chords 1",
@@ -113,6 +118,19 @@ def main():
         bad.append("the log says it got stuck or crashed")
     if "dirty areas: mismatch" in log:
         bad.append("drawing only the changed areas gave a different picture from drawing it whole")
+
+    try:   # what was written in the blank piece is in the saved song (its catch keeps its notes)
+        import json
+        data = json.load(open(os.path.join(run, "home", "music-director-lite-1.json"), encoding="utf-8"))["data"]
+        clips = data["music-director-clips"]
+        clips = json.loads(clips) if isinstance(clips, str) else clips
+        blank = [c for c in clips if c.get("name") == "Blank 1"]
+        drums = len(blank[0].get("layers", {}).get("drums", [])) if blank else -1
+        print(f"saved: Blank 1 has {drums} drum notes")
+        if drums != 2:
+            bad.append(f"the saved song's Blank 1 has {drums} drum notes, not 2")
+    except (OSError, ValueError, KeyError) as e:
+        bad.append(f"couldn't read the saved song: {e}")
 
     tpath = os.path.join(run, "home", "md-lite-timing.txt")
     if os.path.exists(tpath):

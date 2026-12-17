@@ -6,15 +6,21 @@ Lite does one thing, start to finish: **catch** the band's best four bars, **sha
 play the pads into a **song**, and save it as a **WAV**. The first time it runs, cream cards above the hint bar lead
 through this, a step at a time (1/6 to 6/6), and slide away as each is done.
 
-## The five screens (L2 / R2 move between them)
+## The five screens
+
+Hold **L1**: the five screens show around the middle. Press the direction and let go: **Up** Band, **Right**
+Compose, **Down** Pads, **Down and Left** Song, **Left** Chords. A quick tap of **L1** goes back to the screen you
+came from. **L2 / R2** also step through them in order.
 
 - **Chords**: Y X A B play the key's chords; hold the D-pad to change them, R1 for four more. The band follows your
-  chords. L1 records a take; Start keeps it as a catch.
+  chords. Start records a take, Start stops it, Start keeps it as a catch (R1 + Start: a new take instead).
 - **Band**: the band plays by itself. Up/Down picks a row (Energy, Style, Tempo, Key, Kit, or a part), Left/Right
-  changes it. Y hears a part alone, X leaves it out. **L1 catches the last 4 bars.**
-- **Compose**: your catch, a row per part. Y alone, X leave out, A opens a part's notes (B Y X A put notes in).
+  changes it. Y hears a part alone, X leaves it out. **R1 catches the last 4 bars.**
+- **Compose**: your catch, a row per part. Y alone, X leave out, A opens a part's notes (B Y X A put notes in), and
+  every note is kept with the song. Left past your newest catch: **a blank piece** (Up/Down 1 to 16 bars, A makes it,
+  every part empty, to write in from nothing).
 - **Pads**: 16 pads. A on an empty pad puts the catch there with the parts you kept. A starts or stops a pad on the
-  bar, Y at once, X twice clears it. **L1 records the song** (4-3-2-1, then a red border); L1 again keeps it as the
+  bar, Y at once, X twice clears it. **R1 records the song** (4-3-2-1, then a red border); R1 again keeps it as the
   next part (A, B, C...).
 - **Effects** (Compose: Right on a part; Pads: B on a pad): up to 4 effects on that part, the same in both places
   (a catch takes them onto its pad). A adds or swaps one (from a list of 30, each with its cost; Left/Right there:
@@ -44,7 +50,6 @@ First-run tips (skip, or show again), Sleep (the power button wakes it) and Quit
 - Motion goes calm by itself above about 75% sound load. That is a guess: your device timing log hasn't come back
   yet, so it may need moving.
 - While a first-run card shows, it covers the bottom row of pads (13 to 16).
-- Compose's note edits are saved only once that catch is on a pad.
 - Song parts can be taken out but not moved; up to 8 parts (A to H). Y plays back WAVs up to about 8 minutes.
 - Help's Open lists Lite's own songs only (not the full app's).
 - Effects: each one's cost and the live limit of 6 were measured under QEMU, not on the device. Whether the Volume

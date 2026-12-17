@@ -9,7 +9,7 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "FX"
+#define LITE_BUILD "FX.1"
 #define W 320
 #define H 240
 
@@ -73,6 +73,7 @@ static inline int lite_calm(void) { return Lite.motion == MOTION_CALM || Lite.ca
 
 /* screens.c */
 const char *lite_tab_name(int tab);
+const char *lite_tab_dir(int tab);       /* where it is in the screen picker (L1 held): "Up", "Down and Left"... */
 const char *lite_screen_name(void);      /* the tab, or the part of it (Compose's notes, a Chords take), for the timing log */
 int lite_dy(int font, int lh);           /* the y offset that centres a line of this font in lh */
 int lite_vis(const UiCanvas *c, int x, int y, int w, int h);   /* any of this area inside the canvas's clip box */

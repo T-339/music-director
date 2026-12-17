@@ -18,17 +18,17 @@
 
 static const char *const TIP[TIP_COUNT] = {
     "This is your band. " UI_EM UI_TRU UI_TRD UI_EN " picks a row, " UI_EM UI_TRL UI_TRR UI_EN " changes it. Try Energy.",
-    "Like what you hear? " UI_EM "L1" UI_EN " catches the band's last 4 bars.",
-    "Caught! " UI_EM "R2" UI_EN " takes it to Compose, to shape it.",
-    "Down to a part: " UI_EM "Y" UI_EN " hears it alone, " UI_EM "X" UI_EN " leaves it out. Then " UI_EM "R2" UI_EN " to Pads.",
+    "Like what you hear? " UI_EM "R1" UI_EN " catches the band's last 4 bars.",
+    "Caught! Hold " UI_EM "L1" UI_EN " and press Right: Compose, to shape it.",
+    "Down to a part: " UI_EM "Y" UI_EN " hears it alone, " UI_EM "X" UI_EN " leaves it out. Then " UI_EM "L1" UI_EN " + Down: Pads.",
     UI_EM "A" UI_EN " on an empty pad puts your catch there, with the parts you kept.",
-    UI_EM "L2" UI_EN " back, " UI_EM "X" UI_EN " on each part but the drums. Then " UI_EM "R2" UI_EN ", Right to an empty pad, " UI_EM "A" UI_EN ".",
-    UI_EM "L1" UI_EN " records your song. Start and stop pads with " UI_EM "A" UI_EN ". " UI_EM "L1" UI_EN " again stops.",
-    UI_EM "R2" UI_EN " to Song. " UI_EM "Start" UI_EN " plays it. Down to Make WAV, then " UI_EM "A" UI_EN ".",
+    UI_EM "L1" UI_EN " + Right: Compose, " UI_EM "X" UI_EN " on each part but the drums. " UI_EM "L1" UI_EN " + Down, Right to an empty pad, " UI_EM "A" UI_EN ".",
+    UI_EM "R1" UI_EN " records your song. Start and stop pads with " UI_EM "A" UI_EN ". " UI_EM "R1" UI_EN " again stops.",
+    UI_EM "L1" UI_EN " + Down and Left: Song. " UI_EM "Start" UI_EN " plays it. Down to Make WAV, then " UI_EM "A" UI_EN ".",
     "Saved! " UI_EM "Y" UI_EN " plays your WAV. That's the whole loop: catch, shape, pads, song.",
 };
 static const char *const SIDE[2] = {
-    UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " play chords; hold the D-pad to change them. " UI_EM "L1" UI_EN " records a take.",
+    UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " play chords; hold the D-pad to change them. " UI_EM "Start" UI_EN " records a take.",
     UI_EM "B" UI_EN UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN " put notes in at the line (hold: longer). " UI_EM "R1" UI_EN " held: more, " UI_EM "R1" UI_EN "+" UI_EM "B" UI_EN " back.",
 };
 
@@ -165,11 +165,11 @@ void tips_draw(UiCanvas *c)
     char num[16], line[200], away[120];
     int y = TP.y_drawn, x = CARD_X + 36, w0 = CARD_W - 42;
     if (TP.shown < 0 || y < 0 || y >= H - HINT_H || !lite_vis(c, CARD_X, y, CARD_W, CARD_H)) return;
-    if (TP.shown >= AWAY) {   /* "Next: on Pads. R2 to go there." */
+    if (TP.shown >= AWAY) {   /* "Your next step is on Pads. Hold L1 and press Down." */
         int st = TP.shown - AWAY, k, best = -1;
         for (k = 0; k < T_COUNT; k++) if (HOME[st] >> k & 1 && (best < 0 || abs(k - Lite.tab) < abs(best - Lite.tab))) best = k;
         if (best < 0) best = T_BAND;
-        snprintf(away, sizeof away, "Your next step is on %s. " UI_EM "%s" UI_EN " to go there.", lite_tab_name(best), best > Lite.tab ? "R2" : "L2");
+        snprintf(away, sizeof away, "Your next step is on %s. Hold " UI_EM "L1" UI_EN " and press %s.", lite_tab_name(best), lite_tab_dir(best));
         txt = away;
     } else txt = TP.shown >= 100 ? SIDE[TP.shown - 100] : TIP[TP.shown];
     ui_round(c, CARD_X, y, CARD_W, CARD_H, 4, C_CREAM);

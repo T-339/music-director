@@ -1,12 +1,50 @@
 # Music Director Lite (RG280V)
 
 A streamlined Music Director for the Anbernic RG280V: catch the band's best moments, shape their parts in Compose,
-put them on pads, play the pads into a song, and save a WAV. Five tabs (**Chords · Band · Compose · Pads · Song**)
-and one button map. The plan is in `planning/` (`04-brief.md` is the brief, `05-build-plan.md` the milestones).
+put them on pads, play the pads into a song, and save a WAV. Five screens (**Chords · Band · Compose · Pads · Song**),
+reached by holding L1, and one button map. The plan is in `planning/` (`04-brief.md` is the brief, `05-build-plan.md` the milestones).
 
 It is its own app beside the full one (`../app`, Build 6.5), with its own sources, Makefile and OPK. It uses the
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
+
+## What's new in FX.1: the screens around the middle, and a blank piece
+
+- **Hold L1: the screens.** The tab strip is gone. Hold **L1** and the five screens show around the middle, each
+  where its D-pad direction points: **Up** Band, **Right** Compose, **Down** Pads, **Down and Left** Song, **Left**
+  Chords. Press the direction, let go of L1: you're there. A quick **tap of L1** goes back to the screen you came
+  from. **L2 / R2** still step through the screens in order. The top bar shows the screen you're on, and a catch
+  still flies up into it (it lights as "Compose").
+- **R1 catches and records.** With L1 taken, catching moved to **R1**: **R1** on Band (or on Compose's part list)
+  catches the band's last 4 bars, and **R1** on Pads records the song (R1 again stops it). **R1 held** on Chords
+  (the upper chords) and in Compose's notes (the second layer) is as before.
+- **Chords takes use Start.** **Start** records a take, **Start** stops it, **Start** keeps it. To throw a take
+  away and start again, **R1 + Start**.
+- **A blank piece in Compose.** On Compose's name row, **Left** past your newest catch: "New blank piece".
+  **Up/Down** sets its length (1, 2, 4, 8 or 16 bars), **A** makes it: a catch called "Blank 1" with every part
+  empty, in the song's key and tempo, with simple chords under it (i VI III VII in a minor key, I V vi IV in a major
+  one). Then **A** on a part writes its notes with **B Y X A** as usual. It goes on pads, gets effects and goes into
+  the song like any catch. With no catches yet, Compose opens on it.
+- **Notes written in Compose are saved.** Each note put in, taken out, pasted, quantised or undone goes into the
+  catch itself (a new md-core call, `md_song_set_catch_notes`), so it's there after Quit and in the phone's copy.
+  Before, edits were kept only once the catch went on a pad.
+- The first-run cards, Help and the hints say the new buttons. The older sections below were written when L1
+  caught and recorded and L2 / R2 moved between tabs: read **R1** for catching and recording, and **hold L1** to
+  change screen.
+
+![The screens around the middle](pictures/radial-pick-view.png) ![A blank piece](pictures/blank-page-view.png)
+![Its first notes](pictures/blank-notes-view.png)
+
+### Trying it on the RG280V
+
+1. Copy `opk/md-lite.opk` into **Apps** and start it. Hold **L1**: the five screens show. Press **Left** and let go:
+   Chords. Tap **L1**: back to Band.
+2. Let the band play, **R1** to catch. Hold **L1**, **Right**, let go: Compose, with your catch.
+3. Up to the name, **Left** until "New blank piece". **Up** for 8 bars, **A**. Down is Drums: **A**, then **B** a
+   kick, Right twice, **Y** a snare. **R1 + B** back. **Start** plays it.
+4. Hold **L1**, **Down**: Pads. **R1** records, **R1** stops. Hold **L1**, **Down and Left** together: Song.
+5. Send back `md-lite-timing.txt`, and say whether holding L1 feels quick enough and whether anything needs L1 that
+   now doesn't have it.
 
 ## What's new in FX: effects on every part (milestone FX, `planning/09-effects.md`)
 
@@ -265,29 +303,29 @@ R1 = Backspace, L2 = Page Up, R2 = Page Down, Start = Return, Select = Escape; V
 make test         # the ASan build runs the script: pictures, sound and logs in shots/pc, then checked
 make test-qemu    # the RG280V build runs the same script under qemu-mipsel (shots/mips); pictures compared with the PC's
 make test-first  # the first run as a newcomer, cards on, to a WAV (shots/first); make test runs it too
-make pictures     # make test, then its M2, M3, M4 and FX pictures into pictures/ (m2-*, m3-*, m4-*, fx-*), and a -view copy of every picture there
+make pictures     # make test, then its M2, M3, M4, FX and FX.1 pictures into pictures/ (m2-*, m3-*, m4-*, fx-*, radial-*, blank-*), and a -view copy of every picture there
 ```
 
 The script (`SCRIPT` in the Makefile) goes through Band (energy up, down to Bass, its level down, Bass alone, Bass
-left out, back in, A: its next sound, Finger bass), Chords (Y; Right held and A; R1 held; then a take: L1, Y, X, L1,
-Start keeps it), back to Band (L1 catches), then Compose (Bass alone, all back, Pad left out, Bass's notes, a note put
+left out, back in, A: its next sound, Finger bass), Chords (picked by holding L1 and pressing Left; Y; Right held and A; R1 held; then a take: Start, Y, X, Start,
+Start keeps it), back to Band (a tap of L1; R1 catches), then Compose (Bass alone, all back, Pad left out, Bass's notes, a note put
 in, R1 + X undoes it, R1 + B back out, the older catch, Start), then Catch 2's Bass effects (Right: chorus added,
 its amount and rate changed, ping-pong echo added from the list, Y heard alone through them, Volume - to 95%, B), then Pads (Catch 2 on pad 1; back in Compose
-every part but the drums left out; pad 2 just the drums, B: a phaser on its drums; both started; L1 records song part A; pad 1 stopped; L1 keeps
+every part but the drums left out; pad 2 just the drums, B: a phaser on its drums; both started; R1 records song part A; pad 1 stopped; R1 keeps
 it, 2 bars), then Song (Start plays and stops it, Make WAV, `wav` in MD_PRESS waits until it's made, Y plays it and
-stops it), then Help on Compose (Note length, down through Save, New song, Open, Motion to calm, First-run tips, Sleep)
+stops it), then Compose's blank page (8 bars, made, a kick and a snare on Drums), then Help on Compose (Note length, down through Save, New song, Open, Motion to calm, First-run tips, Sleep)
 and Quit. The first-run cards are off in this run (`MD_TIPS=0`). Both runs use
 SDL's dummy video and disk sound drivers. A picture is saved each time the screen settles (nothing moving), and the
 test runs with `MD_STILL=1`, which holds the live readings (meters, beat, the band's chord) steady so the PC and the
 RG280V build draw the same. In the same way a catch made with `MD_STILL` comes from a band of its own, with the same settings, run off the clock for
 5 bars, and a Chords take is set onto the beat, so both builds catch the same notes. With `MD_SOUND_CHECK=1` the app first gets every sampled sound in the
 set ready and plays a note of each (a kick and snare for the kits), logging each one's peak and the memory they all
-take. `tools/check_run.py` checks the 139 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
+take. `tools/check_run.py` checks the 153 pictures, that all 14 sampled sounds played, that the log shows each step (the band on,
 Bass alone and left out, the chords Am and Cmaj7, the take kept, the catch, Compose's solo, leave-out, note and undo,
 Motion calm, Quit and "quit: closed") the pads, the recording and the saves, with nothing stuck or
 crashed, that drawing only the changed areas gave the same picture as drawing it whole, that the timing log has its
 lines (Compose, Compose notes, Chords take, Pads, Song and Effects among them, and the Volume key's line) and
-summary, the effects added (and that the WAV was made with all 3 working, none left out), that the WAV made is valid, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
+summary, the effects added (and that the WAV was made with all 3 working, none left out), that Blank 1's two drum notes are in the saved song, that the WAV made is valid, that the band isn't silent, and for the QEMU run that every picture is byte for byte the PC's.
 ASan reports would end the run with an error.
 
 Settings for checking by hand: `MD_PRESS="wait:1,L2,+Right,Y,-Right"` presses buttons by itself (a name presses and

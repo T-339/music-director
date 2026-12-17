@@ -9,8 +9,12 @@
  * B back out, Up copy the bar, Down quantise). Start plays the catch round (md_song_notes_scratch + md_player_listen
  * with MD_SCRATCH: the kept parts, or the one alone, with the edits), and a playhead sweeps it.
  *
- * Edits are kept here, per catch, while the app runs (md-core's catch stays as caught): M3 puts an edited catch on
- * a pad with md_song_pad_overwrite. Plain C99. */
+ * Edits are kept here, per catch, and each one goes into the catch itself (md_song_set_catch_notes), so it's saved
+ * with the song; a catch put on a pad takes them (md_song_pad_overwrite).
+ *
+ * Left of the newest catch (and all there is before the first catch) is a blank page: every part's row empty, Up/Down
+ * its length (1 to 16 bars), A makes it a catch of its own ("Blank 1"), in the song's key and scale, with a chord a bar
+ * (i VI III VII, or I V vi IV in a major scale), to write in from nothing. Plain C99. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +34,7 @@ static const char *const DRUM_ROW[6] = { "Kick", "Snare", "Hat", "Open", "Tom", 
 static const int LEN_STEPS[5] = { 1, 2, 4, 8, 16 };
 static const char *const LEN_NAME[5] = { "1/16", "1/8", "1/4", "1/2 bar", "a bar" };
 static const int FACE[4] = { B_B, B_Y, B_X, B_A };   /* low to high */
+static const int BLANK_BARS[5] = { 1, 2, 4, 8, 16 };
 static const char *const FACE_LAB[4] = { "B", "Y", "X", "A" };
 
 /* a catch's notes as Lite has them (with the edits) */
@@ -56,8 +61,9 @@ static struct {
     MdNote clip[64]; int nclip, clip_lane;
     Anim anim[NANIM];
     int ph_px;             /* the playhead as drawn (x), -1 none */
+    int blank, blank_len;  /* the blank page shown (left of the newest catch); its length (BLANK_BARS) */
     double now;
-} CP = { .pos = -1, .ci = -1, .solo = -1, .len = 1, .ph_px = -1, .clip_lane = -1 };
+} CP = { .pos = -1, .ci = -1, .solo = -1, .len = 1, .ph_px = -1, .clip_lane = -1, .blank_len = 2 };
 
 static int clampi(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
 
@@ -106,11 +112,11 @@ static void show(int ci)
 {
     MdCatchInfo inf;
     int k;
-    CP.ci = -1; CP.nl = 0; CP.solo = -1; CP.edit = 0; CP.hold.on = 0;
+    CP.ci = -1; CP.nl = 0; CP.solo = -1; CP.edit = 0; CP.hold.on = 0; CP.blank = 0;
     undo_clear();
     memset(CP.anim, 0, sizeof CP.anim);
     for (k = 0; k < CP.ncat; k++) if (CP.list[k] == ci) CP.pos = k;
-    if (ci < 0 || !lite_song() || !md_song_catch(lite_song(), ci, &inf) || !cn(ci)) { CP.pos = -1; lite_mark_all(); return; }
+    if (ci < 0 || !lite_song() || !md_song_catch(lite_song(), ci, &inf) || !cn(ci)) { CP.pos = -1; CP.blank = 1; CP.sel = 0; lite_mark_all(); return; }
     CP.ci = ci;
     snprintf(CP.name, sizeof CP.name, "%s", inf.name ? inf.name : "Catch");
     CP.keep = inf.keep;
@@ -264,6 +270,43 @@ int comp_add_take(const char *json, size_t len, const char *name)
     return ci;
 }
 
+/* A: the blank page made into a catch, every part empty */
+static void make_blank(double t)
+{
+    static const int MIN_OFF[4] = { 0, 8, 3, 10 }, MAJ_OFF[4] = { 0, 7, 9, 5 };
+    static const int MIN_M[4] = { 1, 0, 0, 0 }, MAJ_M[4] = { 0, 0, 1, 0 };
+    MdSongInfo inf;
+    char j[2048], name[32];
+    int bars = BLANK_BARS[CP.blank_len], major, i, k, o = 0, ci;
+    if (!lite_song()) return;
+    md_song_info(lite_song(), &inf);
+    major = !strcmp(inf.scale, "ionian") || !strcmp(inf.scale, "mixolydian");
+    for (i = 1, k = 0; i < 1000 && !k; i++) {   /* "Blank n": the first n no catch has */
+        int c2, nc = md_song_catches(lite_song());
+        snprintf(name, sizeof name, "Blank %d", i);
+        for (k = 1, c2 = 0; c2 < nc && k; c2++) { MdCatchInfo ci2; if (md_song_catch(lite_song(), c2, &ci2) && ci2.name && !strcmp(ci2.name, name)) k = 0; }
+    }
+    o += snprintf(j + o, sizeof j - (size_t)o, "{\"name\":\"%s\",\"bars\":%d,\"key\":%d,\"scale\":\"%s\",\"bpm\":%g,\"chords\":[",
+                  name, bars, inf.key, inf.scale[0] ? inf.scale : "aeolian", inf.bpm > 20 ? inf.bpm : 100.0);
+    for (i = 0; i < bars; i++) {
+        int off = (major ? MAJ_OFF : MIN_OFF)[i % 4], m = (major ? MAJ_M : MIN_M)[i % 4];
+        o += snprintf(j + o, sizeof j - (size_t)o, "%s\"%s%s\"", i ? "," : "", SHARP[(inf.key + off) % 12], m ? "m" : "");
+    }
+    o += snprintf(j + o, sizeof j - (size_t)o, "],\"layers\":{");
+    for (k = 0; k < NPART; k++) o += snprintf(j + o, sizeof j - (size_t)o, "%s\"%s\":[]", k ? "," : "", md_layer_name((MdLayer)k));
+    o += snprintf(j + o, sizeof j - (size_t)o, "},\"keep\":{");
+    for (k = 0; k < NPART; k++) o += snprintf(j + o, sizeof j - (size_t)o, "%s\"%s\":true", k ? "," : "", md_layer_name((MdLayer)k));
+    o += snprintf(j + o, sizeof j - (size_t)o, "},\"stars\":0,\"loopStart\":0,\"loopLen\":%d}", bars * 16);
+    ci = add_json(j, (size_t)o);
+    if (ci < 0) { lite_toast("Couldn't make the blank piece", t); lite_log("compose: blank piece not made"); return; }
+    made(ci);
+    CP.sel = 1;
+    lite_log("compose: new blank piece %s, %d bar%s", name, bars, bars == 1 ? "" : "s");
+    snprintf(name, sizeof name, "Blank: %d bar%s", bars, bars == 1 ? "" : "s");
+    lite_toast(name, t);
+    lite_save_soon(t);
+}
+
 /* ------------------------------------------------------------------ the layout */
 
 #define NM_Y (BODY_Y + 3)
@@ -365,6 +408,46 @@ static void push_undo(void)
     CP.undo[CP.un] = cp; CP.nundo[CP.un] = c->n; CP.un++;
 }
 
+/* The notes as they stand go into the catch itself (md_song_set_catch_notes), so they're saved with the song. Each
+   note's place among the catch's notes (src) moves, so the notes are read back, and the ones kept for undo follow
+   them (a note taken out has no place left: undone, it comes back as a new note). */
+static void keep_edits(double t)
+{
+    static MdNote nv[EMAX];
+    static int map[EMAX];
+    static unsigned char used[EMAX];
+    CNotes *c = cn(CP.ci);
+    MdCatchInfo inf;
+    int r, n, i, k;
+    if (!c || !lite_song() || CP.hold.on) return;   /* (a note held: when it's let go) */
+    lite_lock();
+    r = md_song_set_catch_notes(lite_song(), CP.ci, c->ev, c->n, c->sh.loop_start, c->sh.loop_len);
+    n = r ? -1 : md_song_catch_notes(lite_song(), CP.ci, nv, EMAX, NULL);
+    if (!r && md_song_catch(lite_song(), CP.ci, &inf)) CP.keep = inf.keep;
+    lite_unlock();
+    if (r || n < 0) { lite_log("compose: couldn't keep the notes in %s", CP.name); return; }
+    if (n > EMAX) n = EMAX;
+    for (i = 0; i < EMAX; i++) map[i] = -1;
+    memset(used, 0, (size_t)n);
+    for (i = 0; i < c->n; i++) {   /* each note as it was to the same note read back */
+        const MdNote *a = &c->ev[i];
+        for (k = 0; k < n; k++) {
+            const MdNote *b = &nv[k];
+            if (used[k] || a->lane != b->lane || a->rel != b->rel || a->m != b->m || (a->lane != MD_LAY_DRUMS && a->d != b->d) || a->drum != b->drum) continue;
+            used[k] = 1;
+            if (a->src >= 0 && a->src < EMAX) map[a->src] = b->src;
+            break;
+        }
+    }
+    for (k = 0; k < CP.un; k++) for (i = 0; i < CP.nundo[k]; i++) {
+        MdNote *x = &CP.undo[k][i];
+        x->src = x->src >= 0 && x->src < EMAX ? map[x->src] : -1;
+    }
+    memcpy(c->ev, nv, sizeof(MdNote) * (size_t)n);
+    c->n = n;
+    lite_save_soon(t);
+}
+
 static void anim_add(const MdNote *x, int fade)
 {
     int k, best = 0;
@@ -411,6 +494,7 @@ static void place(int i, double t)   /* face button i at the line: a new note, o
         remove_note(c, k, 1);
         lite_log("compose: %s note out at step %d", LITE_PART[CP.lane].name, CP.cur);
         mark_grid(); lite_mark(0, ROW0, W, ROWH * NPART);
+        keep_edits(t);
         listen_update(0);
         return;
     }
@@ -447,12 +531,12 @@ static void let_go(double t)   /* the held note ends: the line moves on by its l
 {
     CNotes *c = cn(CP.ci);
     int d;
-    (void)t;
     if (!CP.hold.on || !c) { CP.hold.on = 0; return; }
     CP.hold.on = 0;
     if (CP.hold.idx >= c->n) return;
     d = c->ev[CP.hold.idx].lane == MD_LAY_DRUMS ? LEN_STEPS[CP.len] : c->ev[CP.hold.idx].d;
     if (CP.lane != MD_LAY_PAD) move_line(d);
+    keep_edits(t);
     listen_update(0);
 }
 
@@ -472,6 +556,7 @@ static void delete_at_line(double t)   /* R1 + Y: the part's note at the line (t
     remove_note(c, best, 1);
     lite_log("compose: deleted a %s note at step %d", LITE_PART[CP.lane].name, CP.cur);
     mark_grid();
+    keep_edits(t);
     listen_update(0);
 }
 
@@ -487,6 +572,7 @@ static void undo(double t)
     lite_log("compose: undo (%d notes)", c->n);
     lite_toast("Undone", t);
     mark_grid();
+    keep_edits(t);
     listen_update(0);
 }
 
@@ -527,6 +613,7 @@ static void paste_bar(double t)
     lite_toast(m, t);
     lite_log("compose: pasted %d notes into bar %d", CP.nclip, b0 / 16 + 1);
     mark_grid();
+    keep_edits(t);
     listen_update(0);
 }
 
@@ -552,6 +639,7 @@ static void quantise(double t)   /* the part's notes onto the grid of the tapped
     lite_toast(m, t);
     lite_log("compose: quantised %s, %d moved", LITE_PART[CP.lane].name, moved);
     mark_grid();
+    keep_edits(t);
     listen_update(0);
 }
 
@@ -589,11 +677,18 @@ static void comp_press1(int b, double t)
 {
     CP.now = t;
     if (b == B_START) {
-        if (CP.ci < 0) { lite_toast("No catch yet: L1 on Band catches", t); return; }
+        if (CP.blank || CP.ci < 0) { lite_toast(CP.ncat ? "A makes the blank piece; Right: your catches" : "A makes a blank piece", t); return; }
         if (CP.listen) comp_stop(); else listen_update(1);
         return;
     }
-    if (CP.ci < 0) return;
+    if (CP.blank || CP.ci < 0) {   /* the blank page */
+        if (b == B_UP || b == B_DOWN) {
+            int nl = clampi(CP.blank_len + (b == B_UP ? 1 : -1), 0, 4);
+            if (nl != CP.blank_len) { CP.blank_len = nl; lite_mark(0, BODY_Y, W, BODY_H); }
+        } else if (b == B_A) make_blank(t);
+        else if (b == B_RIGHT && CP.ncat) { show(CP.list[0]); lite_log("compose: catch %s", CP.name); }
+        return;
+    }
     if (CP.edit) { press_notes(b, t); return; }
     if (b == B_UP || b == B_DOWN) {
         int old = CP.sel;
@@ -602,10 +697,11 @@ static void comp_press1(int b, double t)
         lite_mark(0, old ? row_y(old - 1) : NM_Y, W, old ? ROWH : NM_H);
         lite_mark(0, CP.sel ? row_y(CP.sel - 1) : NM_Y, W, CP.sel ? ROWH : NM_H);
         lite_mark(0, H - HINT_H, W, HINT_H);
-    } else if ((b == B_LEFT || b == B_RIGHT) && CP.sel == 0) {   /* the next catch (newest first) */
-        int np = clampi(CP.pos + (b == B_LEFT ? -1 : 1), 0, CP.ncat - 1);
+    } else if ((b == B_LEFT || b == B_RIGHT) && CP.sel == 0) {   /* the next catch (newest first); left of the newest, the blank page */
+        int np = clampi(CP.pos + (b == B_LEFT ? -1 : 1), -1, CP.ncat - 1);
         if (np == CP.pos) return;
         comp_stop();
+        if (np < 0) { show(-1); lite_log("compose: the blank page"); return; }
         show(CP.list[np]);
         lite_log("compose: catch %s", CP.name);
     } else if (b == B_Y && CP.sel == 0) {
@@ -860,16 +956,29 @@ static void draw_notes(UiCanvas *c, const CNotes *n0)
 void comp_draw(UiCanvas *c)
 {
     const CNotes *n0 = CP.ci >= 0 && CP.ci < g_ncn && g_cn[CP.ci].loaded ? &g_cn[CP.ci] : NULL;
-    if (!n0) {
-        int y = BODY_Y + 30;
-        if (!lite_vis(c, 0, BODY_Y, W, BODY_H)) return;
-        ui_text(c, (W - ui_text_w(F_B15B, "No catches yet")) / 2, y, F_B15B, C_CREAM, "No catches yet");
-        y += ui_lh(F_B15B) + 12;
-        ui_round(c, 16, y, W - 32, 76, 3, C_PANEL);
-        ui_rframe(c, 16, y, W - 32, 76, 1, C_EDGE);
-        ui_wrap(c, 26, y + 8, W - 52, 4, F_B11M, C_CREAM,
-                "On Band, L1 catches the band's last 4 bars. On Chords, L1 records a take and Start keeps it. "
-                "Each catch comes here, its parts as rows.");
+    if (!n0 || CP.blank) {   /* the blank page: every part's row, empty, ready for A */
+        char s[64];
+        int k, b, bars = BLANK_BARS[CP.blank_len];
+        if (lite_vis(c, 4, NM_Y, W - 8, NM_H)) {
+            int x = 10;
+            ui_round(c, 4, NM_Y, W - 8, NM_H, 3, C_PANEL2);
+            ui_rframe(c, 4, NM_Y, W - 8, NM_H, 1, C_CREAM);
+            x += ui_text(c, x, NM_Y + lite_dy(F_B13B, NM_H), F_B13B, C_CREAM, "New blank piece") + 4;
+            if (CP.ncat) ui_text(c, x, NM_Y + lite_dy(F_B13B, NM_H), F_B13B, C_GOLD, UI_RIGHT);
+            snprintf(s, sizeof s, UI_TRU UI_TRD " %d bar%s", bars, bars == 1 ? "" : "s");
+            ui_text_right(c, W - 10, NM_Y + lite_dy(F_B10S, NM_H), F_B10S, C_GOLD, s);
+        }
+        for (k = 0; k < NPART; k++) {
+            int y = row_y(k);
+            if (!lite_vis(c, 4, y, W - 8, ROWH)) continue;
+            ui_round(c, 4, y, W - 8, ROWH - 2, 3, C_PANEL);
+            ui_round(c, 9, y + 4, 6, ROWH - 10, 1, ui_mix(LITE_PART[k].col, C_PANEL, 60));
+            ui_text(c, 19, y + lite_dy(F_B10S, ROWH - 2), F_B10S, C_DIM, LITE_PART[k].name);
+            ui_fill(c, TX, y + 2, TW, ROWH - 6, ui_mix(C_BG, C_PANEL, 50));
+            for (b = 1; b < bars; b++) ui_fill(c, TX + b * TW / bars, y + 2, 1, ROWH - 6, C_EDGE);
+        }
+        if (lite_vis(c, 4, row_y(NPART), W - 8, ROWH))
+            ui_text(c, 10, row_y(NPART) + 1, F_B9M, C_FAINT, "A makes it, then A on a part writes its notes.");
         return;
     }
     draw_name(c, n0);
@@ -878,16 +987,19 @@ void comp_draw(UiCanvas *c)
 
 const char *comp_hints(char *h, size_t n)
 {
-    if (CP.ci < 0) snprintf(h, n, UI_EM "L2" UI_EN " " UI_EM "R2" UI_EN " tabs|" UI_EM "Select" UI_EN " help");
+    if (CP.blank || CP.ci < 0) {
+        if (CP.ncat) snprintf(h, n, UI_EM "A" UI_EN " make it|" UI_EM UI_TRU UI_TRD UI_EN " length|" UI_EM UI_TRR UI_EN " your catches|" UI_EM "L1" UI_EN " held: screens");
+        else snprintf(h, n, UI_EM "A" UI_EN " make it|" UI_EM UI_TRU UI_TRD UI_EN " length|" UI_EM "L1" UI_EN " held: screens|" UI_EM "Select" UI_EN " help");
+    }
     else if (CP.edit && CP.r1) snprintf(h, n, UI_EM "Y" UI_EN " delete|" UI_EM "X" UI_EN " undo|" UI_EM "A" UI_EN " paste|" UI_EM "B" UI_EN " back");
     else if (CP.edit) snprintf(h, n, UI_EM "B" UI_EN UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN " notes|" UI_EM UI_TRL UI_TRR UI_EN " move|" UI_EM "R1" UI_EN " more|" UI_EM "Start" UI_EN " %s", CP.listen ? "stop" : "play");
-    else if (CP.sel == 0) snprintf(h, n, UI_EM UI_TRL UI_TRR UI_EN " catch|" UI_EM UI_TRD UI_EN " parts|" UI_EM "Start" UI_EN " %s|" UI_EM "L1" UI_EN " catch", CP.listen ? "stop" : "play");
+    else if (CP.sel == 0) snprintf(h, n, UI_EM UI_TRL UI_TRR UI_EN " catch|" UI_EM UI_TRD UI_EN " parts|" UI_EM "Start" UI_EN " %s|" UI_EM "R1" UI_EN " catch", CP.listen ? "stop" : "play");
     else snprintf(h, n, UI_EM "Y" UI_EN " alone|" UI_EM "X" UI_EN " %s|" UI_EM "A" UI_EN " notes|" UI_EM UI_TRR UI_EN " effects|" UI_EM "Start" UI_EN " %s",
                   CP.keep >> CP.lanes[CP.sel - 1] & 1 ? "leave out" : "back in", CP.listen ? "stop" : "play");
     return h;
 }
 
-int comp_current(void) { return CP.ci; }
+int comp_current(void) { return CP.blank ? -1 : CP.ci; }
 
 int comp_part_notes(int ci, int lane, MdNote *out, int max, int *loop_start, int *loop_len)
 {

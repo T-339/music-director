@@ -94,50 +94,38 @@ void lite_mark_all(void) { Lite.ndirty = 1; Lite.dirty[0].x = 0; Lite.dirty[0].y
 /* ------------------------------------------------------------------ the tab strip and its gliding highlight */
 
 #define BEAT_X (W - 44)
-static int g_tab_x[T_COUNT], g_tab_w[T_COUNT], g_dot_x[T_COUNT];
-static struct { double t0; int from_x, from_w, on; } g_glide;
+static int g_pill_w;   /* the screen's name on the left of the top bar, as wide as the widest name */
+static int g_last_tab = T_BAND;   /* the screen before this one: a quick tap of L1 goes back to it */
 static struct { int beat, lvl; } g_beat = { -1, 0 };   /* as drawn */
+#define PILL_X 4
 
 static void tab_layout(void)
 {
-    const int f = F_B11B, room = BEAT_X - 6;
-    int total = 0, gap, x, i, dotw = ui_text_w(f, UI_MID);
-    for (i = 0; i < T_COUNT; i++) { g_tab_w[i] = ui_text_w(f, TAB_NAME[i]); total += g_tab_w[i]; }
-    gap = (room - 8 - total - (T_COUNT - 1) * dotw) / (2 * (T_COUNT - 1));
-    if (gap > 12) gap = 12;
-    x = 8;
-    for (i = 0; i < T_COUNT; i++) {
-        g_tab_x[i] = x;
-        x += g_tab_w[i];
-        if (i < T_COUNT - 1) { x += gap; g_dot_x[i] = x; x += dotw + gap; }
-    }
+    int i;
+    g_pill_w = 0;
+    for (i = 0; i < T_COUNT; i++) if (ui_text_w(F_B11B, TAB_NAME[i]) > g_pill_w) g_pill_w = ui_text_w(F_B11B, TAB_NAME[i]);
+    g_pill_w += 16;
 }
 static double ease(double p) { p = p < 0 ? 0 : p > 1 ? 1 : p; return 1 - (1 - p) * (1 - p) * (1 - p); }
-static void glide_now(double t, int *x, int *w)
-{
-    double p = g_glide.on ? ease((t - g_glide.t0) / 0.12) : 1;
-    int tx = g_tab_x[Lite.tab] - 4, tw = g_tab_w[Lite.tab] + 8;
-    *x = g_glide.from_x + (int)lround((tx - g_glide.from_x) * p);
-    *w = g_glide.from_w + (int)lround((tw - g_glide.from_w) * p);
-}
 static double g_now;   /* the time of the last tick, for drawing */
-static int g_land;     /* a catch is landing on the Compose tab: it lights */
+static int g_land;     /* a catch is landing: the name lights, as Compose */
 
+/* The top bar: the screen's name, how to reach the others (L1 held: the screen picker), and the beat lights */
 static void tab_strip(UiCanvas *c)
 {
     const int f = F_B11B, ty = 2 + dy(f, TOP_H - 5);
-    int hx, hw, i;
+    const char *nm = g_land ? TAB_NAME[T_COMPOSE] : TAB_NAME[Lite.tab];
+    int i, x, bw;
     if (!vis(c, 0, 0, W, TOP_H)) return;
     ui_fill(c, 0, 0, W, TOP_H - 1, C_GOLD);
     ui_fill(c, 0, TOP_H - 1, W, 1, C_MAROON);
-    glide_now(g_now, &hx, &hw);
-    ui_round(c, hx, 2, hw, TOP_H - 5, 3, C_MAROON);
-    for (i = 0; i < T_COUNT; i++) {
-        int mid = g_tab_x[i] + g_tab_w[i] / 2, lit = mid >= hx && mid < hx + hw;
-        if (i == T_COMPOSE && g_land) ui_round(c, g_tab_x[i] - 4, 2, g_tab_w[i] + 8, TOP_H - 5, 3, C_CREAM);
-        ui_text(c, g_tab_x[i], ty, f, i == T_COMPOSE && g_land ? C_DARK : lit ? C_CREAM : C_DARK, TAB_NAME[i]);
-        if (i < T_COUNT - 1) ui_text(c, g_dot_x[i], ty, f, C_DARK, UI_MID);
-    }
+    ui_round(c, PILL_X, 2, g_pill_w, TOP_H - 5, 3, g_land ? C_CREAM : C_MAROON);
+    ui_text(c, PILL_X + (g_pill_w - ui_text_w(f, nm)) / 2, ty, f, g_land ? C_DARK : C_CREAM, nm);
+    x = PILL_X + g_pill_w + 8;
+    bw = ui_text_w(F_B8B, "L1") + 6;
+    ui_round(c, x, 4, bw, 11, 3, C_BADGE);
+    ui_text(c, x + 3, 4 + dy(F_B8B, 11), F_B8B, C_GOLD, "L1");
+    ui_text(c, x + bw + 4, 2 + dy(F_B10S, TOP_H - 5), F_B10S, C_DARK, "held: screens");
     /* the beat lights: four, the one for this beat lit, brightest as the beat comes */
     for (i = 0; i < 4; i++) {
         uint32_t col = ui_mix(C_DARK, C_GOLD, 30);
@@ -148,15 +136,82 @@ static void tab_strip(UiCanvas *c)
 
 static void go_tab(int tab, double t)
 {
-    int x, w;
+    (void)t;
     if (tab < 0 || tab >= T_COUNT || tab == Lite.tab) return;
-    glide_now(t, &x, &w);
-    g_glide.from_x = x; g_glide.from_w = w; g_glide.t0 = t; g_glide.on = !lite_calm();
+    if (fx_is_open() && fx_from() == Lite.tab) fx_close();
+    g_last_tab = Lite.tab;
     Lite.tab = tab;
     lite_mark_all();
     lite_log("tab: %s", TAB_NAME[tab]);
     if (tab == T_COMPOSE && comp_catches()) lite_tip_done(TIP_CAUGHT);
     if (tab == T_PADS && comp_catches()) lite_tip_done(TIP_SHAPE);
+}
+
+/* ------------------------------------------------------------------ the screen picker (L1 held)
+
+   The five screens around the middle, each where its D-pad direction points (Terry's sketch, as in the full app): Up
+   Band, Right Compose, Down Pads, Down and Left together Song, Left Chords. It shows once L1 has been held a moment
+   (or at the first direction); letting go of L1 goes to the one picked. A quick tap of L1 goes back to the last
+   screen. While L1 is held the other buttons wait. */
+#define RAD_SHOW_S 0.15
+#define RAD_TAP_S 0.3
+#define RAD_TW 74
+#define RAD_TH 30
+static struct { int held, shown, pick, dirs; double t0; } RD = { .pick = -1 };
+static const int RAD_DX[T_COUNT] = { -105, 0, 105, 0, -90 }, RAD_DY[T_COUNT] = { 0, -70, 0, 70, 52 };
+static const char *const RAD_DIR[T_COUNT] = { UI_TRL, UI_TRU, UI_TRR, UI_TRD, UI_TRD UI_TRL };
+const char *lite_tab_dir(int tab) { static const char *const W8[T_COUNT] = { "Left", "Up", "Right", "Down", "Down and Left" }; return tab >= 0 && tab < T_COUNT ? W8[tab] : ""; }
+
+static void rad_mark(void) { lite_mark(0, BODY_Y, W, BODY_H); lite_mark(0, H - HINT_H, W, HINT_H); }
+
+static int rad_press(int b, double t)   /* 1: taken */
+{
+    if (b == B_L1 && !RD.held) {
+        RD.held = 1; RD.shown = 0; RD.pick = -1; RD.dirs = 0; RD.t0 = t;
+        return 1;
+    }
+    if (!RD.held) return 0;
+    if (b >= B_UP && b <= B_RIGHT) {
+        RD.dirs |= 1 << b;
+        if ((RD.dirs >> B_DOWN & 1) && (RD.dirs >> B_LEFT & 1)) RD.pick = T_SONG;
+        else RD.pick = b == B_UP ? T_BAND : b == B_RIGHT ? T_COMPOSE : b == B_DOWN ? T_PADS : T_CHORDS;
+        if (!RD.shown) lite_log("screens: open");
+        RD.shown = 1;
+        rad_mark();
+    }
+    return 1;
+}
+
+static int rad_release(int b, double t)   /* 1: taken */
+{
+    if (!RD.held) return 0;
+    if (b >= B_UP && b <= B_RIGHT) { RD.dirs &= ~(1 << b); return 1; }
+    if (b != B_L1) return 1;
+    RD.held = 0;
+    if (RD.pick >= 0) { lite_log("screens: %s", TAB_NAME[RD.pick]); go_tab(RD.pick, t); }
+    else if (t - RD.t0 < RAD_TAP_S) { lite_log("screens: back to %s", TAB_NAME[g_last_tab]); go_tab(g_last_tab, t); }
+    RD.shown = 0;
+    lite_mark_all();
+    return 1;
+}
+
+static void rad_draw(UiCanvas *c)
+{
+    int cx = W / 2, cy = BODY_Y + BODY_H / 2, i;
+    if (!vis(c, 0, BODY_Y, W, BODY_H)) return;
+    ui_fill(c, 0, BODY_Y, W, BODY_H, 0xC8140E0Cu);   /* the screen dimmed behind it */
+    ui_disc(c, cx, cy, 23, C_PANEL);
+    ui_ring(c, cx, cy, 23, C_EDGE);
+    ui_text(c, cx - ui_text_w(F_B11B, "L1") / 2, cy - 12, F_B11B, C_GOLD, "L1");
+    ui_text(c, cx - ui_text_w(F_B8B, "screens") / 2, cy + 2, F_B8B, C_DIM, "screens");
+    for (i = 0; i < T_COUNT; i++) {
+        int x = cx + RAD_DX[i] - RAD_TW / 2, y = cy + RAD_DY[i] - RAD_TH / 2, sel = i == RD.pick;
+        ui_round(c, x, y, RAD_TW, RAD_TH, 4, sel ? C_MAROON : C_PANEL);
+        ui_rframe(c, x, y, RAD_TW, RAD_TH, 1, sel ? C_CREAM : C_EDGE);
+        ui_text(c, x + (RAD_TW - ui_text_w(F_B9B, RAD_DIR[i])) / 2, y + 2, F_B9B, sel ? C_CREAM : C_GOLD, RAD_DIR[i]);
+        ui_text(c, x + (RAD_TW - ui_text_w(F_B11B, TAB_NAME[i])) / 2, y + 13, F_B11B, sel ? C_CREAM : C_DIM, TAB_NAME[i]);
+        if (i == Lite.tab) ui_disc(c, x + 7, y + 7, 2, C_GOLD);   /* where you are */
+    }
 }
 
 /* ------------------------------------------------------------------ short messages, and a catch flying into Compose */
@@ -169,7 +224,7 @@ static struct { char msg[64]; double t0; int on, x, w; } g_toast;
 static void toast_area(int *x, int *w)   /* "Caught!" sits under the Compose tab; other messages in the middle */
 {
     int tw = ui_text_w(F_B11B, g_toast.msg) + 16, cx = W / 2;
-    if (!strcmp(g_toast.msg, "Caught!")) cx = g_tab_x[T_COMPOSE] + g_tab_w[T_COMPOSE] / 2;
+    if (!strcmp(g_toast.msg, "Caught!")) cx = PILL_X + g_pill_w / 2;
     *x = clampi(cx - tw / 2, 2, W - 2 - tw); *w = tw;
 }
 void lite_toast(const char *msg, double t)
@@ -201,7 +256,7 @@ static struct { int on, x, y, w, h, bx, by; unsigned parts; double t0; } g_fly;
 static void fly_block(double t, int *x, int *y, int *w, int *h)   /* the block now (0 size: not flying) */
 {
     double p = (t - g_fly.t0 - FLASH_S) / FLY_S, e;
-    int fx = g_fly.x + g_fly.w / 2, fy = g_fly.y + g_fly.h / 2, tx = g_tab_x[T_COMPOSE] + g_tab_w[T_COMPOSE] / 2, ty = 9;
+    int fx = g_fly.x + g_fly.w / 2, fy = g_fly.y + g_fly.h / 2, tx = PILL_X + g_pill_w / 2, ty = 9;
     *w = *h = 0;
     if (p < 0 || p >= 1) return;
     e = ease(p);
@@ -220,7 +275,7 @@ void lite_fly(int x, int y, int w, int h, unsigned parts, double t)
 static int fly_tick(double t)
 {
     double age = t - g_fly.t0;
-    int x, y, w, h, tx = g_tab_x[T_COMPOSE] - 4, tw = g_tab_w[T_COMPOSE] + 8;
+    int x, y, w, h, tx = PILL_X, tw = g_pill_w;
     if (!g_fly.on) return 0;
     if (age < FLASH_S + 0.06) lite_mark(g_fly.x, g_fly.y, g_fly.w, g_fly.h);
     if (g_fly.bx >= 0) lite_mark(g_fly.bx - 1, g_fly.by - 1, BLK_W + 2, BLK_H + 2);   /* where it was */
@@ -977,14 +1032,14 @@ static void draw_chords(UiCanvas *c)
         ui_text(c, 10, BODY_Y + 6, F_B13B, C_GOLD, s);
         if (TK.rec) {   /* recording a take */
             int rw = ui_text_w(F_B10B, "REC") + 10;
-            snprintf(s, sizeof s, "%d chord%s " UI_MID " L1 stops", TK.n, TK.n == 1 ? "" : "s");
+            snprintf(s, sizeof s, "%d chord%s " UI_MID " Start stops", TK.n, TK.n == 1 ? "" : "s");
             ui_text_right(c, W - 14 - rw, BODY_Y + 9, F_B10S, C_CREAM, s);
             ui_round(c, W - 10 - rw, BODY_Y + 7, rw, 14, 3, C_RED);
             ui_text(c, W - 10 - rw + 5, BODY_Y + 7 + dy(F_B10B, 14), F_B10B, C_CREAM, "REC");
         } else if (TK.n) {
             snprintf(s, sizeof s, "take: %d chord%s " UI_MID " Start keeps it", TK.n, TK.n == 1 ? "" : "s");
             ui_text_right(c, W - 10, BODY_Y + 9, F_B10S, C_GOLD, s);
-        } else ui_text_right(c, W - 10, BODY_Y + 9, F_B10S, C_DIM, BD.on ? "the band follows them" : "L1 records a take");
+        } else ui_text_right(c, W - 10, BODY_Y + 9, F_B10S, C_DIM, BD.on ? "the band follows them" : "Start records a take");
     }
     /* the D-pad ring: eight changes around the plain chord, the one held lit */
     for (k = -1; k < CX_COUNT; k++) {
@@ -1075,16 +1130,16 @@ static void song_label(const char *file, char *o, size_t n)   /* "music-director
 }
 
 /* each screen's buttons, as Help shows them (the button between \x0e and \x0f) */
-static const char *const HELP_BTN[T_COUNT][8] = {
+static const char *const HELP_BTN[T_COUNT][9] = {
     { UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " play chords", UI_EM "R1" UI_EN " held: four more",
-      UI_EM UI_PAD UI_EN " held: change them", UI_EM "L1" UI_EN " record a take", UI_EM "Start" UI_EN " keep the take", NULL },
+      UI_EM UI_PAD UI_EN " held: change them", UI_EM "Start" UI_EN " record, stop, keep a take", UI_EM "R1" UI_EN "+" UI_EM "Start" UI_EN " a new take", NULL },
     { UI_EM UI_TRU UI_TRD UI_EN " pick a row", UI_EM UI_TRL UI_TRR UI_EN " change it", UI_EM "A" UI_EN UI_EM "B" UI_EN " a part's sound",
-      UI_EM "Y" UI_EN " a part alone", UI_EM "X" UI_EN " leave it out", UI_EM "L1" UI_EN " catch 4 bars", UI_EM "Start" UI_EN " band on / off", NULL },
+      UI_EM "Y" UI_EN " a part alone", UI_EM "X" UI_EN " leave it out", UI_EM "R1" UI_EN " catch 4 bars", UI_EM "Start" UI_EN " band on / off", NULL },
     { UI_EM UI_TRL UI_TRR UI_EN " the catch (on top)", UI_EM "Y" UI_EN " a part alone", UI_EM "X" UI_EN " leave it out",
       UI_EM "A" UI_EN " edit its notes", UI_EM "Start" UI_EN " play the catch", UI_EM "B" UI_EN UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN " notes, inside",
-      UI_EM "R1" UI_EN " held: undo, copy...", NULL },
+      UI_EM "R1" UI_EN " held: undo, copy...", UI_EM UI_TRR UI_EN " a part's effects", NULL },
     { UI_EM "A" UI_EN " put a catch / start", UI_EM "Y" UI_EN " start at once", UI_EM "X" UI_EN " clear (twice)",
-      UI_EM "L1" UI_EN " record the song", UI_EM "Start" UI_EN " stop all", NULL },
+      UI_EM "R1" UI_EN " record the song", UI_EM "B" UI_EN " a pad's effects", UI_EM "Start" UI_EN " stop all", NULL },
     { UI_EM "Start" UI_EN " play the song", UI_EM "A" UI_EN " play from a part", UI_EM "X" UI_EN " take a part out",
       UI_EM "A" UI_EN " on Make WAV: save it", UI_EM "B" UI_EN " cancel the WAV", UI_EM "Y" UI_EN " play the WAV", NULL },
 };
@@ -1111,12 +1166,12 @@ static void help_overlay(UiCanvas *c)
     snprintf(s, sizeof s, "On %s", TAB_NAME[Lite.tab]);
     ui_text(c, x0 + 8, y, F_B9B, C_GOLD, s);
     y += 12;
-    for (i = 0; i < 8 && HELP_BTN[Lite.tab][i]; i++, y += 13) hint_item(c, x0 + 8, y, HELP_BTN[Lite.tab][i], 1);
+    for (i = 0; i < 9 && HELP_BTN[Lite.tab][i]; i++, y += 13) hint_item(c, x0 + 8, y, HELP_BTN[Lite.tab][i], 1);
     y += 3;
     ui_text(c, x0 + 8, y, F_B9B, C_GOLD, "Everywhere");
     y += 12;
-    hint_item(c, x0 + 8, y, UI_EM "L2" UI_EN UI_EM "R2" UI_EN " tabs  " UI_EM "Start" UI_EN " play / stop", 1);
-    hint_item(c, x0 + 8, y + 13, UI_EM "Select" UI_EN " help  " UI_EM "L1" UI_EN " catch or record", 1);
+    hint_item(c, x0 + 8, y, UI_EM "L1" UI_EN " held: screens, tap: back", 1);
+    hint_item(c, x0 + 8, y + 13, UI_EM "Select" UI_EN " help  " UI_EM "Start" UI_EN " play / stop", 1);
     /* the rows: this screen's settings, the song, the app */
     y = y0 + 20;
     for (i = 0; i < nr; i++, y += rh) {
@@ -1165,7 +1220,6 @@ void lite_init(double t)
 {
     g_now = t;
     tab_layout();
-    g_glide.from_x = g_tab_x[Lite.tab] - 4; g_glide.from_w = g_tab_w[Lite.tab] + 8;
     band_init();
     comp_init();
     pads_init();
@@ -1194,7 +1248,7 @@ void lite_press(int b, double t)
             if (r == HI_MOTION) { Lite.motion = !Lite.motion; lite_log("help: motion %s", Lite.motion ? "calm" : "full"); lite_settings_save(); }
             else if (r == HI_TIPS) { tips_skip(!tips_active()); Lite.help = 0; }
             else if (r == HI_SAVE) { lite_log("help: Save"); lite_toast(lite_save_now("Help") ? "Couldn't save (see md-lite.log)" : "Saved", t); Lite.help = 0; }
-            else if ((r == HI_NEW || r == HI_OPEN) && busy) lite_toast(pads_recording() ? "Stop recording first (L1)" : "Wait for the WAV", t);
+            else if ((r == HI_NEW || r == HI_OPEN) && busy) lite_toast(pads_recording() ? "Stop recording first (R1 on Pads)" : "Wait for the WAV", t);
             else if (r == HI_NEW) { lite_log("help: New song"); Lite.help = 0; if (lite_open_song(NULL)) lite_toast("Couldn't start a new song", t); else { char m[48]; song_label(lite_song_file(), m, sizeof m); strcat(m, ": new"); lite_toast(m, t); } }
             else if (r == HI_OPEN && HO.n) {
                 char m[48];
@@ -1211,9 +1265,9 @@ void lite_press(int b, double t)
         lite_mark_all();
         return;
     }
-    if (fx_is_open() && Lite.tab == fx_from()) {   /* the Effects page takes the buttons but the tabs, Help and recording */
+    if (rad_press(b, t)) return;   /* L1 held: the screen picker */
+    if (fx_is_open() && Lite.tab == fx_from()) {   /* the Effects page takes the buttons but the screens and Help */
         if (b == B_L2 || b == B_R2) fx_close();
-        else if (b == B_L1) { if (pads_recording()) pads_l1(t); return; }
         else if (b != B_SELECT) { fx_press(b, t); lite_mark(0, H - HINT_H, W, HINT_H); return; }
     }
     if (b == B_VOLUP || b == B_VOLDN) return;   /* only the Effects page uses them */
@@ -1227,14 +1281,16 @@ void lite_press(int b, double t)
         if (Lite.tab == T_COMPOSE) { comp_press(b, t); return; }
         if (Lite.tab == T_PADS) { pads_start(t); return; }
         if (Lite.tab == T_SONG) { song_start(t); return; }
-        if (Lite.tab == T_CHORDS && TK.n && !TK.rec) { take_keep(t); return; }
-        band_play(!BD.on); if (Lite.tab == T_CHORDS) lite_mark(0, BODY_Y, W, 26);
+        if (Lite.tab == T_CHORDS) {   /* a take: Start records, Start stops, Start keeps it (R1 + Start: a new one instead) */
+            if (TK.n && !TK.rec && !CH.held[B_R1]) take_keep(t); else take_l1(t);
+            return;
+        }
+        band_play(!BD.on);
         return;
-    case B_L1:
-        if (Lite.tab == T_CHORDS) take_l1(t);
-        else if (Lite.tab == T_PADS || pads_recording()) pads_l1(t);
-        else if (Lite.tab == T_BAND || (Lite.tab == T_COMPOSE && !comp_in_notes())) band_catch(t);
-        return;
+    case B_R1:   /* catch (Band, Compose's rows), record the song (Pads, or to stop it from Band, Compose or Song) */
+        if (Lite.tab == T_PADS || (pads_recording() && Lite.tab != T_CHORDS && !comp_in_notes())) { pads_l1(t); return; }
+        if (Lite.tab == T_BAND || (Lite.tab == T_COMPOSE && !comp_in_notes())) { band_catch(t); return; }
+        break;
     default: break;
     }
     if (Lite.tab == T_BAND) press_band(b, t);
@@ -1247,6 +1303,7 @@ void lite_press(int b, double t)
 void lite_release(int b, double t)
 {
     g_now = t;
+    if (rad_release(b, t)) return;
     if (fx_is_open() && Lite.tab == fx_from() && !Lite.help) { fx_release(b, t); lite_mark(0, H - HINT_H, W, HINT_H); return; }
     if (b >= 0 && b < B_COUNT && !Lite.help && Lite.tab == T_CHORDS) { release_chords(b, t); return; }
     if (b >= 0 && b < B_COUNT && Lite.tab == T_COMPOSE) comp_release(b, t);
@@ -1258,10 +1315,7 @@ int lite_tick(double t)
     double hs;
     int moving = 0, beat = -1, lvl = 0;
     g_now = t;
-    if (g_glide.on) {
-        lite_mark(0, 0, BEAT_X, TOP_H - 1);
-        if (t - g_glide.t0 < 0.12) moving = 1; else g_glide.on = 0;
-    }
+    if (RD.held && !RD.shown && t - RD.t0 >= RAD_SHOW_S) { RD.shown = 1; lite_log("screens: open"); rad_mark(); }
     /* the beat lights: the beat as heard, brightest for its first 15% */
     hs = Lite.still || !BD.on ? -1 : lite_heard_step();
     if (hs >= 0) {
@@ -1323,7 +1377,10 @@ void lite_draw(UiCanvas *c)
     fly_draw(c);
     if (!Lite.help) tips_draw(c);
     toast_draw(c);
-    if (Lite.help) {
+    if (RD.held && RD.shown) {
+        rad_draw(c);
+        hints(c, UI_EM UI_PAD UI_EN " pick a screen|" UI_EM "L1" UI_EN " let go: go there");
+    } else if (Lite.help) {
         help_overlay(c);
         hints(c, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM "A" UI_EN " do it|" UI_EM "B" UI_EN " back");
     } else if (fx_is_open() && Lite.tab == fx_from()) {
@@ -1338,9 +1395,9 @@ void lite_draw(UiCanvas *c)
         }
         else hints(c, UI_EM UI_TRU UI_TRD UI_EN " pick|" UI_EM UI_TRL UI_TRR UI_EN " change|" UI_EM "Start" UI_EN " play / stop|" UI_EM "Select" UI_EN " help");
     } else if (Lite.tab == T_CHORDS) {
-        if (TK.rec) hints(c, UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords|" UI_EM "R1" UI_EN " more|" UI_EM "L1" UI_EN " stop the take");
-        else if (TK.n) hints(c, UI_EM "Start" UI_EN " keep the take|" UI_EM "L1" UI_EN " a new take|" UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords");
-        else hints(c, UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords|" UI_EM UI_PAD UI_EN " held: change|" UI_EM "R1" UI_EN " more|" UI_EM "L1" UI_EN " take");
+        if (TK.rec) hints(c, UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords|" UI_EM "R1" UI_EN " more|" UI_EM "Start" UI_EN " stop the take");
+        else if (TK.n) hints(c, UI_EM "Start" UI_EN " keep the take|" UI_EM "R1" UI_EN "+" UI_EM "Start" UI_EN " a new take|" UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords");
+        else hints(c, UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " chords|" UI_EM UI_PAD UI_EN " held: change|" UI_EM "R1" UI_EN " more|" UI_EM "Start" UI_EN " take");
     } else if (Lite.tab == T_COMPOSE) {
         char h[200];
         hints(c, comp_hints(h, sizeof h));
@@ -1351,5 +1408,5 @@ void lite_draw(UiCanvas *c)
         char h[200];
         hints(c, song_hints(h, sizeof h));
     }
-    else hints(c, UI_EM "L2" UI_EN " " UI_EM "R2" UI_EN " tabs|" UI_EM "Select" UI_EN " help and quit");
+    else hints(c, UI_EM "L1" UI_EN " held: screens|" UI_EM "Select" UI_EN " help and quit");
 }
