@@ -492,6 +492,11 @@ static int strip_for(MdEngine *e, int owner, int graph, int dest)
         MdStrip *s = &e->strips[i];
         if (s->used && s->owner == owner && s->graph == graph && s->dest == dest) {
             if (memcmp(&s->fx, &e->ctx_fx, sizeof s->fx)) strip_apply(e, s, &e->ctx_fx);
+            if (s->fxc_on != e->ctx_chain_on || (s->fxc_on && memcmp(&s->fxc, &e->ctx_chain, sizeof s->fxc))) {
+                int k;
+                for (k = 0; k < MD_FX_SLOTS; k++) if (s->fxc.slot[k].type != e->ctx_chain.slot[k].type) s->fx_reset = 1;
+                s->fxc = e->ctx_chain; s->fxc_on = e->ctx_chain_on;
+            }
             return i;
         }
         if (!s->used && free_i < 0) free_i = i;
@@ -510,6 +515,7 @@ static int strip_for(MdEngine *e, int owner, int graph, int dest)
         }
         memset(s->L, 0, sizeof s->L); memset(s->R, 0, sizeof s->R);
         strip_apply(e, s, &e->ctx_fx);
+        s->fxc = e->ctx_chain; s->fxc_on = e->ctx_chain_on; s->fx_reset = 1;
     }
     return free_i;
 }
@@ -570,6 +576,7 @@ MdVoice *md_voice_new(MdEngine *e, double t, double stop, int dest)
     v->dry_mul = e->ctx_dry;
     v->send_scale = e->ctx_send;
     v->tag = e->ctx_tag;
+    v->tune = e->ctx_tune;
     v->strip = e->ctx_strip_owner >= 0 ? strip_for(e, e->ctx_strip_owner, e->cur, dest) : -1;
     v->meter = e->cur == MD_GRAPH_PADS ? (e->ctx_meter >= 0 ? MD_METER_PAD + e->ctx_meter : -1)
              : dest >= 0 && dest < 8 ? MD_METER_LAY + dest
@@ -888,6 +895,8 @@ static void filters_series(MdFilter *const *fl, int n, float *buf, int m)
     }
 }
 
+void md_filter_run(MdFilter *f, float *buf, int n) { filter_block(f, buf, buf, n); }
+
 /* the reverb going back to one channel: the two filters' memories averaged */
 static void filter_mix(MdFilter *a, const MdFilter *b)
 {
@@ -920,6 +929,7 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
     t1 = (double)(bstart + s1) / e->sr;
 
     pitch = md_param_get(&v->pitch, t0);
+    if (v->tune != 1.0f) pitch *= v->tune;   /* md_note_tune (1 for every note but a pitch shifter's) */
     if (v->vib_rate > 0) {
         vibc = md_param_get(&v->vib_depth, t0) * sin_tab(v->vib_phase);
         v->vib_phase += v->vib_rate * m / e->sr;
@@ -937,7 +947,7 @@ static void voice_render(MdEngine *e, MdVoice *v, int64_t bstart, int n)
         md_param_init(&v->f[0].freq, fq);
     }
     for (k = 0; k < v->nf; k++) filter_update(&v->f[k], t0, e->sr);
-    if (v->nsrc && v->src[0].type == SRC_KS) rate = md_param_get(&v->ks_rate, t0);
+    if (v->nsrc && v->src[0].type == SRC_KS) { rate = md_param_get(&v->ks_rate, t0); if (v->tune != 1.0f) rate *= v->tune; }
     e0 = md_param_get(&v->env, t0);
     e1 = md_param_get(&v->env, t1);
     if (v->trem_rate > 0) {
@@ -1271,6 +1281,9 @@ static void room_block(struct MdRoom *r, const float *in, const float *in_r, int
     }
 }
 
+int md_room_init(struct MdRoom *r, int sr, float sec, int bright) { return room_init(r, sr, sec, bright); }
+void md_room_block(struct MdRoom *r, const float *in, const float *in_r, int has_in, float *L, float *R, int n) { room_block(r, in, in_r, has_in, L, R, n); }
+
 /* ---- DynamicsCompressorNode: Chromium's static curve and make-up gain, simpler timing ---- */
 static float lin2db(float x) { return x > 1e-9f ? 20.0f * log10f(x) : -180.0f; }
 static float db2lin(float d) { return powf(10.0f, d / 20.0f); }
@@ -1423,6 +1436,7 @@ int md_sample_rate(const MdEngine *e) { return e->sr; }
 
 void md_route_band(MdEngine *e)
 {
+    e->ctx_chain_on = 0; e->ctx_tune = 1.0f;
     e->ctx_strip_owner = -1;
     e->ctx_meter = -1;
     if (e->cur != MD_GRAPH_BAND) use_graph(e, MD_GRAPH_BAND);
@@ -1615,6 +1629,8 @@ MdEngine *md_create(int sample_rate, int max_voices, uint32_t seed)
     e->cur = MD_GRAPH_BAND;
     e->ctx_strip_owner = -1; e->ctx_meter = -1; e->ctx_dry = 1.0f; e->ctx_dry_lp = 0.0f; e->ctx_pan_on = 0; e->ctx_pan = 0; e->ctx_send = 1.0f;
     md_pad_fx_default(&e->ctx_fx);
+    e->ctx_tune = 1.0f;
+    md_fx_chain_init(&e->ctx_chain);
 
     make_drive(e->grit_tab, 2048, 0.85f); e->grit_curve.c = e->grit_tab; e->grit_curve.n = 2048;
     make_drive(e->ind_tab, 2048, 0.9f); e->ind_curve.c = e->ind_tab; e->ind_curve.n = 2048;
@@ -1649,6 +1665,7 @@ void md_destroy(MdEngine *e)
     free(e->comp.dl); free(e->comp.dr); free(e->lim.dl); free(e->lim.dr); free(e->glue.dl); free(e->glue.dr);
     free(e->room.mem); free(e->gate_room.mem); free(e->outst.comp.dl); free(e->outst.comp.dr);
     for (k = 0; k < MD_NGRAPH; k++) free(e->g[k].dly_line);
+    if (e->fx) { for (k = 0; k < 3; k++) free(e->fx->rv[k].mem); free(e->fx->mem); free(e->fx); }
     free(e->ks_pool); free(e->voices);
     free(e);
 }
@@ -1661,8 +1678,19 @@ static void strip_block(MdEngine *e, MdStrip *s, int n)
     float *ol = g->bufL[s->dest], *or_ = g->bufR[s->dest];
     float pan = s->fx.pan < -1 ? -1 : (s->fx.pan > 1 ? 1 : s->fx.pan), vol = s->fx.vol;
     float rev = s->fx.reverb * 0.9f, del = s->fx.delay * 0.8f;
-    int c, i, nc = s->stereo ? 2 : 1;
-    if (s->touched) s->hold = e->sr / 2; else if ((s->hold -= n) <= 0) { s->used = 0; return; }
+    int c, i, nc;
+    if (s->touched) s->hold = e->fx && s->fxc_on && md_fx_tail(&s->fxc) ? e->sr * 4 : e->sr / 2;   /* an echo rings on */
+    else if ((s->hold -= n) <= 0) { s->used = 0; return; }
+    if (e->fx && s->fxc_on) {   /* the effect slots, in stereo (a mono input at the centre, as the panner below would) */
+        if (!s->stereo) {   /* (a strip made only for the effects passes a mono sound at its level, as the pads' path would) */
+            float k = md_pad_fx_on(&s->fx) ? 0.70710678f : 1.0f;
+            for (i = 0; i < n; i++) s->R[i] = s->L[i] *= k;
+            s->stereo = 1;
+        }
+        md_fx_strip(e, (int)(s - e->strips), s, n);
+        vol *= s->fxc.level;
+    }
+    nc = s->stereo ? 2 : 1;
     for (c = 0; c < nc; c++) {
         float *x = c ? s->R : s->L;
         MdFilter *fl[4];
@@ -1981,6 +2009,7 @@ static void render_block(MdEngine *e, float *out, int n)
         if (v->active && v->panned && v->graph == MD_GRAPH_BAND) gb->lay_stereo[dest_layer(v->dest)] = 1;
     }
     for (k = 0; k < e->nvoices; k++) if (e->voices[k].active) voice_render(e, &e->voices[k], e->now, n);
+    if (e->fx) { e->stats.fx_live = e->fx->live; e->fx->live = 0; }   /* the effect slots that worked in the last block */
     for (k = 0; k < MD_MAX_STRIPS; k++) if (e->strips[k].used) strip_block(e, &e->strips[k], n);
 
     /* the band: its layers and echo into its bus, then the reverbs (shared by both paths) return there too */
@@ -1995,6 +2024,10 @@ static void render_block(MdEngine *e, float *out, int n)
     } else if (gate_on || !e->gate_verb.idle) { verb_block(&e->gate_verb, x, NULL, gate_on, L, R, n); band_any = 1; }
     /* the pads: their layers and echo, at the Pads volume */
     pad_any = graph_block(e, gp, PL, PR, n);
+    if (e->fx) {   /* the effects' shared reverbs return to the pads' bus */
+        if (!pad_any) for (i = 0; i < n; i++) PL[i] = PR[i] = 0.0f;
+        pad_any |= md_fx_rooms(e, PL, PR, n);
+    }
     if (pad_any) {   /* at the Pads volume, then the master volume */
         float pg = gp->out_gain * e->master;
         for (i = 0; i < n; i++) { PL[i] *= pg; PR[i] *= pg; }

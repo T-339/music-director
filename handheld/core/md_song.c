@@ -48,6 +48,8 @@ typedef struct {
     int order[NLANE], norder;  /* its layers in the order they were saved */
     EvList lane[NLANE];        /* sorted by rel */
     EvList turn[NLANE];        /* makeTurn: its turnaround bar, sorted by rel */
+    /* the handheld's effects on each part (c.hhFx; milestone FX, the phone leaves them out): bit per lane that has some */
+    MdFxChain fxc[NLANE]; unsigned fxc_on; int fxc_set;
 } Clip;
 
 typedef struct { int kit, pad, bass, mel; } Snd;   /* a pad's own sounds (p.snd), -1 where it has none */
@@ -58,6 +60,7 @@ typedef struct {
     int style_shuffle_x1000; int kit; EvList ev;
     int clip;                  /* secClip(sec, x.clipId), or -1 */
     int clip_global;           /* clipById(x.clipId): to see if the pad still holds it (old sections) */
+    int src1;                  /* the catch it was recorded from (x.src), plus 1; 0 none: its effects follow that catch's */
     int lane, off, turn, pad;
     int has_fx_key;            /* x.fx !== undefined */
     int owner;                 /* its channel strip (snapKey), when it has settings */
@@ -421,6 +424,33 @@ static void sort_events(EvList *l)
 static void make_turn(Clip *c);
 static int iso_ms(const char *s, double *ms);
 
+static int catch_by_id(const MdSong *s, const char *id);
+/* c.hhFx: { lane: { level, fx: [[key, a, b, c], ...] } }, the handheld's effects (an effect it doesn't know is left out) */
+static float fx01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static void load_hhfx(const MdJson *j, Clip *c)
+{
+    const MdJson *h = md_json_get(j, "hhFx"), *l, *x;
+    for (l = md_json_is(h, MDJ_OBJ) ? h->child : NULL; l; l = l->next) {
+        int lane = lane_index(l->key), k;
+        MdFxChain *ch;
+        const MdJson *arr = md_json_get(l, "fx");
+        if (lane < 0 || l->type != MDJ_OBJ) continue;
+        ch = &c->fxc[lane];
+        md_fx_chain_init(ch);
+        ch->level = (float)md_json_num(md_json_get(l, "level"), 1);
+        if (!(ch->level >= 0)) ch->level = 1;
+        if (ch->level > 1.5f) ch->level = 1.5f;
+        for (x = md_json_is(arr, MDJ_ARR) ? arr->child : NULL; x && ch->n < MD_FX_SLOTS; x = x->next) {
+            int t = md_fx_from_key(md_json_str(md_json_at(x, 0)));
+            if (t < 0) continue;
+            ch->slot[ch->n].type = t;
+            for (k = 0; k < 3; k++) ch->slot[ch->n].p[k] = fx01((float)md_json_num(md_json_at(x, (size_t)k + 1), 0.5));
+            ch->n++;
+        }
+        if (ch->n || ch->level != 1.0f) c->fxc_on |= 1u << lane;
+    }
+}
+
 static int load_clip(const MdJson *j, Clip *c)
 {
     const MdJson *layers = md_json_get(j, "layers"), *keep = md_json_get(j, "keep"), *l;
@@ -470,6 +500,7 @@ static int load_clip(const MdJson *j, Clip *c)
         sort_events(&c->lane[lane]);
     }
     make_turn(c);
+    load_hhfx(j, c);
     return 0;
 }
 
@@ -696,6 +727,7 @@ static int load_section(MdSong *s, Section *sec, const MdJson *j, Clip *own, int
                 for (k = 0; id && k < sec->nclips; k++) if (own[k].id && !strcmp(own[k].id, id)) { e->clip = base + k; break; }
                 e->clip_global = clip_find(s, 0, s->nglobal, id);
                 if (e->clip < 0) e->clip = e->clip_global;
+                e->src1 = catch_by_id(s, json_id(md_json_get(x, "src"), buf, sizeof buf)) + 1;
             }
             e->lane = lane_index(md_json_str(md_json_get(x, "lane")));
             e->off = (int)md_json_num(md_json_get(x, "off"), 0);
@@ -1220,11 +1252,18 @@ static void play_event(MdPlayer *p, const Ev *e, double t, int shift, const Snd 
 }
 
 /* withPad: the pads' sound path, through the pad's channel strip if its settings aren't all at their defaults */
-static void route_pad(MdPlayer *p, int owner, int has_fx, const MdPadFx *fx)
+static void route_pad(MdPlayer *p, int owner, int has_fx, const MdPadFx *fx, const Clip *c, int alt)
 {
+    if (c && c->fxc_on && md_fx_ready(p->e)) {   /* the handheld's effects: a strip of its own even with no pad settings */
+        MdPadFx d;
+        md_pad_fx_default(&d);
+        md_route_pads(p->e, owner >= 0 ? owner : alt, has_fx ? fx : &d);
+        return;
+    }
     if (owner >= 0 && has_fx && md_pad_fx_on(fx)) md_route_pads(p->e, owner, fx);
     else md_route_pads(p->e, owner, NULL);   /* (no strip, but its notes show on its meter) */
 }
+static void play_fx(MdPlayer *p, const Clip *c, int lane, const Ev *e, double t, int shift, const Snd *ov);
 
 /* the events of one lane at step rel (sorted by rel) */
 static int first_at(const EvList *l, int rel)
@@ -1246,7 +1285,7 @@ static void play_live(MdPlayer *p, double t)
     shift = S->key - c->key;
     if (p->live_pad >= 0) {   /* as the pad plays it: its layer, sound settings and channel strip */
         const PadDef *pd = &S->pads[p->live_pad];
-        route_pad(p, p->live_pad, pd->has_fx, &pd->fx);
+        route_pad(p, p->live_pad, pd->has_fx, &pd->fx, c, p->live_pad);
         for (k = 0; k < c->norder; k++) {
             int lane = c->order[k], j;
             const EvList *L = &c->lane[lane];
@@ -1254,12 +1293,13 @@ static void play_live(MdPlayer *p, double t)
             for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
                 const Ev *e = &L->ev[j];
                 double tt = human_t(p, t, feel_lane(lane, e->kind), abs % 16);
-                play_event(p, e, tt, IS_DRUM(e->kind) ? 0 : shift, pd->has_snd ? &pd->snd : NULL, -1);
+                play_fx(p, c, lane, e, tt, IS_DRUM(e->kind) ? 0 : shift, pd->has_snd ? &pd->snd : NULL);
             }
         }
         md_route_band(p->e);
         return;
     }
+    if (c->fxc_on && md_fx_ready(p->e)) route_pad(p, -1, 0, NULL, c, 100000 + p->live);   /* its effects: through a strip */
     for (k = 0; k < c->norder; k++) {
         int lane = c->order[k], j;
         const EvList *L = &c->lane[lane];
@@ -1267,9 +1307,10 @@ static void play_live(MdPlayer *p, double t)
         for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
             const Ev *e = &L->ev[j];
             double tt = human_t(p, t, feel_lane(lane, e->kind), abs % 16);
-            play_event(p, e, tt, IS_DRUM(e->kind) ? 0 : shift, NULL, -1);
+            play_fx(p, c, lane, e, tt, IS_DRUM(e->kind) ? 0 : shift, NULL);
         }
     }
+    md_route_band(p->e);
 }
 
 /* ---- pads (clipStep, playEntry and turnFor) ---- */
@@ -1297,7 +1338,7 @@ static void play_pads(MdPlayer *p, double t)
                 if (c->len >= 32 && rel >= t0) turn = 1;
             }
         }
-        route_pad(p, i, pd->has_fx, &pd->fx);
+        route_pad(p, i, pd->has_fx, &pd->fx, c, i);
         for (k = 0; k < c->norder; k++) {
             int lane = c->order[k], j;
             const EvList *L = turn ? &c->turn[lane] : &c->lane[lane];
@@ -1305,7 +1346,7 @@ static void play_pads(MdPlayer *p, double t)
             for (j = first_at(L, rr); j < L->n && L->ev[j].rel == rr; j++) {
                 const Ev *e = &L->ev[j];
                 double tt = human_t(p, t, feel_lane(lane, e->kind), abs % 16);
-                play_event(p, e, tt, IS_DRUM(e->kind) ? 0 : shift, pd->has_snd ? &pd->snd : NULL, -1);
+                play_fx(p, c, lane, e, tt, IS_DRUM(e->kind) ? 0 : shift, pd->has_snd ? &pd->snd : NULL);
             }
         }
     }
@@ -1407,7 +1448,7 @@ static void song_step(MdPlayer *p, double t)
     mute = mute_own_drums(S, it);
     for (x = 0; x < bar->n; x++) {
         const Entry *e = &bar->x[x];
-        const Clip *c;
+        const Clip *c, *fc;
         int rel, shift, k, owner, has_fx, j;
         const MdPadFx *fx;
         const Snd *snd;
@@ -1434,7 +1475,8 @@ static void song_step(MdPlayer *p, double t)
             const PadDef *pd = &S->pads[e->pad];
             owner = e->pad; has_fx = pd->has_fx; fx = &pd->fx; snd = pd->has_snd ? &pd->snd : NULL;
         }
-        route_pad(p, owner, has_fx, fx);
+        fc = e->src1 > 0 && !S->clips[e->src1 - 1].gone ? &S->clips[e->src1 - 1] : c;   /* its effects as its catch has them now */
+        route_pad(p, owner, has_fx, fx, fc, 200000 + e->clip);
         for (k = 0; k < c->norder; k++) {
             int lane = c->order[k];
             const EvList *L = e->turn ? &c->turn[lane] : &c->lane[lane];
@@ -1443,7 +1485,7 @@ static void song_step(MdPlayer *p, double t)
             for (j = first_at(L, rel); j < L->n && L->ev[j].rel == rel; j++) {
                 const Ev *h = &L->ev[j];
                 double tt = human_t(p, t, feel_lane(lane, h->kind), s);
-                play_event(p, h, tt, IS_DRUM(h->kind) ? 0 : shift, snd, -1);
+                play_fx(p, fc, lane, h, tt, IS_DRUM(h->kind) ? 0 : shift, snd);
             }
         }
     }
@@ -1593,6 +1635,7 @@ static void clip_step(MdPlayer *p, double t)
 void md_player_run(MdPlayer *p, double until)
 {
     while (p->running && p->next_time < until) {
+        if (p->step % 16 == 0) md_fx_clock(p->e, p->next_time, p->s->bpm);   /* the effects that follow the tempo */
         md_route_band(p->e);
         md_band_drum_machine(p->band, p->dm.on && p->dm.has_cur);
         md_band_step(p->band, p->e, p->next_time, p->step % 16, p->bar, p->band_on);   /* playStep */
@@ -2497,8 +2540,10 @@ fail:
 
 /* one catch's object as saveClips writes it now: stars changed on the handheld (starring a catch also keeps it:
    c.saved = true), put on a pad (kept too), and layers kept or dropped (c.keep[k], true or false) */
+static int write_hhfx(MdJson *j, const Clip *c);
 static int patch_clip(const Clip *k, MdJson *c)
 {
+    if (k->fxc_set && write_hhfx(c, k)) return -1;
     if (k->off && !obj_put(c, "shelf", MDJ_FALSE)) return -1;
     if (k->stars_set) {
         const MdJson *o = md_json_get(c, "stars");
@@ -2717,7 +2762,7 @@ char *md_song_save(const MdSong *s, const char *orig, size_t len, double seconds
     for (i = 0; i < md_song_catches(s); i++) {
         int kc = cat_clip_any(s, i);
         const Clip *k = &s->clips[kc];
-        if (k->off_set || (k->off && !clip_on_pad(s, kc)) || k->gone_set || k->stars_set || k->saved_set || k->keep_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
+        if (k->off_set || (k->off && !clip_on_pad(s, kc)) || k->gone_set || k->stars_set || k->saved_set || k->keep_set || k->fxc_set || (i >= s->nglobal && i - s->nglobal != s->xpend)) stars_changed = 1;
     }
     if (pads_changed) {
         MdJson *old = NULL, *arr;
@@ -2767,7 +2812,7 @@ void md_song_saved(MdSong *s)
 {
     int i;
     for (i = 0; i < NPAD; i++) { s->pad_src[i] = i; s->pad_fx_set[i] = 0; s->pad_set[i] = 0; s->pad_turn_set[i] = 0; s->pad_fit_set[i] = 0; }
-    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = k->off_set = 0; }
+    for (i = 0; i < md_song_catches(s); i++) { Clip *k = &s->clips[cat_clip_any(s, i)]; k->stars_set = k->saved_set = k->keep_set = k->gone_set = k->off_set = k->fxc_set = 0; }
     s->changes = 0; s->song_changed = 0; s->band_changed = 0; s->sound_changed = 0; memset(s->lay_set, 0, sizeof s->lay_set);
 }
 
@@ -3786,7 +3831,7 @@ int md_song_cells_swap(MdSong *s, char name, const MdCell *c, int n, int pad)
         md_json_free(jx);
         free(e->ev.ev);
         memset(e, 0, sizeof *e);
-        e->clip = ci; e->clip_global = -1; e->style = -1;
+        e->clip = ci; e->clip_global = -1; e->style = -1; e->src1 = d->clip + 1;
         e->lane = d->lane; e->off = off; e->turn = turn; e->pad = pad;
         e->has_fx_key = 1; e->has_fx = d->has_fx; e->fx = d->fx; e->has_snd = d->has_snd; e->snd = d->snd;
         e->owner = find_owner(s, e);
@@ -3859,7 +3904,7 @@ static int sec_put(MdSong *s, char name, int bar0, int nbars, int pad, int ci0, 
         md_json_append(jb, o);
         e = &bar->x[bar->n++];
         memset(e, 0, sizeof *e);
-        e->clip = ci; e->clip_global = -1; e->style = -1;
+        e->clip = ci; e->clip_global = -1; e->style = -1; e->src1 = d->clip + 1;
         e->lane = d->lane; e->off = off; e->turn = 0; e->pad = pad;
         e->has_fx_key = 1; e->has_fx = d->has_fx; e->fx = d->fx; e->has_snd = d->has_snd; e->snd = d->snd;
         e->owner = find_owner(s, e);
@@ -4973,3 +5018,129 @@ void md_player_play_at(MdPlayer *p, const char *json, size_t len, double t)
     play_event(p, &e, t, 0, NULL, -1);
 }
 MdEngine *md_player_engine(MdPlayer *p) { return p->e; }
+
+/* ================================================================ the handheld's effects (milestone FX of Lite)
+
+   Each part of a catch can have a chain of effects (c.hhFx, which the phone leaves alone and plays without). Its notes
+   go through a channel strip with the chain (md_note_chain), its pitch shifter moves them, and its harmoniser adds a
+   note in the song's key and scale for each. All of it only once md_fx_reserve has been called on the engine. */
+
+static int fx_step(float v, int n) { int k = (int)(v * (n - 1) + 0.5f); return k < 0 ? 0 : k >= n ? n - 1 : k; }
+
+/* m moved by steps of the song's scale (a note outside the scale keeps its distance from the one below it) */
+static int harm_note(int m, int key, int mode, int steps)
+{
+    const int *pcs = MODE_PCS[mode];
+    int rel = ((m - key) % 12 + 12) % 12, oct = (m - key - rel) / 12, best = 0, k, d, o2;
+    for (k = 0; k < 7; k++) if (pcs[k] <= rel) best = k;
+    d = best + steps;
+    o2 = d >= 0 ? d / 7 : -((-d + 6) / 7);
+    d -= 7 * o2;
+    return key + 12 * (oct + o2) + pcs[d] + (rel - pcs[best]);
+}
+
+static void play_fx(MdPlayer *p, const Clip *c, int lane, const Ev *e, double t, int shift, const Snd *ov)
+{
+    static const int IV[7][2] = { { 2, 99 }, { 4, 99 }, { 7, 99 }, { 2, 4 }, { 5, 99 }, { -2, 99 }, { -7, 99 } };
+    const MdFxChain *ch;
+    int k, semis = 0, mode;
+    float cents = 0;
+    if (!md_fx_ready(p->e)) { play_event(p, e, t, shift, ov, -1); return; }
+    if (!(c->fxc_on >> lane & 1)) { md_note_chain(p->e, NULL); play_event(p, e, t, shift, ov, -1); return; }
+    ch = &c->fxc[lane];
+    md_note_chain(p->e, ch);
+    if (lane == MD_LAY_DRUMS || IS_DRUM(e->kind)) { play_event(p, e, t, shift, ov, -1); return; }
+    for (k = 0; k < ch->n; k++) if (ch->slot[k].type == MD_FX_PITCH) {
+        semis += fx_step(ch->slot[k].p[0], 25) - 12 + 12 * (fx_step(ch->slot[k].p[1], 5) - 2);
+        cents += (ch->slot[k].p[2] - 0.5f) * 100.0f;
+    }
+    md_note_tune(p->e, cents);
+    play_event(p, e, t, shift + semis, ov, -1);
+    mode = mode_of(p->s->scale);
+    for (k = 0; k < ch->n; k++) if (ch->slot[k].type == MD_FX_HARMONY && ch->slot[k].p[1] > 0.01f) {
+        const int *iv = IV[fx_step(ch->slot[k].p[0], 7)];
+        int q, m0 = e->m + shift + semis;
+        for (q = 0; q < 2 && iv[q] != 99; q++) {
+            Ev h = *e;
+            h.v = e->v * ch->slot[k].p[1];
+            h.m = (int16_t)(harm_note(m0, p->s->key, mode, iv[q]) - shift - semis);
+            play_event(p, &h, t + ch->slot[k].p[2] * 0.04, shift + semis, ov, -1);
+        }
+    }
+    md_note_tune(p->e, 0);
+}
+
+int md_song_catch_fx(const MdSong *s, int ci, int lane, MdFxChain *out)
+{
+    int c = cat_clip(s, ci);
+    md_fx_chain_init(out);
+    if (c < 0 || lane < 0 || lane >= NLANE || !(s->clips[c].fxc_on >> lane & 1)) return 0;
+    *out = s->clips[c].fxc[lane];
+    return 1;
+}
+
+static MdJson *num_item(float v)
+{
+    MdJson *x = md_json_new(MDJ_NUM, NULL);
+    char t[32];
+    size_t n;
+    if (!x) return NULL;
+    md_json_float_text(roundf(v * 1000.0f) / 1000.0f, t);
+    n = strlen(t);
+    if (!(x->str = (char *)malloc(n + 1))) { md_json_free(x); return NULL; }
+    memcpy(x->str, t, n + 1); x->len = n; x->num = strtod(t, NULL);
+    return x;
+}
+
+static int write_hhfx(MdJson *j, const Clip *c)
+{
+    MdJson **at, *h;
+    int lane, k, q;
+    for (at = &j->child; *at; at = &(*at)->next)
+        if ((*at)->key && !strcmp((*at)->key, "hhFx")) { MdJson *x = *at; *at = x->next; x->next = NULL; md_json_free(x); j->len--; break; }
+    if (!c->fxc_on) return 0;
+    if (!(h = obj_put(j, "hhFx", MDJ_OBJ))) return -1;
+    for (lane = 0; lane < NLANE; lane++) {
+        const MdFxChain *ch = &c->fxc[lane];
+        MdJson *o, *arr, *lv;
+        if (!(c->fxc_on >> lane & 1)) continue;
+        if (!(o = obj_put(h, md_layer_name((MdLayer)lane), MDJ_OBJ)) || !(lv = num_item(ch->level))) return -1;
+        lv->key = (char *)malloc(6); if (!lv->key) { md_json_free(lv); return -1; } strcpy(lv->key, "level");
+        md_json_append(o, lv);
+        if (!(arr = obj_put(o, "fx", MDJ_ARR))) return -1;
+        for (k = 0; k < ch->n; k++) {
+            MdJson *a = md_json_new(MDJ_ARR, NULL), *nm = md_json_new(MDJ_STR, NULL);
+            const char *key = md_fx_key(ch->slot[k].type);
+            if (!a || !nm || md_json_set_str(nm, key, strlen(key))) { md_json_free(a); md_json_free(nm); return -1; }
+            md_json_append(a, nm);
+            for (q = 0; q < 3; q++) { MdJson *x = num_item(ch->slot[k].p[q]); if (!x) { md_json_free(a); return -1; } md_json_append(a, x); }
+            md_json_append(arr, a);
+        }
+    }
+    return 0;
+}
+
+int md_song_set_catch_fx(MdSong *s, int ci, int lane, const MdFxChain *fx)
+{
+    int c = cat_clip(s, ci), k;
+    Clip *cl;
+    MdJson *j;
+    if (c < 0 || lane < 0 || lane >= NLANE) return -1;
+    cl = &s->clips[c];
+    md_fx_chain_init(&cl->fxc[lane]);
+    if (fx) {
+        cl->fxc[lane].level = fx->level >= 0 && fx->level <= 1.5f ? fx->level : 1.0f;
+        for (k = 0; k < fx->n && k < MD_FX_SLOTS; k++) if (md_fx_key(fx->slot[k].type) && fx->slot[k].type != MD_FX_NONE) {
+            MdFxSlot *o = &cl->fxc[lane].slot[cl->fxc[lane].n++];
+            int q;
+            o->type = fx->slot[k].type;
+            for (q = 0; q < 3; q++) o->p[q] = fx01(fx->slot[k].p[q]);
+        }
+    }
+    if (cl->fxc[lane].n || cl->fxc[lane].level != 1.0f) cl->fxc_on |= 1u << lane; else cl->fxc_on &= ~(1u << lane);
+    cl->fxc_set = 1;
+    s->changes++;
+    j = clip_json(s, c);   /* the catch's own object too, so copies made from it (a pad's, the one listened to) carry them */
+    if (j && write_hhfx(j, cl)) return -1;
+    return 0;
+}

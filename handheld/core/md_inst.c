@@ -360,6 +360,7 @@ static MdKit kit_now(MdEngine *e) { int k = e->st.kit; return (MdKit)(k >= MD_GM
 void md_kick(MdEngine *e, double t, float vel)
 {
     MdKit kit;
+    if (e->fx) md_fx_kick(e, t);   /* the effects' pump follows the kick */
     if (gm_drum(e, 36, t, vel, 0)) { md_duck(e, t); return; }   /* and the same sidechain duck */
     kit = kit_now(e);
     int brush = kit == MD_KIT_BRUSHES, ind = kit == MD_KIT_INDUSTRIAL;

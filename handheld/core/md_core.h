@@ -66,6 +66,8 @@ typedef struct {
     int sources_active;        /* oscillators, noise and string sources sounding now */
     uint32_t voices_stolen;    /* notes that took the place of an older one because the pool was full */
     uint32_t notes_dropped;    /* notes not played at all (no voice free and none worth stealing) */
+    int fx_live;               /* effect slots working in the last block (md_fx_reserve) */
+    uint32_t fx_skipped;       /* slot-blocks left out because they were past md_fx_limit */
 } MdStats;
 
 typedef struct MdEngine MdEngine;
@@ -165,6 +167,51 @@ void md_output(MdEngine *e, const float *in, int16_t *out, int frames);
    program, for timing the two; it can change between md_render() calls. */
 void md_fixed_filters(int on);
 int md_fixed_filters_on(void);
+
+/* ---- Effect slots (the handheld's own, milestone FX of Music Director Lite; not in the web app). Each pad's channel
+ *      strip can run a chain of up to 4 effects before its EQ, drive, tone and pan, one chain per part (the notes'
+ *      destination). Nothing changes until md_fx_reserve is called: an engine without it plays every chain dry, as
+ *      the phone does. Each effect has three settings, 0..1 (p[0] is the main one, mostly Amount); some settings are
+ *      steps (md_fx_param_steps: step k of n is k / (n - 1)). Pitch shift and harmony work on the notes, so they do
+ *      nothing here: the song player (md_song.c) moves and adds the notes. ---- */
+enum {
+    MD_FX_NONE, MD_FX_FILTER, MD_FX_AUTOWAH, MD_FX_DRIVE, MD_FX_CRUSH, MD_FX_CHORUS, MD_FX_FLANGER, MD_FX_PHASER,
+    MD_FX_TREMOLO, MD_FX_AUTOPAN, MD_FX_VIBRATO, MD_FX_RING, MD_FX_WIDEN, MD_FX_COMP, MD_FX_GATE, MD_FX_LIMIT, MD_FX_EQ,
+    MD_FX_PITCH, MD_FX_HARMONY, MD_FX_ECHO, MD_FX_PINGPONG, MD_FX_TAPE, MD_FX_ROOM, MD_FX_HALL, MD_FX_PLATE,
+    MD_FX_SPRING, MD_FX_ROTARY, MD_FX_STUTTER, MD_FX_TAPESTOP, MD_FX_REVERSE, MD_FX_PUMP, MD_FX_COUNT
+};
+#define MD_FX_SLOTS 4
+typedef struct { int type; float p[3]; } MdFxSlot;
+typedef struct { int n; MdFxSlot slot[MD_FX_SLOTS]; float level; } MdFxChain;   /* level: the part's own level, 0..1.5 */
+void md_fx_chain_init(MdFxChain *c);       /* no effects, level 1 */
+int md_fx_chain_on(const MdFxChain *c);    /* any effect, or the level moved */
+/* Effects' memory (about 17 MB: each slot's delay line and the shared reverbs). Not from the sound thread. 0 done. */
+int md_fx_reserve(MdEngine *e);
+int md_fx_ready(const MdEngine *e);
+/* For the next notes, until md_route_band or NULL: the chain on the channel strip they go through (md_route_pads with an
+ * owner), and their tuning in cents (the pitch shifter's Fine). */
+void md_note_chain(MdEngine *e, const MdFxChain *c);
+void md_note_tune(MdEngine *e, float cents);
+/* Where the bars are, for the effects that follow the tempo: a bar starts at t (seconds, engine time), at bpm. */
+void md_fx_clock(MdEngine *e, double t_bar, float bpm);
+/* At most this many effect slots work at once across every strip (0: no limit, as for a WAV); past it they pass the
+ * sound through untouched (counted in MdStats.fx_skipped). */
+void md_fx_limit(MdEngine *e, int slots);
+#define MD_FX_LIVE_LIMIT 6          /* the handheld's live limit: the busiest song stays near 75% of the chip with six (QEMU timing; to be confirmed on the device) */
+/* For tests: one chain on these buffers (frames of mono L and R), with its own state (reset when the chain's types
+ * change; NULL resets it). Not while the engine is rendering. */
+void md_fx_test(MdEngine *e, const MdFxChain *c, float *L, float *R, int frames);
+/* The catalogue, for the screens and the save file */
+const char *md_fx_key(int type);           /* "chorus": the save file's name for it */
+int md_fx_from_key(const char *key);       /* -1 if unknown */
+const char *md_fx_name(int type);          /* "Chorus" */
+const char *md_fx_kind(int type);          /* "modulation", "time", "notes"... */
+const char *md_fx_param_name(int type, int k);   /* k 0..2; NULL where it has none */
+int md_fx_param_steps(int type, int k);    /* 0: a smooth setting; else how many choices */
+void md_fx_param_text(int type, int k, float v, char *out, size_t n);   /* "40%", "1/8", "+7 semitones" */
+void md_fx_preset(int type, int which, MdFxSlot *out);   /* which: 0 Subtle, 1 Classic, 2 Wild */
+int md_fx_cost(int type);                  /* one slot's share of the sound's time on the RG280V, in tenths of a percent */
+int md_fx_on_notes(int type);              /* 1: pitch shift and harmony, which move and add notes */
 
 /* ---- Sampled sounds (js/26-samples.js): the phone's General MIDI instruments and drum kits (GeneralUser GS),
  *      from the sample pack tools/make_gm_pack.py makes. They go wherever a sound's code goes: an MdInst, the pad

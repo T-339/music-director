@@ -11,7 +11,7 @@
 # the app's restyled screens from ../fonts (all of them, as they share ui_draw.h).
 # The same CROSS, SDL_INCLUDE and SDL_LIBDIR settings as ../phase0/Makefile.
 
-SRC     = md_screens.c screens.c ui_draw.c gen/ui_fonts.c ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
+SRC     = md_screens.c screens.c ui_draw.c gen/ui_fonts.c ../core/md_engine.c ../core/md_fx.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
 HDR     = screens.h ui_draw.h ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_json.h
 CFLAGS  = -std=c99 -O2 -Wall -Wextra -Wno-format-nonliteral -I. -I../core
 

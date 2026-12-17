@@ -14,7 +14,7 @@
 # CROSS is the toolchain's prefix, with its whole path: /opt/od (tools/setup_toolchain.sh) is used if it's there. Don't
 # put the toolchain's usr/bin on PATH: it has its own python3 (without Pillow), which breaks the fonts.
 
-CORE    = ../core/md_engine.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
+CORE    = ../core/md_engine.c ../core/md_fx.c ../core/md_inst.c ../core/md_song.c ../core/md_band.c ../core/md_gm.c ../core/md_json.c
 CORE_H  = ../core/md_core.h ../core/md_internal.h ../core/md_song.h ../core/md_band.h ../core/md_json.h
 SRC     = main.c screens.c compose.c pads.c song.c tips.c ../screentest/ui_draw.c gen/ui_fonts.c ../tools/gm_decode.c $(CORE)
 HDR     = lite.h ../screentest/ui_draw.h $(CORE_H)

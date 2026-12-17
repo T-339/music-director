@@ -87,6 +87,7 @@ typedef struct MdVoice {
     int64_t start, stop;     /* in samples */
     int graph, dest;
     int strip;               /* a pad's channel strip it plays through, or -1 */
+    float tune;              /* its pitch times this (md_note_tune: the pitch shifter's Fine; 1 otherwise) */
     int meter;               /* the level meter it shows on (MD_METER_PAD + pad, MD_METER_LAY + layer), or -1 */
     int panned; float pan_l, pan_r;
     float dry;               /* level into the destination only (a strum's per-string gain); sends are not scaled */
@@ -160,6 +161,8 @@ typedef struct MdStrip {
     MdFilter low[2], mid[2], high[2], tone[2];
     int drv_on; float drv_amt; float drv_tab[2048];
     float L[MD_BLOCK], R[MD_BLOCK];
+    MdFxChain fxc; int fxc_on;   /* its effect slots (md_note_chain; md_fx.c runs them when md_fx_reserve was called) */
+    int fx_reset;                /* the slots' state is to start afresh (a new strip, or types changed) */
 } MdStrip;
 
 struct MdEngine {
@@ -187,6 +190,9 @@ struct MdEngine {
     int ctx_pan_on; float ctx_pan;          /* md_note_pan */
     float ctx_send;                        /* md_note_sends */
     int ctx_tag;                           /* md_note_tag */
+    MdFxChain ctx_chain; int ctx_chain_on; /* md_note_chain */
+    float ctx_tune;                        /* md_note_tune, as a ratio */
+    struct MdFxRig *fx;                    /* the effects' memory and state (md_fx_reserve), NULL without */
     MdStrip strips[MD_MAX_STRIPS];
     MdStrip lay_strip[8]; int lay_fx_on[8];   /* the band's layer strips' settings (st.layFx; buildLayerStrips) */
 
@@ -251,6 +257,35 @@ void md_voice_pan(MdEngine *e, MdVoice *v, float p);       /* pan(dest, p): p * 
 void md_voice_ks(MdEngine *e, MdVoice *v, int m, int variant);
 void md_env(MdParam *g, double t, float a, float peak, float d, float sus, float rel, double end);
 void md_duck(MdEngine *e, double t);
+
+/* ---------------------------------------------------------------- the effect slots (md_fx.c) */
+#define MD_FX_BUF 32768      /* each slot's delay line, per side: about 1 s at 32 kHz */
+typedef struct {
+    int type, fill, wpos;    /* what it was set up for; samples written since then (older reads give 0); where the next goes */
+    float *buf[2];
+    float ph, ph2, rd, sp, env, g, h[2], z[2][8];
+    int cnt, mode, seg;
+    int64_t at;
+    MdFilter f[2], f2[2], f3[2];
+} MdFxSlotSt;
+struct MdFxRig {
+    MdFxSlotSt st[MD_MAX_STRIPS + 1][MD_FX_SLOTS];   /* one set per strip, and one for md_fx_test */
+    float *mem;
+    struct MdRoom rv[3];                             /* the shared reverbs: room, hall, plate */
+    float vin[3][2][MD_BLOCK]; int vtouched[3];      /* what the slots send to them this block */
+    double bar0; float bpm;                          /* md_fx_clock: a bar's first sample, and the tempo */
+    int64_t kick[8];                                 /* planned kicks (samples), for the pump */
+    int64_t last_kick;
+    int limit, live;
+    float sn[1025];                                  /* a sine table for the wobbles */
+};
+void md_fx_strip(MdEngine *e, int strip, MdStrip *s, int n);   /* the strip's chain on its L and R */
+void md_fx_kick(MdEngine *e, double t);
+int md_fx_rooms(MdEngine *e, float *L, float *R, int n);        /* the shared reverbs added into the pads' bus; 1 if any sounded */
+int md_fx_tail(const MdFxChain *c);                              /* the chain rings on after the notes (echo...) */
+void md_filter_run(MdFilter *f, float *buf, int n);             /* filter_block, fixed point where it can */
+int md_room_init(struct MdRoom *r, int sr, float sec, int bright);
+void md_room_block(struct MdRoom *r, const float *in, const float *in_r, int has_in, float *L, float *R, int n);
 
 /* sampled sounds (md_gm.c). gmNote: 1 if it played, 0 if the sound isn't ready (play the stand-in). */
 int md_gm_note(MdEngine *e, int code, int dest, double t, float m, double d, float v, float gain, int verb, float dry, int kit);

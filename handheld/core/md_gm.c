@@ -334,6 +334,7 @@ static void gm_voice(MdEngine *e, const GZone *z, const GSample *s, int dest, do
     md_voice_add_src(v, SRC_SAMPLE, 1, 0, 1, 0, 0);
     v->smp = s->pcm; v->smp_len = (uint32_t)s->n;
     v->smp_inc = (float)(pr * hz / e->sr);
+    if (v->tune != 1.0f) v->smp_inc *= v->tune;   /* md_note_tune */
     {   /* start at the offset; the sample's fraction as the oscillators do (md_voice_new) */
         double pos = z->o * k + v->sub * v->smp_inc;
         v->smp_pos = (uint32_t)pos; v->smp_frac = (float)(pos - (double)v->smp_pos);

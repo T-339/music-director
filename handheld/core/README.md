@@ -18,6 +18,7 @@ Phase 1 of `handheld/BRIEFING.md`. Nothing here changes the web app.
 | `md_inst.c` | The instruments, drums, pads, bass and guitar chords, each one a port of its JavaScript recipe |
 | `md_song.h`, `md_song.c` | The song player: loads a backup, keeps time in 16th notes, plays pads (starting on the loop or bar), turnarounds, sections and the song with its drum arrangement. Also what the handheld's screens use: pad and catch details, moving pads, pad sound settings, stars, play now, stop all pads, a catch played alone, and saving those changes back as a backup the phone loads (`md_song_save`). Recording pads into a section (`md_player_record`, `md_player_record_stop`, or the three steps `md_player_record_take`, `md_song_take_prepare` and `md_song_take_commit` so the sound isn't held up), saved into the backup's song as the web app writes it. Putting a catch on a pad and emptying pads (`md_song_put_on_pad`, `md_song_empty_pad`, `md_player_pad_cleared`), keeping or leaving out a catch's layers (`md_song_set_keep`), the song line (`md_song_line_insert`, `md_song_line_remove`) and undoing a section's last take (`md_song_takes`, `md_song_undo_take`). Build 3.1: a pad's turnaround (`md_song_set_turn`), a section's single bars (`md_song_bar_entries`, `md_song_bar_repeat`, `md_song_bar_delete`, `md_player_section_from`), clearing a section (`md_song_section_clear`), and the ready-made song lines (`md_song_line_pattern`, `md_song_line_clear`). Build 3.2: the grid of single pads in a section's bars (`md_song_cell_rows`, `md_song_cell_grid`, and `md_song_cells_mark`, `_delete`, `_add`, `_swap`, `_turn`, `_undo`). Build 5.4: the band's sounds as one `MdSound` (each part's instrument, the lead voices that take turns, each part's layer strip, the effects): `md_song_sound`, `md_song_set_sound` (kept for the next save, only what changed) and `md_player_sound` (heard now). Build 5.5: the drum machine (`md_player_dm_start`, `_verse`, `_fill`, `_end`, `_stop`, `_options`, `_state`, a port of the web app's `dmDecide`), its bars recorded into sections as the web app writes them (`dm: true` entries), and the song's drum style and kit (`md_song_drums`, `md_song_set_drums`). Build 5.6: a catch's notes to edit (`md_song_catch_notes`, as `MdNote`s with its `MdCatchShape`), heard as a pad plays them (`md_song_notes_scratch`, `md_player_listen_pad`, `md_song_note_json` for one note), and written over a pad as a new catch with the original kept (`md_song_pad_overwrite`; `fitFrom`, `fitOrig` and `edited: true`, so Put the original back works). Build 5.8: deleting a catch (`md_song_delete_catch`, `md_song_catch_needed`; since Build 6.1 pads playing it keep it, off the shelf as `c.shelf = false` until no pad plays it) and the band's Auto mix settings (`st.automix`, in `MdBandSet`). Build 5.9: a note at a chosen time (`md_player_play_at`: a strum's strings, an arpeggio's notes) and the player's engine (`md_player_engine`). Build 6.0: the tempo (`md_player_set_bpm`), one layer of a catch on a pad (`md_song_put_layer_on_pad`), a catch or pad put into a section's bars (`md_song_section_put_pad`, `md_song_section_put_catch`), and the song's master settings (`md_song_master`, `md_player_set_master`, saved as `st.master`). All saved as the web app writes them. Build 6.4: the drum machine's own volume (`md_song_drum_vol`, `md_song_set_drum_vol`, saved as `drums.vol`; every hit `drum_step` plays and the drum machine's recorded bars), and `md_player_band_catch` with no pad puts the catch in Catches only. Build 6.5: `md_song_drums_on`, `md_song_set_drums_on` (the drum arrangement under the song, `drums.on`; off at once, on from the next play) |
 | `md_band.h`, `md_band.c` | The band (Phase 3): a port of the web app's composer (`js/02-composer.js`), its band brain (`js/03-brain.js`) and the catch (`js/05-capture.js`). It plays each step through the engine with the song's key, scale, chords, lead list, instruments and mix; it keeps the last notes it played so the last bars can be caught as a catch the phone loads. The song player runs it (`md_player_band`, `md_player_band_get`, `md_player_band_levels`, `md_player_band_catch`; `md_band_info` gives the chord now and the next one); the engine adds the band's layer strips (`md_set_layer_fx`) and a note's pan (`md_note_pan`). Build 6.0, the handheld's own (not in the web app): each melody note has a weight, and with the brain on, Feel sets how often the lead adds a grace note, turn, triplet or passing note, the bass an approach note, the hats a triplet and the snare a flam (`flourish`, `rec_at` keeps them in a catch on the nearest sixteenth). Build 6.3, also the handheld's own (`MdBandSet` style, blend, follow, surprise, memory; saved as `st.bandStyle`): a style blended into the band's settings (`pl`, what it plays with, is `set` with the style mixed in; `blend_draw` picks the guitar's and bass's patterns every 2 bars), following chords played (`md_band_follow_chord`: from the next beat, a chord a bar, looped once you stop; `md_band_follow_clear`) or the pads' (`md_band_follow_pads`, from `pads_pcs` in the player before each bar; the scale bends to fit a chord, `chord_from`), surprise (`sfac` scales how much motifs change; leaps, rests and a borrowed chord above 40-50%) and memory (a bank of the last 4 leading tunes, called back in the lead's third quarter and as the next rising tune) |
+| `md_fx.c` | The handheld's effect slots (milestone FX of Music Director Lite, not in the web app): 30 effects for a chain of up to 4 on each part of a catch, run in the pad's channel strip before its EQ, drive, tone and pan. See "Effect slots" below |
 | `md_gm.c` | The phone's sampled instruments (Build 5.1): reads `md-gm.pack` (`md_gm_open`), gets an instrument's or kit's recordings ready (`md_gm_prepare`, or later from the program's own thread: `md_gm_later`, `md_gm_prepare_wanted`), and plays a note as the web app's `gmNote` does. Sounds are numbers: `MD_GM + program`, `MD_GMD + kit` (`md_gm_code`, `md_gm_key`, `md_gm_name`). md-core has no decoder: the program passes one in |
 | `md_json.h`, `md_json.c` | A small JSON reader for the backup file, and a writer that gives what `JSON.stringify` would |
 
@@ -33,6 +34,7 @@ The tools that test it are in `handheld/tools/`:
 | `md_play.c` | Plays a backup's song, one section or some pads through md-core and writes a WAV file |
 | `web_song.js` | Plays the same through the whole web app in headless Chromium; also makes a demo backup |
 | `song_compare.py` | Plays a backup's song, each section and each pad both ways and compares them |
+| `md_fx_test.c` | Checks every effect (silence in, silence out; a known input, the output it should give) and the effects in a song: saved, loaded, carried onto a pad, heard dry where they aren't reserved, the slot limit (`make test-fx`) |
 | `md_song_test.c` | Checks the calls the handheld's screens use, and saving (`make test-api`) |
 | `save_check.js` | Lists what a backup saved on the handheld changed, next to the one it came from |
 | `phone_load_check.js` | Loads a backup into the phone app through its own restore button, in headless Chromium |
@@ -48,6 +50,7 @@ make            # builds build/md_render for this computer
 make test       # renders all the test cases with both engines and compares them (needs numpy, Node, Playwright)
 make test-song  # plays a backup both ways and compares (BACKUP=file.json; default: a demo backup it makes)
 make test-api   # checks the song calls the handheld uses, and that saving changes only what it should
+make test-fx    # checks every effect slot, and effects saved, loaded and played in a song
 make rg280v CROSS=<toolchain prefix>   # md_render and md_play for the RG280V, to time them there
 ```
 
@@ -306,3 +309,45 @@ the speed is the number of float operations per sample, and the next savings mus
 - A fixed pool of voices. When it runs out, the voice closest to finishing is stolen. The demo song needs up to 45 at
   once; Terry's song up to 101 (most of them fading tails). With 64 his song sounds the same as with no limit (0.1 dB
   in the tone), with 48 nearly (0.6 dB), with 32 the difference shows (1 dB quieter, 2.5 dB in the tone). Plan on 64.
+
+## Effect slots (milestone FX of Music Director Lite)
+
+Not in the web app, and nothing changes until a program calls `md_fx_reserve(e)` (about 17 MB: each slot's delay line,
+one second a side, and three shared reverbs). The full app doesn't call it, so it plays exactly as before, and a song
+with effects plays there (and on the phone) without them.
+
+- **Where they live.** Each part (lane) of a catch can have an `MdFxChain`: up to 4 `MdFxSlot`s (a type and three
+  settings, 0..1, the first the main one) and the part's own level. md_song keeps it as the catch's `hhFx` field
+  (`{ "bass": { "level": 1, "fx": [["chorus", 0.5, 0.35, 0.5], ...] } }`), which the phone ignores and keeps. A pad's
+  catch is a copy, so a catch put on a pad takes its chain along (and then has its own). The song's sections play the
+  chain of the catch they came from, as it is now, while that catch exists (their own copy if it was deleted).
+  `md_song_catch_fx` and `md_song_set_catch_fx` read and change it.
+- **How they play.** A part with a chain plays through a channel strip (the pad's own, or one of its own when it has no
+  pad settings, at the level the pads' path would give it), with `md_note_chain` naming the chain for its notes. The
+  strip runs the slots in stereo, in order, then its EQ, drive, tone, the level, the pan and its sends. A strip with an
+  echo or reverb keeps running 4 s after its last note, so tails ring out.
+- **The effects** (`md_fx_name`, `md_fx_param_name`, `md_fx_param_text`, three starting points each from
+  `md_fx_preset`: Subtle, Classic, Wild). Tone: filter (low, band, high-pass, with resonance), auto-wah, EQ (a
+  sweepable middle and a tilt). Drive: overdrive, distortion, fuzz (one effect, three characters), bitcrusher.
+  Modulation: chorus, flanger, phaser (4 stages), tremolo, auto-pan, vibrato (these three lock to the tempo or run
+  free), ring mod, rotary speaker. Time and space: echo, ping-pong echo, tape echo (times in notes of the tempo), room,
+  hall and plate reverbs (three shared reverbs, the handheld's own diffused one in three sizes: the slots send to
+  them), spring reverb (its own), widener (keeps the mono sum). Dynamics: compressor, gate, limiter (ceiling 0.89),
+  sidechain pump (follows any kick, or the beat). Performance: stutter, tape stop, reverse swell (on the bar and beat).
+  Notes: pitch shift (semitones, octaves, fine) and harmoniser (3rds, 5ths, 6ths, octaves in the song's key and scale):
+  the song player moves and adds the notes, so they cost no sound processing; Fine retunes the note itself
+  (`md_note_tune`).
+- **Tempo.** The song player tells the effects where each bar starts (`md_fx_clock`), so tremolo, echo times, stutter,
+  tape stop and reverse swell follow the music.
+- **Safety.** Nothing is allocated or cleared while the sound runs: a slot that starts afresh only forgets what it had
+  written. `md_fx_limit(e, n)`: at most n slots work at once, the rest pass the sound through (counted in
+  `MdStats.fx_skipped`; `fx_live` is how many worked). `md_fx_cost` gives each slot's share of the sound's time on the
+  RG280V, measured under QEMU `-cpu XBurstR2` (`md_fx_test -time backup.json n`: about 2% to 7% a slot, the reverbs
+  dearest); the busiest second of the demo song goes from 55% to 75% with `MD_FX_LIVE_LIMIT` (6) slots working. To be
+  confirmed on the device.
+- **Tested** by `make test-fx` (`tools/md_fx_test.c`): every effect at its three starting points gives silence for
+  silence, and each gives the output it should for a known input (for example the echo's click exactly a beat later at
+  its Amount, the limiter never above its ceiling, the widener's mono sum unchanged to 1e-5, the reverse swell's click
+  mirrored to the sample); then in a song, the pitch shifter an octave up, the harmoniser's added notes, the chain saved,
+  loaded and carried onto a pad, and a save with effects playing sample for sample as without them where they aren't
+  reserved.
