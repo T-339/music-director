@@ -6,6 +6,7 @@
 #   make opk         package the RG280V build as opk/md-lite.opk
 #   make test        the scripted run on the ASan build (pictures and sound in shots/pc), checked
 #   make test-qemu   the same run on the RG280V build under qemu-mipsel (shots/mips), its pictures checked against the PC's
+#   make pictures    make test, then its pictures of Band, Chords and Help into pictures/
 #   make clean
 #
 # The fonts are made at build time by ../tools/make_fonts.py (Python 3 with Pillow), as for the full app.
@@ -29,11 +30,16 @@ CROSS   ?= $(if $(wildcard $(OD_CROSS)gcc),$(OD_CROSS),mipsel-gcw0-linux-uclibc-
 SYSROOT  = $(shell $(CROSS)gcc -print-sysroot)
 QEMU    ?= qemu-mipsel -cpu XBurstR2 -L $(SYSROOT)
 
-# The scripted run: open, R2, R2, L2, Select (Help), then Quit (Down to it, A)
-SCRIPT  ?= wait:1.5,R2,wait:0.5,R2,wait:0.5,L2,wait:0.5,Select,wait:0.5,Down,wait:0.5,A
-RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_PRESS=$(SCRIPT) MD_TEST_SECONDS=60
+# The scripted run (tools/check_run.py says which picture is which): Band: energy up, down to Bass, its level down,
+# Bass alone, Bass left out; L2 to Chords: Y (i), Right held + A (III with its 7th), R1 held (the upper chords); R2 back
+# to Band; Select (Help): Motion to calm; Quit. A name presses and lets go 0.6 s later; +name holds, -name lets go.
+SCRIPT  ?= wait:2,Right,wait:0.8,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.8,\
+           Left,wait:1,Y,wait:2.5,X,wait:2.5,L2,wait:1,Y,wait:1.2,+Right,wait:0.5,A,wait:1.2,-Right,wait:0.6,+R1,wait:0.5,\
+           -R1,wait:0.6,R2,wait:2.5,Select,wait:0.6,Down,wait:0.4,A,wait:0.6,Down,wait:0.4,A
+RUN_ENV  = SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk MD_STILL=1 MD_PRESS=$(subst $(space),,$(SCRIPT)) MD_TEST_SECONDS=60
+space   := $(empty) $(empty)
 
-.PHONY: desktop asan rg280v opk test test-qemu clean
+.PHONY: desktop asan rg280v opk test test-qemu pictures clean
 
 desktop: md-lite-desktop
 asan: md-lite-asan
@@ -70,6 +76,9 @@ test-qemu: md-lite
 	rm -rf shots/mips && mkdir -p shots/mips/home
 	HOME=shots/mips/home SDL_DISKAUDIOFILE=shots/mips/sound.raw MD_FRAMES=shots/mips $(RUN_ENV) $(QEMU) ./md-lite.full
 	$(PYTHON) tools/check_run.py shots/mips shots/pc
+
+pictures: test       # the scripted run's pictures that go in pictures/ (m1-*.png, stretched 1 x 2 as on the panel)
+	$(PYTHON) tools/check_run.py shots/pc --pictures pictures
 
 clean:
 	rm -rf md-lite md-lite.full md-lite-desktop md-lite-asan build-opk gen shots

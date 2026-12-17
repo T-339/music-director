@@ -1,37 +1,69 @@
 #!/usr/bin/env python3
-"""Checks a scripted run of Music Director Lite (make test / make test-qemu).
+"""Checks a scripted run of Music Director Lite (make test / make test-qemu / make pictures).
 
     check_run.py <run dir> [<PC run dir to compare the pictures with>]
+    check_run.py <run dir> --pictures <dir>     (also writes the pictures listed in KEEP there, as PNG)
 
-The run dir holds the pictures (frame-NNN.ppm, each new picture shown), the sound (sound.raw: SDL's disk sound
-driver, 16-bit stereo at 32 kHz) and home/md-lite.log. Checks: the six pictures of the script (Band, Compose, Pads,
-Compose, Help, Help with Quit chosen), the app quit through Help and closed, and the opening chord isn't silent.
-With a second dir, every picture must be byte for byte the same as that run's."""
+The run dir holds the pictures (frame-NNN.ppm: each new picture shown once nothing on it is moving), the sound
+(sound.raw: SDL's disk sound driver, 16-bit stereo at 32 kHz), home/md-lite.log and home/md-lite-timing.txt.
+Checks: the script's pictures (PICTURES below), what the log says happened, that drawing only the changed areas gave
+the same picture as drawing it whole, the timing log and its summary, the app quit through Help and closed, and the
+band isn't silent. With a second dir, every picture must be byte for byte the same as that run's."""
 import array
 import glob
 import math
 import os
 import sys
 
-EXPECTED_FRAMES = 6
+# What each picture of the script (the Makefile's SCRIPT) shows
+PICTURES = [
+    "Band as it opens (Energy picked)", "Energy up to 40%", "Style picked", "Tempo picked", "Key picked", "Kit picked",
+    "Drums picked", "Bass picked", "Bass level down", "Bass alone", "Bass left out", "Chords", "Y: i (Am) sounding",
+    "Am let go", "Right held: 7th lit", "A with Right held: III (Cmaj7) sounding", "Cmaj7 let go", "Right let go",
+    "R1 held: the upper chords", "R1 let go", "Band again", "Help", "Help: Motion picked", "Help: Motion calm",
+    "Help: Quit picked",
+]
+KEEP = {0: "m1-band.png", 9: "m1-band-alone.png", 12: "m1-chords.png", 15: "m1-chords-change.png",
+        18: "m1-chords-upper.png", 23: "m1-help.png"}
+LOG_WANTS = ("band: on", "band: Energy 40%", "band: Bass alone", "band: Bass left out", "tab: Chords",
+             "chords: Am (i)", "chords: Cmaj7 (III)", "help: motion calm", "help: Quit", "quit: closed")
 
 
 def main():
-    run = sys.argv[1]
-    ref = sys.argv[2] if len(sys.argv) > 2 else None
+    args = sys.argv[1:]
+    out_dir = None
+    if "--pictures" in args:
+        i = args.index("--pictures")
+        out_dir = args[i + 1]
+        del args[i:i + 2]
+    run = args[0]
+    ref = args[1] if len(args) > 1 else None
     bad = []
 
     frames = sorted(glob.glob(os.path.join(run, "frame-*.ppm")))
     print(f"{run}: {len(frames)} pictures")
-    if len(frames) != EXPECTED_FRAMES:
-        bad.append(f"expected {EXPECTED_FRAMES} pictures, got {len(frames)}")
+    if len(frames) != len(PICTURES):
+        bad.append(f"expected {len(PICTURES)} pictures, got {len(frames)}")
 
     log = open(os.path.join(run, "home", "md-lite.log"), encoding="utf-8", errors="replace").read()
-    for want in ("auto: Select", "help: Quit", "quit: closed"):
+    for want in LOG_WANTS:
         if want not in log:
             bad.append(f"the log has no '{want}'")
     if "stuck for 6 s" in log or "crashed" in log:
         bad.append("the log says it got stuck or crashed")
+    if "dirty areas: mismatch" in log:
+        bad.append("drawing only the changed areas gave a different picture from drawing it whole")
+
+    tpath = os.path.join(run, "home", "md-lite-timing.txt")
+    if os.path.exists(tpath):
+        tl = open(tpath, encoding="utf-8").read().splitlines()
+        secs = [l for l in tl if l.strip().endswith(("Band", "Chords", "Compose", "Pads", "Song"))]
+        summary = [l for l in tl if l.startswith("SUMMARY")]
+        print(f"timing log: {len(secs)} lines a second; {summary[0] if summary else 'no summary'}")
+        if not secs or not summary:
+            bad.append("the timing log has no per-second lines or no summary")
+    else:
+        bad.append("no md-lite-timing.txt")
 
     raw = os.path.join(run, "sound.raw")
     if os.path.exists(raw):
@@ -40,11 +72,10 @@ def main():
             s.frombytes(f.read())
         peak = max((abs(x) for x in s), default=0)
         rms = math.sqrt(sum(x * x for x in s) / len(s)) if len(s) else 0
-        secs = len(s) / 2 / 32000
-        print(f"sound: {secs:.1f} s, peak {20 * math.log10(max(peak, 1) / 32768):.1f} dBFS, "
+        print(f"sound: {len(s) / 2 / 32000:.1f} s, peak {20 * math.log10(max(peak, 1) / 32768):.1f} dBFS, "
               f"RMS {20 * math.log10(max(rms, 1) / 32768):.1f} dBFS")
         if peak < 300:
-            bad.append("the opening chord is silent")
+            bad.append("the band is silent")
     else:
         bad.append("no sound.raw (SDL's disk sound driver)")
 
@@ -59,6 +90,13 @@ def main():
         if len(rf) != len(frames):
             bad.append(f"{len(frames)} pictures here, {len(rf)} in {ref}")
         print(f"pictures the same as {ref}: {same} of {len(rf)}")
+
+    if out_dir and not bad:
+        from PIL import Image
+        for i, name in KEEP.items():
+            im = Image.open(frames[i])
+            im.resize((im.width, im.height * 2), Image.NEAREST).save(os.path.join(out_dir, name), optimize=True)
+            print(f"{name}: {PICTURES[i]}")
 
     for b in bad:
         print("FAIL", b)
