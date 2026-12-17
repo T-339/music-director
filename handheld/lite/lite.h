@@ -9,7 +9,7 @@
 #include "md_song.h"
 #include "md_band.h"
 
-#define LITE_BUILD "M4"
+#define LITE_BUILD "M5"
 #define W 320
 #define H 240
 

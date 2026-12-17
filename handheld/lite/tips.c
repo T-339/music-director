@@ -22,7 +22,7 @@ static const char *const TIP[TIP_COUNT] = {
     "Caught! " UI_EM "R2" UI_EN " takes it to Compose, to shape it.",
     "Down to a part: " UI_EM "Y" UI_EN " hears it alone, " UI_EM "X" UI_EN " leaves it out. Then " UI_EM "R2" UI_EN " to Pads.",
     UI_EM "A" UI_EN " on an empty pad puts your catch there, with the parts you kept.",
-    UI_EM "L2" UI_EN " back, keep just the drums (" UI_EM "X" UI_EN " on the others), and put that on a pad too.",
+    UI_EM "L2" UI_EN " back, " UI_EM "X" UI_EN " on each part but the drums. Then " UI_EM "R2" UI_EN ", Right to an empty pad, " UI_EM "A" UI_EN ".",
     UI_EM "L1" UI_EN " records your song. Start and stop pads with " UI_EM "A" UI_EN ". " UI_EM "L1" UI_EN " again stops.",
     UI_EM "R2" UI_EN " to Song. " UI_EM "Start" UI_EN " plays it. Down to Make WAV, then " UI_EM "A" UI_EN ".",
     "Saved! " UI_EM "Y" UI_EN " plays your WAV. That's the whole loop: catch, shape, pads, song.",
@@ -31,6 +31,14 @@ static const char *const SIDE[2] = {
     UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN UI_EM "B" UI_EN " play chords; hold the D-pad to change them. " UI_EM "L1" UI_EN " records a take.",
     UI_EM "B" UI_EN UI_EM "Y" UI_EN UI_EM "X" UI_EN UI_EM "A" UI_EN " put notes in at the line (hold: longer). " UI_EM "R1" UI_EN " held: more, " UI_EM "R1" UI_EN "+" UI_EM "B" UI_EN " back.",
 };
+
+/* the tabs each step's card belongs on; elsewhere a card says which tab is next and which way it is */
+#define TB(t) (1u << (t))
+static const unsigned HOME[TIP_COUNT] = {
+    TB(T_BAND), TB(T_BAND), TB(T_BAND), TB(T_COMPOSE), TB(T_PADS), TB(T_COMPOSE) | TB(T_PADS), TB(T_PADS),
+    TB(T_PADS) | TB(T_SONG), TB(T_SONG),
+};
+#define AWAY 200   /* a step's card shown away from its tabs */
 
 static struct {
     int step;            /* the brief's step now (TIP_), TIP_COUNT when done */
@@ -62,7 +70,8 @@ static int wanted(void)
     if (TP.off) return -1;
     if (Lite.tab == T_CHORDS && !(TP.seen & 1)) return 100;
     if (Lite.tab == T_COMPOSE && comp_in_notes() && !(TP.seen & 2)) return 101;
-    return TP.step < TIP_COUNT ? TP.step : -1;
+    if (TP.step >= TIP_COUNT) return -1;
+    return HOME[TP.step] & TB(Lite.tab) ? TP.step : AWAY + TP.step;
 }
 
 void lite_tip_done(int step)
@@ -109,7 +118,8 @@ int tips_tick(double t)
     if (TP.out && (lite_calm() || t - TP.t0 >= SLIDE_S)) { TP.out = 0; TP.shown = -1; lite_mark(0, CARD_Y - 2, W, H - CARD_Y + 2); }
     if (TP.shown < 0 && want >= 0) {
         TP.shown = want; TP.t0 = t; TP.out = 0;
-        if (want >= 100) lite_log("tips: card %s", want == 100 ? "Chords" : "notes");
+        if (want >= AWAY) lite_log("tips: card %d, away from its tab", want - AWAY + 1);
+        else if (want >= 100) lite_log("tips: card %s", want == 100 ? "Chords" : "notes");
         else lite_log("tips: card %d", want + 1);
     }
     if (TP.shown < 0) { TP.y_drawn = -1; return 0; }
@@ -152,16 +162,22 @@ static int card_text(UiCanvas *c, int x, int y, const char *s, int draw)
 void tips_draw(UiCanvas *c)
 {
     const char *txt;
-    char num[16], line[200];
+    char num[16], line[200], away[120];
     int y = TP.y_drawn, x = CARD_X + 36, w0 = CARD_W - 42;
     if (TP.shown < 0 || y < 0 || y >= H - HINT_H || !lite_vis(c, CARD_X, y, CARD_W, CARD_H)) return;
-    txt = TP.shown >= 100 ? SIDE[TP.shown - 100] : TIP[TP.shown];
+    if (TP.shown >= AWAY) {   /* "Next: on Pads. R2 to go there." */
+        int st = TP.shown - AWAY, k, best = -1;
+        for (k = 0; k < T_COUNT; k++) if (HOME[st] >> k & 1 && (best < 0 || abs(k - Lite.tab) < abs(best - Lite.tab))) best = k;
+        if (best < 0) best = T_BAND;
+        snprintf(away, sizeof away, "Your next step is on %s. " UI_EM "%s" UI_EN " to go there.", lite_tab_name(best), best > Lite.tab ? "R2" : "L2");
+        txt = away;
+    } else txt = TP.shown >= 100 ? SIDE[TP.shown - 100] : TIP[TP.shown];
     ui_round(c, CARD_X, y, CARD_W, CARD_H, 4, C_CREAM);
     ui_rframe(c, CARD_X, y, CARD_W, CARD_H, 1, C_GOLD);
     /* which step of the six (the brief's steps; a step can have two cards) */
-    if (TP.shown < 100) {
+    if (TP.shown < 100 || TP.shown >= AWAY) {
         static const int STEP[TIP_COUNT] = { 1, 2, 2, 3, 4, 4, 5, 6, 6 };
-        snprintf(num, sizeof num, "%d/6", STEP[TP.shown]);
+        snprintf(num, sizeof num, "%d/6", STEP[TP.shown % AWAY]);
     } else snprintf(num, sizeof num, "%s", "tip");
     ui_round(c, CARD_X + 5, y + 5, 25, CARD_H - 10, 3, C_RED);
     ui_text(c, CARD_X + 5 + (25 - ui_text_w(F_B9B, num)) / 2, y + 5 + lite_dy(F_B9B, CARD_H - 10), F_B9B, C_CREAM, num);

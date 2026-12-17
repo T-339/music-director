@@ -8,6 +8,20 @@ It is its own app beside the full one (`../app`, Build 6.5), with its own source
 shared sound engine md-core (`../core`) and the drawing code (`../screentest/ui_draw.c`, fonts made by
 `../tools/make_fonts.py`) unchanged.
 
+## What's new in M5: a newcomer's first run, and polish
+
+- **`CHECKLIST.md`**: a one-page checklist for a friend trying Lite for the first time (what they managed alone and
+  how long it took). **`HOW_IT_WORKS.md`**: one page on the loop, the screens, the buttons, where songs, WAVs and the
+  timing log go, and what is known not to work yet.
+- The first-run cards now say where to go when you're on another screen: "Your next step is on Band. R2 to go
+  there." (before, the card for Pads showed on Song, where A makes a WAV). The second pad's card says to move to an
+  empty pad first (A on pad 1 would only start it).
+- The first-run test also visits Chords (its own card), Help on Pads and Help on Song on the way to the WAV.
+- The calm-motion switch stays at about 75% sound load: Terry's device timing log hasn't come back yet.
+
+![Away from its tab](pictures/m5-card-away-view.png) ![The second pad's card](pictures/m5-card-pad2-view.png)
+![Help on Song](pictures/m5-help-song-view.png)
+
 ## What's new in M4: the song, the WAV, Help and the first run
 
 - **Song** (R2 from Pads): a row for each part of the song (A, B...) in the order it plays, its bars, and a stripe
@@ -286,4 +300,4 @@ the RG280V's colour order, and on the RG280V build `MD_FREE_AT_EXIT=1` quits the
 `md-lite.pack`. Connect the
 RG280V to the PC, open **Apps**, copy `md-lite.opk` into it, unplug, and start **Music Director Lite** from the menu.
 It sits beside the full app (a different file name) and doesn't use the full app's sample pack.
-In M4 it is 8.0 MB (7,970,816 bytes), nearly all of it the sound set.
+In M5 it is 8.0 MB (7,970,816 bytes), nearly all of it the sound set.

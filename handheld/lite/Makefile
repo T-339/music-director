@@ -56,12 +56,12 @@ SCRIPT  ?= wait:2,Right,wait:0.8,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,
            Select,wait:0.6,Down,wait:0.4,Right,wait:0.6,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,A,wait:0.6,\
            Down,wait:0.4,Down,wait:0.4,Down,wait:0.4,A
 # The first run as a newcomer, with the first-run cards on (make test-first, part of make test), following the cards
-# from a fresh home folder: Right (Energy), L1 (catch), R2 (Compose), Bass alone and left out, R2 (Pads), A (pad 1),
+# from a fresh home folder: L2 to Chords first (its own card; Y plays a chord), R2 back, Right (Energy), L1 (catch), R2 (Compose), Bass alone and left out, R2 (Pads), Select and B (Help on Pads), A (pad 1),
 # L2 and only the drums kept (Bass is still out: X on Pad, Arp, Lead, Rising), R2, Right, A (pad 2), record the song with both pads (as above), R2 (Song), Start, Start,
 # Down to Make WAV, A, B (cancelled while it's made: MD_WAV_PACE slows it to 2 s of sound a second), A again (wav: until
 # it's made), Y plays it, Y stops it; Select, down to Quit, A.
-FIRST   ?= wait:2.5,Right,wait:9,L1,wait:2.5,R2,wait:2,Down,wait:0.5,Down,wait:0.5,Y,wait:1.5,Y,wait:1,X,wait:1.5,R2,wait:2,\
-           A,wait:2.5,L2,wait:2,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,\
+FIRST   ?= wait:2.5,L2,wait:1.5,Y,wait:1.5,R2,wait:1.5,Right,wait:9,L1,wait:2.5,R2,wait:2,Down,wait:0.5,Down,wait:0.5,Y,wait:1.5,Y,wait:1,X,wait:1.5,R2,wait:2,\
+           Select,wait:1,B,wait:1,A,wait:2.5,L2,wait:2,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,Down,wait:0.5,X,wait:0.8,\
            Down,wait:0.5,X,wait:0.8,R2,wait:2,Right,wait:0.6,A,wait:2.5,Left,wait:1,A,bars:0.4,Right,bars:0.6,A,bars:1.5,\
            L1,bars:2.5,Left,wait:0.4,A,bars:1.5,L1,wait:3,R2,wait:2,Start,wait:2.5,Start,wait:1,Down,wait:0.8,A,wait:1.3,shot,wait:0.3,B,wait:1.5,\
            A,wav,wait:2.5,Y,wait:2,Y,wait:1.5,Select,wait:0.6,Down,wait:0.3,Down,wait:0.3,Down,wait:0.3,Down,wait:0.3,Down,wait:0.3,\

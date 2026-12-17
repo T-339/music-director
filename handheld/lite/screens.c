@@ -956,7 +956,11 @@ static int chords_tick(double t)
             lite_mark(FACE_CX + FACE_DX[f] * FACE_STEP - 30, FACE_CY + FACE_DY[f] * FACE_STEP - 30, 60, 60);
             moving = 1;
         }
-        if (!moving) CH.anim = 0;
+        if (!moving) {   /* over: its last look drawn once more, even if a slow tick skipped past the end */
+            CH.anim = 0;
+            lite_mark(NAME_X - 10, NAME_Y - 10, NAME_W + 20, NAME_H + 20);
+            if (CH.ripple_face >= 0) lite_mark(FACE_CX + FACE_DX[CH.ripple_face] * FACE_STEP - 30, FACE_CY + FACE_DY[CH.ripple_face] * FACE_STEP - 30, 60, 60);
+        }
     }
     return moving;
 }
